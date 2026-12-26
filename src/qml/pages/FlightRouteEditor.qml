@@ -33,6 +33,7 @@ import QtQuick.Layouts
 import akaflieg_freiburg.enroute
 import "../dialogs"
 import "../items"
+import "../items/WindForecastMath.js" as WindMath
 
 Page {
     id: flightRoutePage
@@ -832,6 +833,21 @@ Page {
         DecoratedScrollView {
             id: windTab
 
+            property real now: Date.now()/1000
+            onVisibleChanged: now = Date.now()/1000
+            readonly property var forecast: WindMath.decode(ForecastWindProvider.snapshot)
+            readonly property double forecastTime: WindMath.validTime(now, ForecastWindProvider.leadHours)
+            readonly property var routeForecast: WindMath.usable(forecast, now, 3) && ForecastWindProvider.altitudeFeet > 0 ?
+                WindMath.routeMean(forecast, WindMath.field(forecast, forecastTime, ForecastWindProvider.altitudeFeet),
+                                   Navigator.flightRoute.geoPath) : null
+
+            Timer {
+                interval: 30000
+                running: windTab.visible
+                repeat: true
+                onTriggered: windTab.now = Date.now()/1000
+            }
+
             contentWidth: width
             clip: true
 
@@ -852,6 +868,50 @@ Page {
                     Layout.columnSpan: 3
                     font.pixelSize: windTab.font.pixelSize*1.2
                     font.bold: true
+                }
+
+
+                Label {
+                    Layout.columnSpan: 3
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: {
+                        const w = windTab.routeForecast
+                        if (!w)
+                            return qsTr("Forecast wind: download the route area in the moving map (WX), select an MSL altitude and forecast time; the complete route and a download less than 3 hours old are required.")
+                        return WindMath.modelName(windTab.forecast) + " / Open-Meteo · "
+                            + ForecastWindProvider.altitudeFeet + " ft MSL · "
+                            + new Date(windTab.forecastTime*1000).toISOString().slice(0,16).replace("T"," ") + " UTC\n"
+                            + qsTr("Route-average forecast: %1° true / %2 kt. One constant wind for the entire route, not a per-leg forecast. Model run unknown.")
+                                .arg(Math.round(w.direction)%360).arg(w.speed.toFixed(1))
+                    }
+                }
+                Button {
+                    Layout.columnSpan: 3
+                    Layout.fillWidth: true
+                    text: qsTr("Use forecast as manual planning wind")
+                    enabled: windTab.routeForecast !== null &&
+                             windTab.routeForecast.speed <= Navigator.wind.maxWindSpeed.toKN()
+                    onClicked: {
+                        const data = WindMath.decode(ForecastWindProvider.snapshot)
+                        const now = Date.now()/1000
+                        if (!WindMath.usable(data, now, 3) || ForecastWindProvider.altitudeFeet <= 0)
+                            return
+                        const w = WindMath.routeMean(data,
+                            WindMath.field(data, WindMath.validTime(now, ForecastWindProvider.leadHours),
+                                           ForecastWindProvider.altitudeFeet), Navigator.flightRoute.geoPath)
+                        if (!w || w.speed > Navigator.wind.maxWindSpeed.toKN()) return
+                        let newWind = Navigator.wind
+                        newWind.directionFrom = flightRoutePage.staticAngle.fromDEG(w.direction)
+                        newWind.speed = flightRoutePage.staticSpeed.fromKN(w.speed)
+                        Navigator.wind = newWind
+                    }
+                }
+                Label {
+                    Layout.columnSpan: 3
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: qsTr("Once imported, wind is a manual value. Recheck after changes to route, altitude, departure time or weather. Not a substitute for an official briefing.")
                 }
 
                 Label {
