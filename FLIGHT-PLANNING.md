@@ -30,8 +30,8 @@ for time, altitude and applicability.
   diagram is **not** encoded; its CG envelope is deliberately blank, and
   the FL95 values for its loading arms require verification.
 - Individual seating restrictions, non-lifting parts limits, optional tank
-  installations and takeoff/landing performance charts are not independently
-  checked. These require additional aircraft-specific logic and validation.
+  installations and runway performance data are not
+  independently validated. These require aircraft-specific validation.
 - PDF/text output is explicitly marked as a planning draft; no dispatch
   release is generated. PDF uses QtGui, does not require Qt PrintSupport.
 - German prototype UI; no other translations supplied.
@@ -54,3 +54,70 @@ pragma removed. Tests cover wind, fuel arithmetic, tank sequencing, station
 and total mass limits, missing/invalid inputs and a CG interior violation.
 This is not a substitute for Android compilation, device tests, AFM examples,
 and independent operational validation of the four aircraft profiles.
+
+## Runway performance extension (experimental)
+
+The **Piste** tab reads takeoff and destination mass from the existing planning
+calculation; for the alternate it uses the destination landing mass as a
+conservative upper planning estimate. If the planning mass is missing or a
+greater value is appropriate, a manual mass may be entered. A smaller manual
+mass cannot silently replace the computed mass. The departure and arrival
+waypoint name and field elevation may be copied when an airfield is present.
+An explicit QNH import is attempted only from a valid, non-expired METAR
+for the exact route airfield ICAO code; if unavailable QNH remains manual.
+Pressure altitude can be calculated from entered elevation and QNH with
+the standard atmosphere altimeter equation; runway weather (including wind
+and gusts) and declared distances must be entered independently for each phase.
+**No enroute wind or stale METAR is silently reused.** The runway inputs are
+session-only, deliberately not restored on a later visit. Changes invalidate
+the user's confirmation. The PDF/text draft includes each phase.
+
+Digitized sources (only numeric values, not manual images):
+- HK36 R FHB p.5-6/5-7, 1990-06-02: start table at 770 kg, pressure altitude
+  0–1200 m, OAT 0–30 C, headwind 0–15 kt. Crosswind demonstrated 30 km/h.
+- HK36 TTC FHB p.5-6/5-7, 1996-07-30: original 770 kg start table, pressure
+  altitude 0–1200 m, OAT 0–30 C, headwind 0–10 kt; demonstrated crosswind 15
+  km/h. AFM-240-01 (STC 10075706, serial 36.689) p.3, section 5.3.3: exactly
+  one 20% increase on both original distances for operation at 800 kg. No
+  mass credit below the reference mass. For example, 182/274 m original
+  becomes 218.4/328.8 m; code rounds up to 219/329 m, rather than copying the
+  rounded 218/329 m reference values from section 5.2.3.
+- Both Dimona handbooks specify at least 20% increased ground roll on grass.
+  The user supplies the applicable increment (>=20%). Adding that same
+  absolute distance to the obstacle distance is an explicit engineering
+  planning assumption, not a separately validated AFM obstacle model.
+- DR400/180 FHB issue 20 Oct 1993 pp.5.03 and 5.07: takeoff and landing grids
+  at 0/4000/8000 ft, three temperatures and two masses (900/1100 kg takeoff,
+  845/1045 kg landing). Temperature axis normalized to the published
+  15/7/-1 C standard-temperature rows. Uses adverse corner (higher mass,
+  pressure altitude and deviation) rather than interpolating unsupported
+  distances. Uses less favorable tabulated headwind reduction, 15% for
+  firm grass, and 10% per started 2 kt tailwind only if the user enters a
+  separately confirmed allowable tailwind limit and source. No inferred limit.
+  Demonstrated crosswind 22 kt (p.2.07).
+- SF28 A FHB p.16–17, 3.1: takeoff grid at 610 kg on level short grass with
+  calm wind and normal pressure at site altitude; 0–1000 m / -15–30 C.
+  Code restricts automatic SF28 mode to those conditions (QNH 1013.25).
+  The approximate 100 m landing roll in FHB p.12 is not a full landing
+  performance table, and is never substituted for obstacle distance.
+- HK36 and SF28: no full landing distance table found in the supplied
+  performance sections. Use manually established roll and 15 m total from
+  applicable documentation; if missing, no comparison is produced.
+
+No extrapolation beyond handbook axes. Nonzero slope, wet/soft and
+undocumented surfaces, and unsupported weather require the manual mode.
+Conservative grid lookup is a design choice, not a manufacturer-approved
+interpolation procedure. Calculations separate original, aircraft/surface
+corrected and user-safety-adjusted distances. Positive clearance is not
+a go/no-go determination: TORA/TODA/LDA only; no ASDA, obstacle survey,
+runway condition audit, regulatory margin validation or independent performance
+approval. Weather gust input uses sustained favorable headwind but gust
+magnitude for adverse tail/crosswind components. No credit for nonexistent
+or unspecified operating limits. Validate all data against current AFM,
+supplements, airfield information and operating conditions independently.
+
+Run `node --test tests/flight-planning.test.cjs tests/runway-performance.test.cjs`.
+The runway tests cover reference points, out-of-range refusal, mass and STC
+constraints, grass and safety corrections, tailwind/crosswind, manual data
+requirements and separate declared-distance comparisons. The calculation
+and device build do not establish operational suitability.

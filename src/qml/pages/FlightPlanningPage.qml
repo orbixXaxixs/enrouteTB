@@ -6,6 +6,7 @@ import QtQuick.Layouts
 import akaflieg_freiburg.enroute
 import "../items"
 import "FlightPlanning.js" as Planning
+import "RunwayPerformance.js" as Runway
 
 Page {
     id: page
@@ -27,6 +28,87 @@ Page {
         return result
     }
     readonly property var calculation: Planning.calculate(activeProfile, planData, routeData)
+
+    property int runwayStage: 0
+    property string runwayModel: Runway.defaultModel(activeProfile.name)
+    property var runwayInputs: [Runway.blank(),Runway.blank(),Runway.blank()]
+    readonly property var runwayStages: ["takeoff","landing","alternate"]
+    readonly property var currentRunway: runwayInputs[runwayStage]
+    readonly property var runwayConditions: [
+        {key:"height",label:qsTr("Druckhöhe bzw. SF28-Platzhöhe (m)")},
+        {key:"temp",label:qsTr("Außentemperatur (°C)")},
+        {key:"runway",label:qsTr("Pistenrichtung (° wahr, 0–359)")},
+        {key:"windFrom",label:qsTr("Wind aus (° wahr, 0–359)")},
+        {key:"wind",label:qsTr("Windgeschwindigkeit (kt)")},
+        {key:"gust",label:qsTr("Böen (kt, ohne Böen gleiche Stärke)")},
+        {key:"slope",label:qsTr("Pistengefälle (%, 0 wenn eben)")}
+    ]
+    readonly property var routeAirfield: {
+        const points=Navigator.flightRoute.waypoints
+        if(runwayStage===2 || points.length<2) return null
+        const wp=points[runwayStage===0?0:points.length-1]
+        return wp.type==="AD" ? wp : null
+    }
+    function runwayMetar() {
+        // Use the exact route airport only, never the navigation-wide QNH or cruise wind.
+        try {
+            const wp=routeAirfield
+            if(!wp || !/^[A-Z]{4}$/.test(wp.ICAOCode)) return null
+            const reports=WeatherDataProvider.METARs
+            const report=reports[wp.ICAOCode]
+            if(!report || !report.isValid || report.ICAOCode!==wp.ICAOCode) return null
+            const now=Date.now(), observed=new Date(report.observationTime).getTime(),
+                expires=new Date(report.expiration).getTime()
+            if(!Number.isFinite(observed)||!Number.isFinite(expires)||observed>now||expires<=now) return null
+            const q=report.QNH.toHPa()
+            if(!Number.isFinite(q)||q<800||q>1100)return null
+            return {qnh:q,raw:report.rawText,time:new Date(observed).toISOString()}
+        } catch(e) { return null }
+    }
+    function runwayMass(index) {
+        const m=calculation.mass
+        if(!m) return NaN
+        // At alternate use destination mass as upper planning estimate, not the
+        // lower mass after assuming all contingency/alternate fuel was burned.
+        const point=index===0?m.takeoff:m.landing
+        return point?point.mass:NaN
+    }
+    readonly property var runwayResults: runwayStages.map((stage,index)=>Runway.calculate(
+        runwayModel,stage,runwayInputs[index],runwayMass(index),
+        Runway.number(index===0?activeProfile.maxTakeoff:activeProfile.maxLanding)))
+    readonly property var currentPerformance: runwayResults[runwayStage]
+    function editRunway(key,value) {
+        const a=Planning.copy(runwayInputs)
+        a[runwayStage][key]=value
+        if(key==="qnh"||key==="elevation")a[runwayStage].height=""
+        if(key!=="confirmed")a[runwayStage].confirmed=false
+        runwayInputs=a
+    }
+    function invalidateRunway() {
+        const a=Planning.copy(runwayInputs)
+        for(let x of a)x.confirmed=false
+        runwayInputs=a
+    }
+    onCalculationChanged: if(initialized) invalidateRunway()
+    onActiveProfileChanged: if(initialized) {
+        runwayModel=Runway.defaultModel(activeProfile.name)
+        runwayInputs=[Runway.blank(),Runway.blank(),Runway.blank()]
+    }
+    function runwayText(r) {
+        if(!r)return ""
+        let t=qsTr("Masse: %1 kg").arg(fmt(r.mass,1))+"\n"
+        if(r.source.length)t+=qsTr("Quelle: ")+r.source+"\n"
+        if(r.lookup.length)t+=r.lookup+"\n"
+        if(r.wind)t+=qsTr("Kopfw./Rückenw. (+/−): %1 kt; Seitenwind: %2 kt").arg(fmt(r.wind.head,1)).arg(fmt(r.wind.cross,1))+"\n"
+        if(r.base)t+=qsTr("Tabellen-/Handbuchbasis: %1 / %2 m").arg(fmt(r.base.roll,1)).arg(fmt(r.base.total,1))+"\n"
+        if(r.adjusted)t+=qsTr("Korrigiert: %1 / %2 m").arg(r.adjusted.roll).arg(r.adjusted.total)+"\n"
+        if(r.required)t+=qsTr("Mit Sicherheitszuschlag (Roll / über 15 m): %1 / %2 m").arg(r.required.roll).arg(r.required.total)+"\n"
+        if(r.comparison)t+=qsTr("Rechnerischer Rest (Roll / Gesamt): %1 / %2 m").arg(r.comparison.rollMargin).arg(r.comparison.totalMargin)+"\n"
+        if(r.issues.length)t+="\n"+r.issues.join("\n")+"\n"
+        if(r.notes.length)t+="\n"+r.notes.join("\n")
+        return t
+    }
+
 
     Settings {
         id: saved
@@ -111,8 +193,15 @@ Page {
                 t += d.label + ": " + (p ? fmt(p.mass,1)+" / "+fmt(p.cg,3) : "—") + "\n"
             }
         }
+        t += "\nSTART / LANDUNG (Entwurf) – " + Runway.names[Runway.types.indexOf(runwayModel)]+"\n"
+        for(let k=0;k<runwayStages.length;k++) {
+            t += ["Start","Ziel","Ausweichplatz"][k]+": "+runwayInputs[k].airport+"\n"
+            for(let key of ["manualMass","elevation","qnh","height","temp","runway","windFrom","wind","gust","surface","slope","grassPct","tailLimit","tailSource","safety","tora","toda","lda","manual","roll","total","source","confirmed"])
+                if(runwayInputs[k][key]!=="")t+=key+": "+runwayInputs[k][key]+"\n"
+            t+=runwayText(runwayResults[k])+"\n"
+        }
         t += "\nHINWEISE\n" + (c.issues.length ? c.issues.join("\n") : "Keine Abweichung in den eingegebenen Teilprüfungen erkannt.") +
-            "\nNicht geprüft: Start-/Landestrecken, nichttragende Teile, individuelle Sonderbeladungsdiagramme, aktuelle Betriebs-/Reservevorschriften. Steig-/Sinkzeit pauschal zusätzlich zur Reiseflugstrecke.\n"
+            "\nNicht unabhängig geprüft: Start-/Landestrecken, nichttragende Teile, individuelle Sonderbeladungsdiagramme, aktuelle Betriebs-/Reservevorschriften. Steig-/Sinkzeit pauschal zusätzlich zur Reiseflugstrecke.\n"
         return t
     }
 
@@ -249,6 +338,7 @@ Page {
             TabButton { text: qsTr("Flug") }
             TabButton { text: qsTr("Profil") }
             TabButton { text: qsTr("Ergebnis") }
+            TabButton { text: qsTr("Piste") }
         }
         ScrollView {
             id: scroller
@@ -449,7 +539,7 @@ Page {
                         onWidthChanged: requestPaint()
                         onHeightChanged: requestPaint()
                         onPaint: {
-                            let ctx=getContext("2d"); ctx.reset()
+                            let ctx=getContext("2d"); ctx.reset(); ctx.clearRect(0,0,width,height)
                             if (!chartData.cg || !chartData.mass || width<100) return
                             let e=chartData.cg, points=page.massRows.map((d,k)=>({point:chartData.mass[d.key],index:k+1})).filter(d=>d.point && Number.isFinite(d.point.cg))
                             let xs=[e.fl,e.fh,e.al,e.ah].concat(points.map(d=>d.point.cg))
@@ -484,6 +574,11 @@ Page {
                         text: qsTr("Punkte: 1 Vor Rollen, 2 Start, 3 Ziel, 4 Ausweichflug, 5 ohne Kraftstoff (fehlende Punkte übersprungen). Eingegebene Grenzen, kein amtliches Diagramm.")
                         wrapMode: Text.Wrap
                     }
+                    Button {
+                        Layout.fillWidth: true
+                        text: qsTr("Start- und Landestrecken prüfen")
+                        onClicked: tabs.currentIndex=3
+                    }
                     SectionTitle { text: qsTr("Navigationslog (wahr)") }
                     Label {
                         Layout.fillWidth: true
@@ -505,7 +600,7 @@ Page {
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: qsTr("Nicht geprüft: Start-/Landestrecken, nichttragende Teile, individuelle Sonderbeladungsdiagramme und aktuelle Betriebs-/Reserveanforderungen. Steuerkurse sind wahr, nicht magnetisch.")
+                        text: qsTr("Nicht unabhängig geprüft: Start-/Landestrecken, nichttragende Teile, individuelle Sonderbeladungsdiagramme und aktuelle Betriebs-/Reserveanforderungen. Steuerkurse sind wahr, nicht magnetisch.")
                         wrapMode: Text.Wrap
                     }
                     Button {
@@ -522,6 +617,221 @@ Page {
                         text: qsTr("Planungsentwurf kopieren")
                         onClicked: page.notice=PlatformAdaptor.setClipboardText(page.reportText())?
                             qsTr("Planungsentwurf kopiert."):qsTr("Zwischenablage nicht verfügbar.")
+                    }
+                }
+                ColumnLayout {
+                    visible: tabs.currentIndex === 3
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 12
+                    Layout.rightMargin: 12
+                    SectionTitle { text: qsTr("Start- und Landestrecken") }
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Getrennte Pisten- und Wetterdaten für Start, Ziel und Ausweichplatz. Tabellenwerte nur innerhalb dokumentierter Grenzen; keine automatische Start- oder Landefreigabe.")
+                        wrapMode: Text.Wrap
+                    }
+                    ComboBox {
+                        Layout.fillWidth: true
+                        model: Runway.names
+                        currentIndex: Runway.types.indexOf(page.runwayModel)
+                        onActivated: function(index) { page.runwayModel = Runway.types[index]; page.invalidateRunway() }
+                    }
+                    TabBar {
+                        Layout.fillWidth: true
+                        currentIndex: page.runwayStage
+                        onCurrentIndexChanged: page.runwayStage = currentIndex
+                        TabButton { text: qsTr("Start") }
+                        TabButton { text: qsTr("Ziel") }
+                        TabButton { text: qsTr("Ausweich") }
+                    }
+                    TextField {
+                        Layout.fillWidth: true
+                        placeholderText: qsTr("Flugplatz / Piste")
+                        text: page.currentRunway.airport
+                        onTextEdited: page.editRunway("airport", text)
+                    }
+                    Button {
+                        Layout.fillWidth: true
+                        text: qsTr("Flugplatzname und Platzhöhe aus Route übernehmen")
+                        enabled: page.routeAirfield !== null
+                        onClicked: {
+                            const wp=page.routeAirfield
+                            page.editRunway("airport", wp.shortName)
+                            const alt=wp.coordinate.altitude
+                            page.editRunway("elevation", Number.isFinite(alt) ? String(alt) : "")
+                            // Do not assume route waypoint altitude is pressure altitude.
+                            page.editRunway("height","")
+                        }
+                    }
+                    Button {
+                        Layout.fillWidth: true
+                        text: qsTr("QNH aus gültigem Platz-METAR übernehmen")
+                        enabled: page.routeAirfield !== null
+                        onClicked: {
+                            const m=page.runwayMetar()
+                            if(!m) {page.notice=qsTr("Kein auswertbares, gültiges METAR des exakten Routenflugplatzes. QNH manuell eingeben.");return}
+                            page.editRunway("qnh",String(m.qnh))
+                            page.notice=qsTr("METAR vom %1 UTC übernommen: %2. Wetter für geplante Zeit/Piste prüfen; Wind und Temperatur separat eingeben.").arg(m.time).arg(m.raw)
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: qsTr("Masse aus Flugplanung: %1 kg").arg(page.fmt(page.runwayMass(page.runwayStage),1)) +
+                              (page.runwayStage===2 ? qsTr(" (Ziel-Landemasse als obere Schätzung)") : "")
+                        wrapMode: Text.Wrap
+                    }
+                    NumericInput {
+                        caption: qsTr("Manuelle Masse (kg), falls unbekannt oder höher")
+                        currentValue: page.currentRunway.manualMass
+                        onEdited: newValue => page.editRunway("manualMass",newValue)
+                    }
+                    CheckBox {
+                        Layout.fillWidth: true
+                        enabled: Runway.supportsAuto(page.runwayModel,page.runwayStages[page.runwayStage])
+                        text: qsTr("Handbuchwerte manuell eingeben")
+                        checked: page.currentRunway.manual || !Runway.supportsAuto(page.runwayModel,page.runwayStages[page.runwayStage])
+                        onToggled: page.editRunway("manual",checked)
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        visible: !page.currentRunway.manual && Runway.supportsAuto(page.runwayModel,page.runwayStages[page.runwayStage])
+                        Label {
+                            Layout.fillWidth: true
+                            text: page.runwayModel === "sf28a" ? qsTr("SF28: Höhenangabe ist Platzhöhe bei Normaldruck; andere Bedingungen sind nicht abgedeckt.") :
+                                qsTr("Druckhöhe in Metern (nicht Dichtehöhe). Wetterdaten für diese Piste manuell prüfen.")
+                            wrapMode: Text.Wrap
+                        }
+                        NumericInput {
+                            caption: qsTr("Platzhöhe über MSL (m)")
+                            currentValue: page.currentRunway.elevation
+                            onEdited: newValue => page.editRunway("elevation",newValue)
+                        }
+                        NumericInput {
+                            caption: qsTr("QNH (hPa)")
+                            currentValue: page.currentRunway.qnh
+                            onEdited: newValue => page.editRunway("qnh",newValue)
+                        }
+                        Button {
+                            Layout.fillWidth: true
+                            text: page.runwayModel==="sf28a"?qsTr("Platzhöhe bei Normaldruck übernehmen"):qsTr("Druckhöhe aus Platzhöhe und QNH berechnen")
+                            onClicked: {
+                                const e=Runway.number(page.currentRunway.elevation)
+                                const q=Runway.number(page.currentRunway.qnh)
+                                const pa=page.runwayModel==="sf28a"?(q===1013.25?e:NaN):Runway.pressureAltitude(e,q)
+                                if(Number.isFinite(pa)) page.editRunway("height",String(page.runwayModel==="sf28a"?pa:Math.ceil(pa)))
+                                else page.notice=qsTr("Platzhöhe oder QNH ungültig bzw. nicht unterstützt.")
+                            }
+                        }
+                        Repeater {
+                            model: page.runwayConditions
+                            delegate: NumericInput {
+                                required property var modelData
+                                caption: modelData.label
+                                currentValue: page.currentRunway[modelData.key]
+                                onEdited: newValue => page.editRunway(modelData.key,newValue)
+                            }
+                        }
+                        ComboBox {
+                            Layout.fillWidth: true
+                            model: [qsTr("Pistenbelag wählen"),qsTr("Trockener Hartbelag"),qsTr("Trockene feste kurze Grasbahn"),qsTr("Anderer / nasser / weicher Belag")]
+                            currentIndex: Number(page.currentRunway.surface)
+                            onActivated: function(index) { page.editRunway("surface",index) }
+                        }
+                        NumericInput {
+                            visible: Number(page.currentRunway.surface)===2 && (page.runwayModel==="hk36r"||page.runwayModel==="hk36ttc800")
+                            caption: qsTr("Dimona: Gras-Rollstreckenzuschlag (mind. 20 %)")
+                            currentValue: page.currentRunway.grassPct
+                            onEdited: newValue => page.editRunway("grassPct",newValue)
+                        }
+                        NumericInput {
+                            visible: page.runwayModel==="dr400180"
+                            caption: qsTr("Robin: belegte zulässige Rückenwindgrenze (kt), falls Rückenwind")
+                            currentValue: page.currentRunway.tailLimit
+                            onEdited: newValue => page.editRunway("tailLimit",newValue)
+                        }
+                        TextField {
+                            visible: page.runwayModel==="dr400180"
+                            Layout.fillWidth: true
+                            placeholderText: qsTr("Quelle für Rückenwindgrenze, falls erforderlich")
+                            text: page.currentRunway.tailSource
+                            onTextEdited: page.editRunway("tailSource",text)
+                        }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        visible: page.currentRunway.manual || !Runway.supportsAuto(page.runwayModel,page.runwayStages[page.runwayStage])
+                        Label {
+                            Layout.fillWidth: true
+                            text: qsTr("Keine automatische Tabelle für diese Bedingungen. Gib beide bereits für Masse, Wetter, Belag, Gefälle und ggf. STC korrigierten Handbuchwerte ohne zusätzlichen Sicherheitszuschlag ein.")
+                            wrapMode: Text.Wrap
+                        }
+                        NumericInput {
+                            caption: qsTr("Korrigierte Rollstrecke aus Handbuch (m)")
+                            currentValue: page.currentRunway.roll
+                            onEdited: newValue => page.editRunway("roll",newValue)
+                        }
+                        NumericInput {
+                            caption: qsTr("Korrigierte Gesamtstrecke über 15 m (m)")
+                            currentValue: page.currentRunway.total
+                            onEdited: newValue => page.editRunway("total",newValue)
+                        }
+                        TextField {
+                            Layout.fillWidth: true
+                            placeholderText: qsTr("Handbuch, Seite und Korrekturen")
+                            text: page.currentRunway.source
+                            onTextEdited: page.editRunway("source",text)
+                        }
+                        Label {
+                            visible: page.runwayModel==="sf28a" && page.runwayStage>0
+                            Layout.fillWidth: true
+                            text: qsTr("SF28 FHB S. 12 nennt nur ca. 100 m Ausrollstrecke; keine vollständige Landestrecke über 15 m. Dieser Referenzwert wird nicht automatisch verwendet.")
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                    NumericInput {
+                        caption: qsTr("Zusätzlicher Sicherheitszuschlag (%)")
+                        currentValue: page.currentRunway.safety
+                        onEdited: newValue => page.editRunway("safety",newValue)
+                    }
+                    NumericInput {
+                        visible: page.runwayStage===0
+                        caption: qsTr("Veröffentlichte TORA (m)")
+                        currentValue: page.currentRunway.tora
+                        onEdited: newValue => page.editRunway("tora",newValue)
+                    }
+                    NumericInput {
+                        visible: page.runwayStage===0
+                        caption: qsTr("Veröffentlichte TODA (m)")
+                        currentValue: page.currentRunway.toda
+                        onEdited: newValue => page.editRunway("toda",newValue)
+                    }
+                    NumericInput {
+                        visible: page.runwayStage>0
+                        caption: qsTr("Veröffentlichte LDA (m)")
+                        currentValue: page.currentRunway.lda
+                        onEdited: newValue => page.editRunway("lda",newValue)
+                    }
+                    CheckBox {
+                        Layout.fillWidth: true
+                        text: qsTr("Muster, AFM/STC, aktuelle Pisten-, Wetter- und Betriebsbedingungen geprüft")
+                        checked: page.currentRunway.confirmed
+                        onToggled: page.editRunway("confirmed",checked)
+                    }
+                    SectionTitle { text: qsTr("Streckenvergleich (Entwurf)") }
+                    Label {
+                        Layout.fillWidth: true
+                        text: page.runwayText(page.currentPerformance)
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                    }
+                    Button {
+                        Layout.fillWidth: true
+                        text: qsTr("Pisteneingaben für diesen Abschnitt zurücksetzen")
+                        onClicked: {
+                            let a=Planning.copy(page.runwayInputs)
+                            a[page.runwayStage]=Runway.blank()
+                            page.runwayInputs=a
+                        }
                     }
                 }
                 Item { Layout.preferredHeight: 12 }

@@ -722,6 +722,7 @@ qt_add_qml_module(${PROJECT_NAME}
     qml/pages/FlightRouteEditor.qml
     qml/pages/FlightPlanningPage.qml
     qml/pages/FlightPlanning.js
+    qml/pages/RunwayPerformance.js
     qml/pages/FlightRouteLibrary.qml
     qml/pages/InfoPage.qml
     qml/pages/Manual.qml

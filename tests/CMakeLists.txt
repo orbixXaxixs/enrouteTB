@@ -13,6 +13,7 @@ if(NODE_EXECUTABLE)
     execute_process(COMMAND ${NODE_EXECUTABLE} --version OUTPUT_VARIABLE NODE_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE)
     if(NODE_VERSION MATCHES "^v([0-9]+)" AND CMAKE_MATCH_1 GREATER_EQUAL 18)
         add_test(NAME FlightPlanning COMMAND ${NODE_EXECUTABLE} --test ${CMAKE_CURRENT_SOURCE_DIR}/flight-planning.test.cjs)
+        add_test(NAME RunwayPerformance COMMAND ${NODE_EXECUTABLE} --test ${CMAKE_CURRENT_SOURCE_DIR}/runway-performance.test.cjs)
     endif()
 endif()
 
