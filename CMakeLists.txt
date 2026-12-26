@@ -8,7 +8,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(ExternalProject)
 option(QTDEPLOY "Generate and run Qt deployment scripts" OFF)
-option(FLIGHTLOG "Build the flight log UI and its background-location declarations (work in progress)" OFF)
 
 # Up to Qt 6.11, Qt for iOS ships a single "ios" kit with one fat static library per
 # module, with an arm64 slice for the device and an x86_64 slice for the simulator; there
@@ -30,6 +29,16 @@ endif()
 #
 
 project(enroute VERSION 3.5.19)
+
+# Enable the existing experimental flight log by default in the Android build.
+# Desktop/iOS retain the upstream default. The recording itself is still opt-in.
+if(ANDROID)
+    set(FLIGHTLOG_DEFAULT ON)
+else()
+    set(FLIGHTLOG_DEFAULT OFF)
+endif()
+option(FLIGHTLOG "Build the flight log UI and background-location declarations" ${FLIGHTLOG_DEFAULT})
+
 
 # Apply the macOS minimum to every target, including in-tree dependencies.
 # Set this after project() identifies the target platform, but before adding targets.

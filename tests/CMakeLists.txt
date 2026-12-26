@@ -89,6 +89,12 @@ target_include_directories(tst_FlightRecorder PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(tst_FlightRecorder PRIVATE Qt6::Core Qt6::Positioning Qt6::Qml Qt6::Test)
 add_test(NAME FlightRecorder COMMAND tst_FlightRecorder)
 
+# Niederberg additions: independent totals, GPX and replay tests.
+qt_add_executable(tst_FlightLogExtras tst_FlightLogExtras.cpp)
+target_include_directories(tst_FlightLogExtras PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tst_FlightLogExtras PRIVATE Qt6::Core Qt6::Positioning Qt6::Qml Qt6::Test)
+add_test(NAME FlightLogExtras COMMAND tst_FlightLogExtras)
+
 # Checks a patch that enroute carries for MapLibre Native, see doc/maplibre.md. Unlike
 # the tests above, this one links a library: QMapLibre, which contains MapLibre Native.
 # It uses internal headers of MapLibre Native, hence the include directories.

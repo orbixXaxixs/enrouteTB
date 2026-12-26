@@ -212,6 +212,8 @@ private slots:
     void goAroundIsNotALanding();
     void speedsOfAircraftWithMinimumSpeed();
     void takeoffIntoHeadwind();
+    void gliderLaunchProfiles_data();
+    void gliderLaunchProfiles();
     void stopAndGoIntoHeadwind();
     void touchdownEvidenceUsesMinimumSpeed();
     void outlandingUsesMovingSpeed();
@@ -830,6 +832,44 @@ void tst_FlightDetector::takeoffIntoHeadwind()
     QCOMPARE(s.takeoffs.size(), 1);
     QCOMPARE(s.takeoffs[0].time, at(10));
     QVERIFY(s.landings.isEmpty());
+}
+
+
+// Synthetic launch profiles, not flight-test evidence or a classification of
+// the launch method. Both should yield one start and one landing.
+void tst_FlightDetector::gliderLaunchProfiles_data()
+{
+    QTest::addColumn<int>("confirmationTime");
+    QTest::addColumn<double>("speedKn");
+    QTest::newRow("rapid-winch-like-climb") << 12 << 50.0;
+    QTest::newRow("slower-aerotow-like-climb") << 40 << 45.0;
+}
+
+void tst_FlightDetector::gliderLaunchProfiles()
+{
+    QFETCH(int, confirmationTime);
+    QFETCH(double, speedKn);
+    const FlightDetector::Airfield meiersberg{u"Meiersberg"_s,
+                                             QGeoCoordinate(51.299722, 6.956667, 146.0)};
+    Scenario s({meiersberg});
+    s.moveTo(meiersberg);
+    s.minimumSpeed = Units::Speed::fromKMH(70.0);
+    s.fix(0, 0, 0, 0);
+    s.fix(5, 25, 0, 50);
+    QCOMPARE(s.state(), FlightDetector::TakeoffPhase);
+    s.fix(confirmationTime, speedKn, 300, 400);
+    QCOMPARE(s.state(), FlightDetector::InFlight);
+    s.fix(90, 45, 600, 900);
+    s.fix(200, 45, 70, 300);
+    s.fix(210, 8, 0, 100);
+    s.fix(240, 2, 0, 100);
+    s.fix(270, 0, 0, 100);
+    QCOMPARE(s.state(), FlightDetector::Idle);
+    QCOMPARE(s.takeoffs.size(), 1);
+    QCOMPARE(s.takeoffs.first().time, at(5));
+    QCOMPARE(s.landings.size(), 1);
+    QCOMPARE(s.landings.first().landingCount, 1);
+    QCOMPARE(s.landings.first().time, at(200));
 }
 
 

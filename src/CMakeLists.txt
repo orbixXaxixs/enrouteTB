@@ -118,6 +118,7 @@ set(SOURCES
     flightlog/FlightRecorder.h
     flightlog/FlightSession.h
     flightlog/FlightTrack.h
+    flightlog/FlightLogExtras.h
     navigation/Leg.h
     navigation/Navigator.h
     navigation/RemainingRouteInfo.h
@@ -717,6 +718,7 @@ qt_add_qml_module(${PROJECT_NAME}
     qml/pages/ConnectionManager.qml
     qml/pages/DonatePage.qml
     qml/pages/FlightLogPage.qml
+    qml/dialogs/FlightReplayDialog.qml
     qml/pages/FlightRouteEditor.qml
     qml/pages/FlightRouteLibrary.qml
     qml/pages/InfoPage.qml
