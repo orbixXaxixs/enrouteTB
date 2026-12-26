@@ -75,3 +75,49 @@ assert.equal(ctx.routeMean(data,values,[coord(50.2,7.2),coord(52,8)]),null)
 assert.equal(ctx.routeMean(data,values,[coord(50.2,7.2)]),null)
 assert.equal(ctx.routeMean(data,missing,[coord(50.2,7.2),coord(50.8,7.8)]),null)
 console.log("WindForecastMath: all assertions passed")
+
+
+// Wind triangle: easterly track, headwind and crosswind (true headings).
+near(ctx.triangle(ctx.vector(20,90),90,100).gs,80)
+near(ctx.triangle(ctx.vector(20,270),90,100).gs,120)
+near(ctx.triangle(ctx.vector(0,0),90,100).heading,90)
+const cross = ctx.triangle(ctx.vector(20,0),90,100)
+near(cross.gs, Math.sqrt(10000-400))
+assert.ok(cross.heading<90)
+assert.equal(ctx.triangle(ctx.vector(110,90),90,100),null)
+assert.equal(ctx.triangle(ctx.vector(100,0),90,100),null)
+const t0=Math.floor(time/3600)*3600
+const locations=Array.from({length:25},()=>{
+    let x=loc(20,270)
+    x.hourly.time=[t0,t0+3600,t0+7200,t0+10800]
+    for(const key of Object.keys(x.hourly)) {
+        if(key==="time") continue
+        const a=x.hourly[key][0]
+        x.hourly[key]=[a,a,a,a]
+    }
+    return x
+})
+const routeData=ctx.decode(JSON.stringify({version:1,model:"icon_eu",downloaded:t0,grid,locations}))
+const path2=[coord(50.2,7.2),coord(50.2,7.6),coord(50.6,7.6)]
+const plan=ctx.planRoute(routeData,path2,t0+60,3000,{1:5000},100,24,t0)
+assert.equal(plan.ok,true)
+assert.equal(plan.rows.length,2)
+assert.equal(plan.rows[1].altitude,5000)
+assert.equal(plan.rows[0].arrival,plan.rows[1].departure)
+near(plan.fuelL,plan.minutes/60*24)
+assert.ok(plan.rows[0].gs>plan.rows[1].gs)
+assert.equal(ctx.planRoute(routeData,path2,t0-1000,3000,{},100,24,t0).reason,"departure")
+assert.equal(ctx.planRoute(routeData,path2,t0+60,0,{},100,24,t0).reason,"altitude")
+assert.equal(ctx.planRoute(routeData,path2,t0+60,3000,{},0,24,t0).reason,"tas")
+assert.equal(ctx.planRoute(routeData,[coord(50.2,7.2),coord(52,8)],t0+60,3000,{},100,24,t0).ok,false)
+assert.equal(ctx.planRoute(routeData,path2,t0+10800,3000,{},100,24,t0).reason,"coverage")
+assert.equal(ctx.planRoute(routeData,path2,t0+60,3000,{},100,24,t0+10801).reason,"stale")
+const varying=JSON.parse(JSON.stringify(routeData))
+varying.locations.forEach(x=>{
+    for(const key of Object.keys(x.hourly)) {
+        if(key.startsWith("wind_speed")) x.hourly[key]=[0,20,40,60]
+    }
+})
+near(ctx.polar(ctx.sampleAt(varying,t0+1800,3000,50.5,7.5,{})).speed,10)
+assert.equal(ctx.sampleAt(varying,t0+12600,3000,50.5,7.5,{}),null)
+console.log("Time-dependent flight plan: all assertions passed")

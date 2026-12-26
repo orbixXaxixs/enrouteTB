@@ -178,6 +178,7 @@ set(SOURCES
     weather/ObserverList.h
     weather/TAF.h
     weather/WeatherDataProvider.h
+    weather/OperaRadarProvider.h
     weather/ForecastWindProvider.h
     weather/Wind.h
 
@@ -298,6 +299,7 @@ set(SOURCES
     weather/ObserverList.cpp
     weather/TAF.cpp
     weather/WeatherDataProvider.cpp
+    weather/OperaRadarProvider.cpp
     weather/ForecastWindProvider.cpp
     weather/Wind.cpp
 )
@@ -680,6 +682,7 @@ qt_add_qml_module(${PROJECT_NAME}
     qml/items/ExportFormatMenu.qml
     qml/items/FilterField.qml
     qml/items/FlightMap.qml
+    qml/items/OperaRadarOverlay.qml
     qml/items/WindMapOverlay.qml
     qml/items/WindForecastDialog.qml
     qml/items/WindForecastMath.js

@@ -164,3 +164,84 @@ function routeMean(data, values, path) {
     }
     return total > 0 ? polar({u:u/total,v:v/total}) : null
 }
+
+
+// Time interpolation in vector space, strictly within two available UTC hours.
+function sampleAt(data, epoch, feet, lat, lon, cache) {
+    if (!number(epoch)) return null
+    var t = Math.floor(epoch/hour)*hour
+    function at(utc) {
+        var key = utc + ":" + feet
+        if (!cache[key]) cache[key] = field(data, utc, feet)
+        return sample(data, cache[key], lat, lon)
+    }
+    var a = at(t)
+    return epoch === t ? a : mix(a, at(t+hour), (epoch-t)/hour)
+}
+
+// Track is true; u/v are wind motion toward east/north, all speeds in knots.
+function triangle(w, track, tas) {
+    if (!w || !number(track) || !number(tas) || tas <= 0 ||
+            !number(w.u) || !number(w.v)) return null
+    var a = track*Math.PI/180
+    var along = w.u*Math.sin(a)+w.v*Math.cos(a)
+    var cross = w.u*Math.cos(a)-w.v*Math.sin(a)
+    if (Math.abs(cross) >= tas) return null
+    var gs = Math.sqrt(tas*tas-cross*cross)+along
+    if (gs <= 0 || !number(gs)) return null
+    var correction = Math.asin(-cross/tas)*180/Math.PI
+    return {gs:gs, heading:(track+correction+360)%360, correction:correction}
+}
+
+function planRoute(data, path, departure, feet, overrides, tas, fuelLPH, now) {
+    function fail(reason, leg) { return {ok:false, reason:reason, leg:leg} }
+    if (!usable(data,now,3)) return fail("stale",0)
+    if (!path || path.length < 2) return fail("route",0)
+    if (!number(departure) || departure < now-60 || departure > now+72*hour) return fail("departure",0)
+    if (!number(tas) || tas <= 0) return fail("tas",0)
+    var rows=[], elapsed=0, cache={}, count=0
+    for (var i=1;i<path.length;i++) {
+        var a=path[i-1], b=path[i]
+        var altitude = overrides && number(overrides[i-1]) ? overrides[i-1] : feet
+        if (!number(altitude) || altitude <= 0 || altitude > 15000) return fail("altitude",i)
+        if (!a.isValid || !b.isValid) return fail("route",i)
+        var distance=a.distanceTo(b), track=a.azimuthTo(b)
+        if (!number(distance) || distance <= 0 || !number(track)) return fail("route",i)
+        var steps=Math.max(1,Math.ceil(distance/10000)), nm=distance/1852/steps
+        count+=steps
+        if (count>500) return fail("limit",i)
+        var start=departure+elapsed, legSeconds=0, sumU=0, sumV=0, headingX=0, headingY=0
+        if (!sampleAt(data,start,altitude,a.latitude,a.longitude,cache)) return fail("coverage",i)
+        for (var j=0;j<steps;j++) {
+            var c=a.atDistanceAndAzimuth(distance*(j+0.5)/steps,track)
+            var end=a.atDistanceAndAzimuth(distance*(j+1)/steps,track)
+            // Local great-circle tangent, not the initial bearing of a long leg.
+            var localTrack=c.azimuthTo(end)
+            var seconds=nm/tas*hour, solution=null, w=null, converged=false
+            for (var iteration=0;iteration<12;iteration++) {
+                w=sampleAt(data,start+legSeconds+seconds/2,altitude,c.latitude,c.longitude,cache)
+                if (!w) return fail("coverage",i)
+                solution=triangle(w,localTrack,tas)
+                if (!solution) return fail("wind",i)
+                var next=nm/solution.gs*hour
+                if (Math.abs(next-seconds)<0.5) { seconds=next; converged=true; break }
+                seconds=next
+            }
+            if (!converged) return fail("convergence",i)
+            legSeconds+=seconds
+            if (!sampleAt(data,start+legSeconds,altitude,end.latitude,end.longitude,cache))
+                return fail("coverage",i)
+            sumU+=w.u; sumV+=w.v
+            headingX+=Math.sin(solution.heading*Math.PI/180)
+            headingY+=Math.cos(solution.heading*Math.PI/180)
+        }
+        elapsed+=legSeconds
+        var wind=polar({u:sumU/steps,v:sumV/steps})
+        rows.push({leg:i,altitude:altitude,departure:start,arrival:departure+elapsed,
+                   minutes:legSeconds/60,distanceNM:distance/1852,
+                   gs:distance/1852/(legSeconds/hour),heading:(Math.atan2(headingX,headingY)*180/Math.PI+360)%360,
+                   wind:wind,fuelL:number(fuelLPH)&&fuelLPH>=0?fuelLPH*legSeconds/hour:null})
+    }
+    return {ok:true, rows:rows, minutes:elapsed/60, arrival:departure+elapsed,
+            fuelL:number(fuelLPH)&&fuelLPH>=0?fuelLPH*elapsed/hour:null}
+}

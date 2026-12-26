@@ -11,7 +11,8 @@ Dialog {
     id: root
     required property FlightMap mapView
     required property WindMapOverlay overlay
-    title: qsTr("Wind forecast · experimental")
+    required property OperaRadarOverlay precipitationOverlay
+    title: qsTr("Weather · experimental")
     modal: true
     standardButtons: Dialog.Close
     width: Math.min(parent.width - 24, 460)
@@ -110,6 +111,41 @@ Dialog {
             Layout.fillWidth: true
             wrapMode: Text.WordWrap
             text: qsTr("Interpolated model forecast, not observed wind or an official aviation briefing. Missing / out-of-area values are blank. Source: Open-Meteo; DWD / ECMWF (CC BY 4.0).")
+        }
+
+        Label { text: qsTr("OPERA precipitation radar"); font.bold: true }
+        CheckBox {
+            text: qsTr("Show precipitation radar")
+            checked: root.precipitationOverlay.visible
+            onToggled: root.precipitationOverlay.visible=checked
+        }
+        TextField {
+            id: radarEndpoint
+            Layout.fillWidth: true
+            placeholderText: qsTr("HTTPS OPERA snapshot URL")
+        }
+        Button {
+            text: qsTr("Download radar observation")
+            enabled: radarEndpoint.text.startsWith("https://") && !OperaRadarProvider.busy
+            onClicked: {
+                OperaRadarProvider.request(radarEndpoint.text)
+                root.precipitationOverlay.visible=true
+            }
+        }
+        Button {
+            text: qsTr("Clear radar cache")
+            enabled: !OperaRadarProvider.busy
+            onClicked: OperaRadarProvider.clearCache()
+        }
+        Slider {
+            Layout.fillWidth: true
+            from: 0.1; to: 0.8; value: root.precipitationOverlay.transparency
+            onMoved: root.precipitationOverlay.transparency=value
+        }
+        Label {
+            Layout.fillWidth: true; wrapMode: Text.WordWrap
+            text: OperaRadarProvider.status + "\n" +
+                qsTr("Radar requires an HTTPS snapshot service. EUMETNET OPERA RATE, CC BY 4.0, rendered by EnrouteTB. Blue ≥0.1, green ≥0.5, yellow ≥2, orange ≥5, red ≥10, purple ≥25 mm/h. Grey: no data; transparent outside coverage is not dry. Observations expire after 30 minutes. Not for tactical weather avoidance.")
         }
         Button {
             text: qsTr("Service terms")

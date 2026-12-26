@@ -54,19 +54,32 @@ than three hours and winds exceeding Enroute's existing supported range.
   model initialization timestamp, native grids, altitude metadata and
   explicit coverage. Do not equate the hosted API's licence with the model data licence.
 
-## Planned radar
+## OPERA radar adapter
 
-OPERA ORD (https://eumetnet.github.io/openradardata-documentation/1-ORD-API-overview/)
-is an independent observation source, not a substitute for forecast wind.
-EUMETNET states OPERA radar data are available through MeteoGate under CC BY 4.0:
-https://www.eumetnet.eu/about-us-2/. Verify access/registration, product coverage,
-format and attribution before enabling. An eventual radar adapter should download
-ODIM/GeoTIFF composites through the documented service, decode/reproject to
-Web Mercator tiles, carry observation/arrival time and no-data masks, and add a
-separate MapLibre raster layer below aviation overlays. Use a separate bounded
-cache and independent time selection; do not animate stale observations as
-forecasts, and never infer no rain from missing coverage. No OPERA credentials
-or live radar layer are included in this change.
+The experimental OPERA RATE adapter is now implemented via the separately
+deployable snapshot bridge at tools/opera-radar. It downloads the public
+source S3 cache, validates and reprojects ODIM rain-rate data to EPSG:3857
+and encodes a labelled precipitation PNG with an explicit grey missing-data
+mask. The Qt singleton uses a user-entered HTTPS endpoint, bounded atomic
+cache, source observation time, a 30-minute expiry and a separate opacity
+control. It never sends route or position data to the radar endpoint.
+One frame is displayed at a time; historical animation is not implemented.
+The renderer is a geographic affine image overlay which deliberately refuses
+inconsistent map projection/wrapping. Native MapLibre image-source refreshes
+are still a future improvement. No server has been deployed or live OPERA
+file validated here. See tools/opera-radar/README.md for deployment.
+
+## Time-dependent per-leg planning
+
+The Wind tab now also has a forecast-only planning section with explicit UTC
+departure, selected cruise MSL height and override per leg. It interpolates
+the wind vectors in time, altitude and space, iterates estimated passage
+times at each <=10 km sample and solves the wind triangle. Displays mean
+true heading, GS, leg ETE, arrival UTC, cruise fuel and totals. No extrapolation,
+negative ground speed, unachievable crosswind or partial route is accepted.
+Fuel is cruise-only; climb, descent, taxi, reserves and contingencies are not
+included. Results are preview-only and do not silently replace Navigator.wind
+or existing route summary/active navigation. Model run age remains unknown.
 
 ## Verification
 
