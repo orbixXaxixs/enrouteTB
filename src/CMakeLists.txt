@@ -720,6 +720,8 @@ qt_add_qml_module(${PROJECT_NAME}
     qml/pages/FlightLogPage.qml
     qml/dialogs/FlightReplayDialog.qml
     qml/pages/FlightRouteEditor.qml
+    qml/pages/FlightPlanningPage.qml
+    qml/pages/FlightPlanning.js
     qml/pages/FlightRouteLibrary.qml
     qml/pages/InfoPage.qml
     qml/pages/Manual.qml
@@ -735,6 +737,8 @@ qt_add_qml_module(${PROJECT_NAME}
     qml/pages/WaypointLibraryPage.qml
     qml/pages/Weather.qml
     SOURCES
+    ui/FlightPlanningReport.h
+    ui/FlightPlanningReport.cpp
     ui/DistanceSortProxyModel.h
     ui/DistanceSortProxyModel.cpp
     ui/NameFilterProxyModel.h

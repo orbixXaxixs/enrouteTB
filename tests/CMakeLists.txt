@@ -8,6 +8,14 @@
 # Run the tests with "ctest --test-dir <build directory> --output-on-failure".
 #
 
+find_program(NODE_EXECUTABLE NAMES node nodejs)
+if(NODE_EXECUTABLE)
+    execute_process(COMMAND ${NODE_EXECUTABLE} --version OUTPUT_VARIABLE NODE_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NODE_VERSION MATCHES "^v([0-9]+)" AND CMAKE_MATCH_1 GREATER_EQUAL 18)
+        add_test(NAME FlightPlanning COMMAND ${NODE_EXECUTABLE} --test ${CMAKE_CURRENT_SOURCE_DIR}/flight-planning.test.cjs)
+    endif()
+endif()
+
 find_package(Qt6 COMPONENTS Test QUIET)
 if(NOT Qt6Test_FOUND)
     message(STATUS "Qt Test not found. The unit tests are not built.")

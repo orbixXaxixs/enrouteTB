@@ -103,6 +103,14 @@ Page {
                 Component.onCompleted: if (!Global.isAndroid) headerMenuX.removeMenu(saveMenu)
 
                 MenuItem {
+                    text: qsTr("Flugplanung")
+                    onTriggered: {
+                        PlatformAdaptor.vibrateBrief()
+                        Global.stackView.push("FlightPlanningPage.qml")
+                    }
+                }
+
+                MenuItem {
                     text: qsTr("View Library…")
                     onTriggered: {
                         PlatformAdaptor.vibrateBrief()
