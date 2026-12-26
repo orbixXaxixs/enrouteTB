@@ -121,3 +121,38 @@ The runway tests cover reference points, out-of-range refusal, mass and STC
 constraints, grass and safety corrections, tailwind/crosswind, manual data
 requirements and separate declared-distance comparisons. The calculation
 and device build do not establish operational suitability.
+
+## Höhenleistung (V3)
+
+Tab **Höhe**: Druckhöhen (ft, 1013.25 hPa) und OAT für Start/Reise/Ziel,
+bestätigte maximale Planungsdruckhöhe, Datenquelle und Höhenbezug eingeben.
+Die trockene ISA-Dichtehöhe wird aus Druck und absoluter Temperatur berechnet.
+Manuelle Stützpunkte erlauben lineare Interpolation von TAS, Reiseverbrauch,
+Steigrate und Steigverbrauch; keine Extrapolation. Steigzeit und Kraftstoff
+werden in Druckhöhenintervallen von maximal 50 ft numerisch integriert, mit
+linear interpolierter OAT und vollständiger Bereichsprüfung. Sinkflug verwendet
+bestätigte konstante Rate und Verbrauch. Vertikale Druckhöhendifferenz ist nur
+eine Näherung für geometrische Höhe. Keine Feuchte-, Gelände-, Hindernis-,
+Luftraum-, Leistungsgrenzen- oder Sauerstoffprüfung.
+
+* D-KGTC und D-KGTI: vorläufige FL95-Eingaben aus den Nutzerscreenshots;
+  insbesondere D-KGTI STC/800 kg und Leistungsbereich überprüfen. Keine
+  automatische Übernahme von STC-ungeeigneten FHB-Daten.
+* D-ECJB: DR 400/180 FHB Ausgabe 20, S. 5.04 und 5.06. Reiseflug 65/75 %
+  bei ISA, 0–8500 ft; widersprüchlich beschriftete 10500-ft-Zeile ausgelassen.
+  Steigen (1100 kg, Klappen eingefahren, Vollgas, bestes Leistungsgemisch):
+  885 ft/min minus 47 ft/min je 1000 ft; zusätzlich minus 47 ft/min je 10 °C
+  über ISA, kein Kältebonus; begrenzter Modellbereich 0–8500 ft.
+  Steig- und Sinkverbrauch sowie Sinkrate aus bestätigten Unterlagen ergänzen.
+* D-KOEA: manuelle Stützpunkte, keine erfundenen Höhenkurven.
+
+Aktivierung explizit, Eingaben nur für die Sitzung. Änderungen an Route,
+Beladung, Leistungsdaten oder Profil verwerfen die Bestätigung. Bei aktivem
+ungültigem Modell werden Strecke und Kraftstoff nicht mit alten Werten
+berechnet. Das Originalprofil bleibt unverändert. PDF enthält Eingaben,
+Quellen, Ergebnis und Hinweise. Die bestehende Berechnung setzt weiterhin
+Reiseflug auf der gesamten Route und Steig-/Sinkzeit zusätzlich an; keine
+TOC/TOD-Wegpunkte, keine Höhenwindprofile. Ergebnisse sind unabhängig gegen
+gültiges AFM/STC und tatsächliche Wetter-/Betriebsbedingungen zu prüfen.
+
+Tests: node --test tests/altitude-performance.test.cjs

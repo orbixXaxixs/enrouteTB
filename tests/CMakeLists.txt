@@ -14,6 +14,7 @@ if(NODE_EXECUTABLE)
     if(NODE_VERSION MATCHES "^v([0-9]+)" AND CMAKE_MATCH_1 GREATER_EQUAL 18)
         add_test(NAME FlightPlanning COMMAND ${NODE_EXECUTABLE} --test ${CMAKE_CURRENT_SOURCE_DIR}/flight-planning.test.cjs)
         add_test(NAME RunwayPerformance COMMAND ${NODE_EXECUTABLE} --test ${CMAKE_CURRENT_SOURCE_DIR}/runway-performance.test.cjs)
+        add_test(NAME AltitudePerformance COMMAND ${NODE_EXECUTABLE} --test ${CMAKE_CURRENT_SOURCE_DIR}/altitude-performance.test.cjs)
     endif()
 endif()
 

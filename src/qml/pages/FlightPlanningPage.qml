@@ -7,6 +7,7 @@ import akaflieg_freiburg.enroute
 import "../items"
 import "FlightPlanning.js" as Planning
 import "RunwayPerformance.js" as Runway
+import "AltitudePerformance.js" as Altitude
 
 Page {
     id: page
@@ -27,7 +28,38 @@ Page {
         }
         return result
     }
-    readonly property var calculation: Planning.calculate(activeProfile, planData, routeData)
+    property bool altitudeEnabled: false
+    property var altitudeInput: Altitude.blank(activeProfile.name)
+    readonly property var altitudeResult: Altitude.calculate(altitudeInput, activeProfile.name)
+    readonly property var effectivePlan: Altitude.effective(activeProfile, planData, altitudeResult, altitudeEnabled)
+    readonly property var calculation: {
+        let c=Planning.calculate(effectivePlan.profile, effectivePlan.plan, routeData)
+        if(altitudeEnabled && !altitudeResult.ready)
+            c.issues=c.issues.concat(altitudeResult.issues.map(x=>"Höhenleistung: "+x))
+        return c
+    }
+    function editAltitude(key,value) {
+        let a=Planning.copy(altitudeInput)
+        a[key]=value
+        if(key!=="confirmed")a.confirmed=false
+        altitudeInput=a
+    }
+    function invalidateAltitude() {
+        if(altitudeInput.confirmed)editAltitude("confirmed",false)
+    }
+    onRouteDataChanged: if(initialized) invalidateAltitude()
+    function altitudeText() {
+        let r=altitudeResult
+        let t=""
+        for(let j=0;j<r.atmospheres.length;j++){
+            let a=r.atmospheres[j]
+            t += [qsTr("Start"),qsTr("Reise"),qsTr("Ziel")][j]+": "+fmt(a.density,0)+" ft DA; ISA "+fmt(a.isa,1)+" °C\n"
+        }
+        if(r.cruise)t+=qsTr("Reise: %1 kt TAS, %2 l/h").arg(fmt(r.cruise.tas,1)).arg(fmt(r.cruise.flow,1))+"\n"
+        if(r.climb)t+=qsTr("Steigen: %1 min, %2 l").arg(fmt(r.climb.minutes,1)).arg(fmt(r.climb.fuel,2))+"\n"
+        if(r.descent)t+=qsTr("Sinken: %1 min, %2 l").arg(fmt(r.descent.minutes,1)).arg(fmt(r.descent.fuel,2))+"\n"
+        return t+r.issues.join("\n")
+    }
 
     property int runwayStage: 0
     property string runwayModel: Runway.defaultModel(activeProfile.name)
@@ -91,6 +123,7 @@ Page {
     }
     onCalculationChanged: if(initialized) invalidateRunway()
     onActiveProfileChanged: if(initialized) {
+        altitudeInput=Altitude.blank(activeProfile.name)
         runwayModel=Runway.defaultModel(activeProfile.name)
         runwayInputs=[Runway.blank(),Runway.blank(),Runway.blank()]
     }
@@ -138,11 +171,12 @@ Page {
                 planData = clean
             }
         } catch(e) { notice = qsTr("Gespeicherte Eingaben konnten nicht vollständig geladen werden.") }
+        altitudeInput=Altitude.blank(activeProfile.name)
         initialized = true
     }
     onProfilesChanged: if (initialized) saved.profileJson = JSON.stringify(profiles)
     onSelectedChanged: if (initialized) saved.profileIndex = selected
-    onPlanDataChanged: if (initialized) saved.planJson = JSON.stringify(planData)
+    onPlanDataChanged: if (initialized) { saved.planJson = JSON.stringify(planData); invalidateAltitude() }
 
     function setPlan(key, value) {
         let next = Planning.copy(planData)
@@ -176,10 +210,15 @@ Page {
         let t = "ENROUTE TB – FLUGPLANUNGSENTWURF\n" + new Date().toISOString() + "\n" + activeProfile.name + "\n"
         t += activeProfile.source + "\nKeine flugbetriebliche Freigabe. Mit gültigem Flughandbuch und Wägebericht abgleichen.\n\n"
         t += "EINGABEN\n"
-        for (let d of planFields) t += d.label + ": " + (planData[d.key] === "" ? "—" : planData[d.key]) + "\n"
+        for (let d of planFields) t += d.label + ": " + (effectivePlan.plan[d.key] === "" ? "—" : effectivePlan.plan[d.key]) + "\n"
         t += "Tankreihenfolge: " + ["nicht festgelegt","Tank 1 zuerst","Tank 2 zuerst"][Number(planData.burnOrder)] + "\n"
         t += "\nFLUGZEUGDATEN\n"
-        for (let d of profileFields) t += d.label + ": " + (activeProfile[d.key] === "" ? "—" : activeProfile[d.key]) + "\n"
+        for (let d of profileFields) t += d.label + ": " + (effectivePlan.profile[d.key] === "" ? "—" : effectivePlan.profile[d.key]) + "\n"
+        if(altitudeEnabled){
+            t+="\nHÖHENLEISTUNG (Entwurf)\n"
+            for(let key of Object.keys(altitudeInput))t+=key+": "+altitudeInput[key]+"\n"
+            t+=altitudeText()+"\n"
+        }
         t += "\nSTRECKE (wahre Kurse; Reiseflugmodell)\n"
         for (let l of c.legs) t += l.name + ": " + fmt(l.distance,1) + " NM | TC " + fmt(l.track,0) + "° | TH " + fmt(l.heading,0) + "° | GS " + fmt(l.gs,1) + " kt | " + fmt(l.minutes,1) + " min\n"
         if (c.fuel) {
@@ -339,6 +378,7 @@ Page {
             TabButton { text: qsTr("Profil") }
             TabButton { text: qsTr("Ergebnis") }
             TabButton { text: qsTr("Piste") }
+            TabButton { text: qsTr("Höhe") }
         }
         ScrollView {
             id: scroller
@@ -372,6 +412,11 @@ Page {
                     Layout.leftMargin: 12
                     Layout.rightMargin: 12
                     SectionTitle { text: qsTr("Route und Beladung") }
+                    Button {
+                        Layout.fillWidth: true
+                        text: page.altitudeEnabled?qsTr("Höhenleistungsmodell aktiv – bearbeiten"):qsTr("Höhenleistung berechnen")
+                        onClicked: tabs.currentIndex=4
+                    }
                     Label {
                         Layout.fillWidth: true
                         text: page.routeData.length ? qsTr("%1 Streckenabschnitte aus der aktuellen Enroute-Route.").arg(page.routeData.length)
@@ -394,6 +439,7 @@ Page {
                         delegate: NumericInput {
                             required property var modelData
                             caption: modelData.label
+                            visible: !page.altitudeEnabled || (modelData.key!=="climbMin"&&modelData.key!=="descMin")
                             currentValue: page.planData[modelData.key]
                             onEdited: newValue => page.setPlan(modelData.key, newValue)
                         }
@@ -832,6 +878,123 @@ Page {
                             a[page.runwayStage]=Runway.blank()
                             page.runwayInputs=a
                         }
+                    }
+                }
+                ColumnLayout {
+                    visible: tabs.currentIndex === 4
+                    Layout.fillWidth: true
+                    Layout.leftMargin: 12
+                    Layout.rightMargin: 12
+                    SectionTitle { text: qsTr("Höhenabhängige Flugleistung") }
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: qsTr("Druckhöhe (1013,25 hPa), nicht MSL oder AGL. Dichtehöhe aus trockener ISA und OAT; vertikale Druckhöhendifferenz als Planungsnäherung. Keine Hindernis-, Gelände- oder Luftraumprüfung.")
+                    }
+                    CheckBox {
+                        Layout.fillWidth: true
+                        text: qsTr("Höhenleistung für Flugplanung verwenden")
+                        checked: page.altitudeEnabled
+                        onToggled: page.altitudeEnabled=checked
+                    }
+                    Repeater {
+                        model: [
+                            ["departure",qsTr("Start-Druckhöhe (ft)")],["depTemp",qsTr("OAT Start (°C)")],
+                            ["cruiseHeight",qsTr("Reise-Druckhöhe (ft)")],["cruiseTemp",qsTr("OAT Reise (°C)")],
+                            ["destination",qsTr("Ziel-Druckhöhe (ft)")],["destTemp",qsTr("OAT Ziel (°C)")],
+                            ["maxHeight",qsTr("Bestätigte maximale Planungsdruckhöhe (ft)")]
+                        ]
+                        delegate: NumericInput {
+                            required property var modelData
+                            caption: modelData[1]
+                            currentValue: page.altitudeInput[modelData[0]]
+                            onEdited: newValue=>page.editAltitude(modelData[0],newValue)
+                        }
+                    }
+                    SectionTitle { text: qsTr("Leistungsdaten") }
+                    TextField {
+                        Layout.fillWidth: true
+                        placeholderText: qsTr("Quelle, Handbuchseite, Masse und Korrekturen")
+                        text: page.altitudeInput.source
+                        onTextEdited: page.editAltitude("source",text)
+                    }
+                    ComboBox {
+                        Layout.fillWidth: true
+                        model: [qsTr("Dichtehöhe als Tabellenbezug"),qsTr("Druckhöhe als Tabellenbezug")]
+                        currentIndex: page.altitudeInput.basis==="pressure"?1:0
+                        onActivated: index=>page.editAltitude("basis",index===1?"pressure":"density")
+                    }
+                    ComboBox {
+                        Layout.fillWidth: true
+                        model: [qsTr("Reise: eigene Stützpunkte"),qsTr("Robin FHB: 65 % ISA"),qsTr("Robin FHB: 75 % ISA")]
+                        currentIndex: ["manual","robin65","robin75"].indexOf(page.altitudeInput.cruiseMode)
+                        onActivated: index=>page.editAltitude("cruiseMode",["manual","robin65","robin75"][index])
+                    }
+                    Repeater {
+                        model: [
+                            ["cLow",qsTr("Reise Stützpunkt unten (ft)")],["cTasLow",qsTr("TAS unten (kt)")],["cFuelLow",qsTr("Verbrauch unten (l/h)")],
+                            ["cHigh",qsTr("Reise Stützpunkt oben (ft)")],["cTasHigh",qsTr("TAS oben (kt)")],["cFuelHigh",qsTr("Verbrauch oben (l/h)")]
+                        ]
+                        delegate: NumericInput {
+                            required property var modelData
+                            visible: page.altitudeInput.cruiseMode==="manual"
+                            caption: modelData[1]
+                            currentValue: page.altitudeInput[modelData[0]]
+                            onEdited: newValue=>page.editAltitude(modelData[0],newValue)
+                        }
+                    }
+                    ComboBox {
+                        Layout.fillWidth: true
+                        model: [qsTr("Steigen: eigene Stützpunkte"),qsTr("Robin FHB: 1100 kg, Klappen eingefahren")]
+                        currentIndex: page.altitudeInput.climbMode==="robin"?1:0
+                        onActivated: index=>page.editAltitude("climbMode",index===1?"robin":"manual")
+                    }
+                    Repeater {
+                        model: [
+                            ["sLow",qsTr("Steigen Stützpunkt unten (ft)")],["sRateLow",qsTr("Steigrate unten (ft/min)")],["sFuelLow",qsTr("Steigverbrauch unten (l/h)")],
+                            ["sHigh",qsTr("Steigen Stützpunkt oben (ft)")],["sRateHigh",qsTr("Steigrate oben (ft/min)")],["sFuelHigh",qsTr("Steigverbrauch oben (l/h)")],
+                            ["dRate",qsTr("Sinkrate positiv (ft/min)")],["dFuel",qsTr("Sinkverbrauch (l/h)")]
+                        ]
+                        delegate: NumericInput {
+                            required property var modelData
+                            visible: page.altitudeInput.climbMode!=="robin" || (["sFuelLow","sFuelHigh","dRate","dFuel"].indexOf(modelData[0])>=0)
+                            caption: modelData[1]
+                            currentValue: page.altitudeInput[modelData[0]]
+                            onEdited: newValue=>page.editAltitude(modelData[0],newValue)
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: qsTr("Robin-Steigverbrauch: Stützpunkte 0 und 8500 ft; FHB-Raten mit Warmtemperaturkorrektur, kein Kältebonus. FL95-Werte sind unbestätigte Benutzerdaten. Keine Extrapolation; bei fehlenden Werten eigene korrigierte Handbuchdaten eingeben.")
+                    }
+                    CheckBox {
+                        Layout.fillWidth: true
+                        text: qsTr("Leistung, Masse, Wetter und AFM/STC für diesen Flug geprüft")
+                        checked: page.altitudeInput.confirmed
+                        onToggled: page.editAltitude("confirmed",checked)
+                    }
+                    SectionTitle { text: qsTr("Berechnung (Entwurf)") }
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        textFormat: Text.PlainText
+                        text: page.altitudeText()
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: qsTr("Reiseflug bleibt auf der gesamten Route angesetzt; Steigen und Sinken kommen zusätzlich dazu. Keine getrennten Windprofile, keine Top-of-climb-/Top-of-descent-Position. Eingaben gelten nur für diese Sitzung.")
+                    }
+                    Button {
+                        Layout.fillWidth: true
+                        text: qsTr("Ergebnis anzeigen")
+                        onClicked: tabs.currentIndex=2
+                    }
+                    Button {
+                        Layout.fillWidth: true
+                        text: qsTr("Leistungsdaten zurücksetzen")
+                        onClicked: page.altitudeInput=Altitude.blank(page.activeProfile.name)
                     }
                 }
                 Item { Layout.preferredHeight: 12 }
