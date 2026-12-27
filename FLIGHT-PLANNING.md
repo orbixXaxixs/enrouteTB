@@ -156,3 +156,30 @@ TOC/TOD-Wegpunkte, keine Höhenwindprofile. Ergebnisse sind unabhängig gegen
 gültiges AFM/STC und tatsächliche Wetter-/Betriebsbedingungen zu prüfen.
 
 Tests: node --test tests/altitude-performance.test.cjs
+
+## Vertikale Flugphasen und Höhenwind (V4)
+
+Bei aktivierter Höhenleistung ist das neue Phasenmodell standardmäßig aktiv.
+Steig-/Sink-TAS (horizontale Komponente, kt), Start-/Reise-/Zielwind und
+Datenquelle eingeben und bestätigen. Die Steigzeit wird in 50-ft-Intervallen
+aus dem V3-Modell übernommen, der Sinkflug analog zerlegt. Windvektoren werden
+in den vertikalen Phasen zwischen den Endpunkten interpoliert, nicht die
+Winkel. Die Steigstrecke wird vorwärts entlang der Enroute-Legs, die
+Sinkstrecke rückwärts mit vorwärts gerichtetem Winddreieck berechnet.
+Die verbleibende Strecke ist Reiseflug; Phasen werden an Leg-Grenzen geteilt.
+Kraftstoff und Gesamtzeit enthalten jede Phase genau einmal. Das Navigationslog
+zeigt abschnittsweise mittlere GS und TH des ersten Teilintervalls; kein
+fortlaufender Steuerkurs. Überlappende Phasen oder nicht lösbare Winddreiecke
+blockieren die Rechnung. TOC/TOD sind reine Karten-Planungsmarkierungen,
+keine Routennavigationspunkte, werden bei Änderungen entfernt und können
+aus dem Reiter Höhe/Ergebnis explizit angezeigt werden.
+
+Optional können Reisewinde je Streckenabschnitt manuell gepflegt werden.
+Start- und Zielwind werden separat eingegeben, Höheninterpolation wie oben.
+Keine Netzwerkabfragen, keine externe Übertragung der Route; automatische
+DWD-ICON-Datenanbindung ist noch nicht integriert.
+Keine Hindernis-/Gelände-/Luftraum-/Wetterfreigabe. Unabhängig prüfen.
+Das V3-Additivmodell bleibt nur bei explizit deaktiviertem Phasenmodell aktiv.
+
+Tests: node --test tests/vertical-route.test.cjs (synthetische Wetterdaten,
+kein Android-Gerätetest).

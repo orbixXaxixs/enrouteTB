@@ -63,17 +63,21 @@ function validProfile(raw) {
     p.confirmed=false // never trust an imported approval flag
     return p
 }
-function calculate(p, i, route) {
+function calculate(p, i, route, vertical) {
     var r={issues:[], legs:[], fuel:null, mass:null, cg:null, routeMinutes:NaN}
     function issue(s) { if (r.issues.indexOf(s)<0) r.issues.push(s) }
     var n=function(k){return number(p[k])}, v=function(k){return number(i[k])}
     if (!p.confirmed) issue("Flugzeugprofil nicht mit aktuellen Unterlagen abgeglichen.")
     var tas=n("tas"), from=v("windFrom"), ws=v("windSpeed"), total=0, minutes=0, routeOK=route.length>0
     if (!routeOK) issue("Mindestens zwei Wegpunkte in Enroute anlegen.")
-    if (!positive(tas) || !nonnegative(ws) || (ws>0 && (!nonnegative(from)||from>=360))) {
+    if (!vertical && (!positive(tas) || !nonnegative(ws) || (ws>0 && (!nonnegative(from)||from>=360)))) {
         routeOK=false; issue("TAS und Wind (wahre Richtung 0–359°, Stärke) prüfen.")
     }
-    if (routeOK) {
+    if(vertical){
+        routeOK=vertical.ready
+        if(routeOK){r.legs=vertical.legs;r.routeMinutes=vertical.minutes;r.distance=vertical.distance;minutes=vertical.minutes}
+        else vertical.issues.forEach(issue)
+    } else if (routeOK) {
         route.forEach(function(l) {
             var leg=windLeg(l.distance,l.track,tas,ws===0?0:from,ws)
             if (!leg) {routeOK=false;issue("Mindestens ein Streckenabschnitt ist mit dem eingegebenen Wind nicht berechenbar.");return}
@@ -91,7 +95,7 @@ function calculate(p, i, route) {
         (cm===0||positive(climb))&&(dm===0||positive(desc))&&nonnegative(am)&&positive(rm)&&nonnegative(pct)
     if (!phaseOK) issue("Verbräuche, Phasendauern, Zuschlag und positive Endreserve vollständig eingeben.")
     if (routeOK&&phaseOK) {
-        var trip=minutes*cruise/60+(cm===0?0:cm*climb/60)+(dm===0?0:dm*desc/60)
+        var trip=vertical?vertical.fuel:minutes*cruise/60+(cm===0?0:cm*climb/60)+(dm===0?0:dm*desc/60)
         var contingency=trip*pct/100, alternate=am*cruise/60, reserve=rm*cruise/60
         var required=taxi+trip+contingency+alternate+reserve
         if ([trip,contingency,alternate,reserve,required].every(Number.isFinite)) {

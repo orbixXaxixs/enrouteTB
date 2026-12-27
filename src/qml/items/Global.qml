@@ -39,6 +39,13 @@ Item {
     property StackView stackView
     property Toast toast
 
+    // Session-only planning preview, never inserted into Navigator.flightRoute.
+    property var planningMarkers: []
+    Connections {
+        target: Navigator.flightRoute
+        function onWaypointsChanged() { global.planningMarkers=[] }
+    }
+
     // Platform flags. The platform does not change at run time.
     readonly property bool isAndroid: Qt.platform.os === "android"
     readonly property bool isIos: Qt.platform.os === "ios"

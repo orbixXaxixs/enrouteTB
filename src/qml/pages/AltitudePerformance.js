@@ -65,7 +65,7 @@ function calculate(p, name) {
     }
     if(positive(tas)&&positive(flow))r.cruise={tas:tas,flow:flow}
     else r.issues.push("Reiseflug: keine gültigen Leistungsdaten in dieser Höhe (keine Extrapolation).")
-    if(hc===hd)r.climb={minutes:0,fuel:0,flow:0}
+    if(hc===hd)r.climb={minutes:0,fuel:0,flow:0,steps:[]}
     else {
         // Integrate over pressure-height intervals; temperature interpolated between
         // endpoints. Midpoint integration (<= 50 ft steps), range checked at each endpoint.
@@ -73,7 +73,7 @@ function calculate(p, name) {
         var robin=p.climbMode==="robin"
         if(robin){lo=0;hi=8500;rl=885;rh=485.5}
         if([rl,rh,fl,fh].every(positive)&&hi>lo&&(!robin||(name==="D-ECJB · Robin DR 400/180"&&p.basis==="pressure"))){
-            var count=Math.ceil((hc-hd)/50),minutes=0,fuel=0,ok=true
+            var count=Math.ceil((hc-hd)/50),minutes=0,fuel=0,ok=true,steps=[]
             // Check every boundary and midpoint, not just endpoint heights.
             for(var j=0;j<=2*count;j++){
                 var fraction=j/(2*count), h=hd+(hc-hd)*fraction
@@ -82,17 +82,21 @@ function calculate(p, name) {
                 if(robin&&at)rate-=Math.max(0,at.temperature-at.isa)*4.7
                 var burn=at?lerp(alt(at),lo,hi,fl,fh):NaN
                 if(!positive(rate)||!positive(burn)){ok=false;break}
-                if(j%2===1){var dt=(hc-hd)/count/rate;minutes+=dt;fuel+=dt*burn/60}
+                if(j%2===1){var dt=(hc-hd)/count/rate;minutes+=dt;fuel+=dt*burn/60;steps.push({minutes:dt,fuel:dt*burn/60,fraction:fraction,height:h})}
             }
-            if(ok&&positive(minutes)&&positive(fuel)&&positive(fuel*60/minutes))r.climb={minutes:minutes,fuel:fuel,flow:fuel*60/minutes}
+            if(ok&&positive(minutes)&&positive(fuel)&&positive(fuel*60/minutes))r.climb={minutes:minutes,fuel:fuel,flow:fuel*60/minutes,steps:steps}
         }
         if(!r.climb)r.issues.push("Steigflug: bestätigte positive Steigraten und Verbräuche für den gesamten Höhenbereich erforderlich.")
     }
-    if(hc===ha)r.descent={minutes:0,fuel:0,flow:0}
+    if(hc===ha)r.descent={minutes:0,fuel:0,flow:0,steps:[]}
     else if(positive(n("dRate"))&&positive(n("dFuel"))){
         var dt=(hc-ha)/n("dRate")
         var df=dt*n("dFuel")/60
-        if(positive(dt)&&positive(df))r.descent={minutes:dt,fuel:df,flow:n("dFuel")}
+        if(positive(dt)&&positive(df)){
+            var dc=Math.ceil((hc-ha)/50),ds=[]
+            for(var k=0;k<dc;k++){var f=(k+0.5)/dc;ds.push({minutes:dt/dc,fuel:df/dc,fraction:f,height:hc-(hc-ha)*f})}
+            r.descent={minutes:dt,fuel:df,flow:n("dFuel"),steps:ds}
+        }
         else r.issues.push("Sinkflug außerhalb des Zahlenbereichs.")
     }else r.issues.push("Sinkflug: bestätigte Sinkrate und Verbrauch erforderlich.")
     if(typeof p.source!=="string"||!p.source.trim())r.issues.push("Quelle der Leistungsdaten dokumentieren.")

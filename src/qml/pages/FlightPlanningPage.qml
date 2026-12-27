@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtCore
+import QtPositioning
 import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Layouts
@@ -8,6 +9,7 @@ import "../items"
 import "FlightPlanning.js" as Planning
 import "RunwayPerformance.js" as Runway
 import "AltitudePerformance.js" as Altitude
+import "VerticalRoute.js" as Vertical
 
 Page {
     id: page
@@ -24,7 +26,7 @@ Page {
         for (let k=0; k<legs.length; k++) {
             const l = legs[k]
             result.push({name: l.startPoint.shortName + " → " + l.endPoint.shortName,
-                         distance: l.distance.toNM(), track: l.TC.toDEG()})
+                         distance: l.distance.toNM(), track: l.TC.toDEG(), a: l.startPoint.coordinate, b: l.endPoint.coordinate})
         }
         return result
     }
@@ -32,8 +34,52 @@ Page {
     property var altitudeInput: Altitude.blank(activeProfile.name)
     readonly property var altitudeResult: Altitude.calculate(altitudeInput, activeProfile.name)
     readonly property var effectivePlan: Altitude.effective(activeProfile, planData, altitudeResult, altitudeEnabled)
+    property bool verticalEnabled: true
+    property var verticalInput: Vertical.blank()
+    readonly property var verticalResult: altitudeEnabled && verticalEnabled
+        ? Vertical.calculate(routeData,altitudeResult,verticalInput) : null
+    function changeVertical(key,value) {
+        let v=Planning.copy(verticalInput)
+        v[key]=value
+        if(key!=="confirmed")v.confirmed=false
+        verticalInput=v
+    }
+    function resetLegWinds(){
+        let v=Planning.copy(verticalInput)
+        v.legWinds=routeData.map(()=>({from:"",speed:""}))
+        v.confirmed=false
+        verticalInput=v
+    }
+    function editLegWind(index,key,value){
+        let v=Planning.copy(verticalInput)
+        if(v.legWinds.length!==routeData.length)v.legWinds=routeData.map(()=>({from:"",speed:""}))
+        v.legWinds[index][key]=value
+        v.confirmed=false
+        verticalInput=v
+    }
+    function positionAt(leg,fraction) {
+        if(!leg.a.isValid||!leg.b.isValid)return QtPositioning.coordinate()
+        return leg.a.atDistanceAndAzimuth(leg.a.distanceTo(leg.b)*fraction,leg.a.azimuthTo(leg.b))
+    }
+    function publishMarkers(){
+        let r=verticalResult
+        if(!r||!r.ready)return
+        let items=[]
+        for(let m of r.markers){
+            let c=positionAt(routeData[m.index],m.fraction)
+            if(!c.isValid)return
+            items.push({name:m.name,latitude:c.latitude,longitude:c.longitude})
+        }
+        Global.planningMarkers=items
+        notice=qsTr("TOC/TOD als Planungsmarkierungen auf der Navigationskarte angezeigt. Zur Karte zurückkehren.")
+    }
+    function clearMarkers(){Global.planningMarkers=[]}
+    onVerticalEnabledChanged: if(initialized) clearMarkers()
+    onAltitudeEnabledChanged: if(initialized) clearMarkers()
+    onVerticalInputChanged: if(initialized) clearMarkers()
+    onAltitudeInputChanged: if(initialized) clearMarkers()
     readonly property var calculation: {
-        let c=Planning.calculate(effectivePlan.profile, effectivePlan.plan, routeData)
+        let c=Planning.calculate(effectivePlan.profile, effectivePlan.plan, routeData, verticalResult)
         if(altitudeEnabled && !altitudeResult.ready)
             c.issues=c.issues.concat(altitudeResult.issues.map(x=>"Höhenleistung: "+x))
         return c
@@ -42,12 +88,24 @@ Page {
         let a=Planning.copy(altitudeInput)
         a[key]=value
         if(key!=="confirmed")a.confirmed=false
+        if(key==="cruiseHeight"&&initialized)changeVertical("confirmed",false)
         altitudeInput=a
     }
     function invalidateAltitude() {
         if(altitudeInput.confirmed)editAltitude("confirmed",false)
     }
-    onRouteDataChanged: if(initialized) invalidateAltitude()
+    onRouteDataChanged: if(initialized) { invalidateAltitude(); resetLegWinds() }
+    function verticalText(){
+        let r=verticalResult
+        if(!r)return ""
+        if(!r.ready)return r.issues.join("\n")
+        let t=qsTr("Gesamt %1 min, %2 l Flugbedarf; Reise %3 min").arg(fmt(r.minutes,1)).arg(fmt(r.fuel,2)).arg(fmt(r.cruiseMinutes,1))+"\n"
+        for(let m of r.markers){
+            let c=positionAt(routeData[m.index],m.fraction)
+            t+=m.name+" · "+fmt(m.distance,1)+" NM ab Start · "+fmt(c.latitude,5)+" / "+fmt(c.longitude,5)+"\n"
+        }
+        return t
+    }
     function altitudeText() {
         let r=altitudeResult
         let t=""
@@ -124,6 +182,8 @@ Page {
     onCalculationChanged: if(initialized) invalidateRunway()
     onActiveProfileChanged: if(initialized) {
         altitudeInput=Altitude.blank(activeProfile.name)
+        verticalInput=Vertical.blank()
+        resetLegWinds()
         runwayModel=Runway.defaultModel(activeProfile.name)
         runwayInputs=[Runway.blank(),Runway.blank(),Runway.blank()]
     }
@@ -172,11 +232,13 @@ Page {
             }
         } catch(e) { notice = qsTr("Gespeicherte Eingaben konnten nicht vollständig geladen werden.") }
         altitudeInput=Altitude.blank(activeProfile.name)
+        resetLegWinds()
+        clearMarkers()
         initialized = true
     }
     onProfilesChanged: if (initialized) saved.profileJson = JSON.stringify(profiles)
     onSelectedChanged: if (initialized) saved.profileIndex = selected
-    onPlanDataChanged: if (initialized) { saved.planJson = JSON.stringify(planData); invalidateAltitude() }
+    onPlanDataChanged: if (initialized) { saved.planJson = JSON.stringify(planData); invalidateAltitude(); clearMarkers() }
 
     function setPlan(key, value) {
         let next = Planning.copy(planData)
@@ -219,7 +281,12 @@ Page {
             for(let key of Object.keys(altitudeInput))t+=key+": "+altitudeInput[key]+"\n"
             t+=altitudeText()+"\n"
         }
-        t += "\nSTRECKE (wahre Kurse; Reiseflugmodell)\n"
+        if(verticalResult){
+            t+="\nVERTIKALES STRECKENMODELL\n"+verticalText()+"\n"
+            for(let key of Object.keys(verticalInput))t+=key+": "+verticalInput[key]+"\n"
+            t+="Reisewinde je Abschnitt: "+JSON.stringify(verticalInput.legWinds)+"\n"
+        }
+        t += "\nSTRECKE (wahre Kurse; "+(verticalResult?"Phasenmodell, TH am Teilstreckenbeginn":"Reiseflugmodell")+")\n"
         for (let l of c.legs) t += l.name + ": " + fmt(l.distance,1) + " NM | TC " + fmt(l.track,0) + "° | TH " + fmt(l.heading,0) + "° | GS " + fmt(l.gs,1) + " kt | " + fmt(l.minutes,1) + " min\n"
         if (c.fuel) {
             t += "\nKRAFTSTOFF (Liter)\n"
@@ -240,7 +307,7 @@ Page {
             t+=runwayText(runwayResults[k])+"\n"
         }
         t += "\nHINWEISE\n" + (c.issues.length ? c.issues.join("\n") : "Keine Abweichung in den eingegebenen Teilprüfungen erkannt.") +
-            "\nNicht unabhängig geprüft: Start-/Landestrecken, nichttragende Teile, individuelle Sonderbeladungsdiagramme, aktuelle Betriebs-/Reservevorschriften. Steig-/Sinkzeit pauschal zusätzlich zur Reiseflugstrecke.\n"
+            "\nNicht unabhängig geprüft: Start-/Landestrecken, nichttragende Teile, individuelle Sonderbeladungsdiagramme, aktuelle Betriebs-/Reservevorschriften. Bei deaktiviertem Phasenmodell Steig-/Sinkzeit pauschal zusätzlich. Keine Gelände-/Hindernisprüfung.\n"
         return t
     }
 
@@ -425,6 +492,7 @@ Page {
                     }
                     Button {
                         Layout.fillWidth: true
+                        visible: !(page.altitudeEnabled&&page.verticalEnabled)
                         text: qsTr("Wind aus Enroute übernehmen")
                         onClicked: {
                             let direction = Navigator.wind.directionFrom.toDEG()
@@ -439,7 +507,7 @@ Page {
                         delegate: NumericInput {
                             required property var modelData
                             caption: modelData.label
-                            visible: !page.altitudeEnabled || (modelData.key!=="climbMin"&&modelData.key!=="descMin")
+                            visible: (!page.altitudeEnabled || (modelData.key!=="climbMin"&&modelData.key!=="descMin")) && (!(page.altitudeEnabled&&page.verticalEnabled)|| (modelData.key!=="windFrom"&&modelData.key!=="windSpeed"))
                             currentValue: page.planData[modelData.key]
                             onEdited: newValue => page.setPlan(modelData.key, newValue)
                         }
@@ -452,7 +520,7 @@ Page {
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: qsTr("Reiseflug wird für die gesamte Strecke berechnet. Steig- und Sinkzeiten werden zusätzlich angesetzt. Reserven sind manuell nach den geltenden Anforderungen festzulegen.")
+                        text: page.altitudeEnabled&&page.verticalEnabled?qsTr("Strecke und Kraftstoff werden getrennt nach Flugphasen berechnet; Wind im Reiter Höhe eingeben. Reserven manuell festlegen."):qsTr("Reiseflug wird für die gesamte Strecke berechnet. Steig- und Sinkzeiten werden zusätzlich angesetzt. Reserven manuell festlegen.")
                         wrapMode: Text.Wrap
                     }
                     Button {
@@ -627,8 +695,21 @@ Page {
                     }
                     SectionTitle { text: qsTr("Navigationslog (wahr)") }
                     Label {
+                        visible: !!page.verticalResult
                         Layout.fillWidth: true
-                        text: qsTr("Strecke: %1 NM · Reiseflugzeit: %2 min").arg(page.fmt(page.calculation.distance,1)).arg(page.fmt(page.calculation.routeMinutes,1))
+                        text: page.verticalText()
+                        wrapMode: Text.Wrap
+                    }
+                    Button {
+                        visible: !!page.verticalResult
+                        enabled: !!page.verticalResult && page.verticalResult.ready && page.verticalResult.markers.length>0
+                        Layout.fillWidth: true
+                        text: qsTr("TOC / TOD auf Karte anzeigen")
+                        onClicked: page.publishMarkers()
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        text: (page.verticalResult?qsTr("Strecke: %1 NM · Gesamtflugzeit: %2 min"):qsTr("Strecke: %1 NM · Reiseflugzeit: %2 min")).arg(page.fmt(page.calculation.distance,1)).arg(page.fmt(page.calculation.routeMinutes,1))
                         wrapMode: Text.Wrap
                     }
                     Repeater {
@@ -646,7 +727,7 @@ Page {
                     }
                     Label {
                         Layout.fillWidth: true
-                        text: qsTr("Nicht unabhängig geprüft: Start-/Landestrecken, nichttragende Teile, individuelle Sonderbeladungsdiagramme und aktuelle Betriebs-/Reserveanforderungen. Steuerkurse sind wahr, nicht magnetisch.")
+                        text: qsTr("Nicht unabhängig geprüft: Start-/Landestrecken, Gelände, Hindernisse, Luftraum, Sonderbeladungsdiagramme und Reserveanforderungen. Steuerkurse sind wahr; im Phasenmodell der erste Teilabschnitt, keine fortlaufende Steueranweisung.")
                         wrapMode: Text.Wrap
                     }
                     Button {
@@ -974,6 +1055,81 @@ Page {
                         checked: page.altitudeInput.confirmed
                         onToggled: page.editAltitude("confirmed",checked)
                     }
+                    SectionTitle { text: qsTr("Vertikale Flugphasen und Höhenwind") }
+                    CheckBox {
+                        Layout.fillWidth: true
+                        text: qsTr("TOC/TOD und getrennte Flugphasen berechnen")
+                        checked: page.verticalEnabled
+                        onToggled: page.verticalEnabled=checked
+                    }
+                    ColumnLayout {
+                        visible: page.verticalEnabled
+                        Layout.fillWidth: true
+                        ComboBox {
+                            Layout.fillWidth: true
+                            model: [qsTr("Manueller Höhenwind"),qsTr("Manueller Reisewind je Streckenabschnitt")]
+                            currentIndex: page.verticalInput.mode==="perLeg"?1:0
+                            onActivated: index=>page.changeVertical("mode",index===1?"perLeg":"manual")
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            text: qsTr("Windvektoren werden zwischen Start-, Reise- und Zielhöhe interpoliert. Horizontale TAS für Steigen/Sinken aus bestätigten Daten eingeben; keine automatische Geländefreigabe.")
+                        }
+                        Repeater {
+                            model: page.verticalInput.mode==="perLeg"?page.routeData:[]
+                            delegate: ColumnLayout {
+                                required property int index
+                                required property var modelData
+                                Layout.fillWidth: true
+                                Label { Layout.fillWidth: true; text: modelData.name; wrapMode: Text.Wrap }
+                                NumericInput {
+                                    caption: qsTr("Reisewind aus (° wahr)")
+                                    currentValue: page.verticalInput.legWinds.length>index?page.verticalInput.legWinds[index].from:""
+                                    onEdited: newValue=>page.editLegWind(index,"from",newValue)
+                                }
+                                NumericInput {
+                                    caption: qsTr("Reisewind (kt)")
+                                    currentValue: page.verticalInput.legWinds.length>index?page.verticalInput.legWinds[index].speed:""
+                                    onEdited: newValue=>page.editLegWind(index,"speed",newValue)
+                                }
+                            }
+                        }
+                        Repeater {
+                            model: [
+                                ["climbTas",qsTr("Horizontale Steig-TAS (kt)")],["descentTas",qsTr("Horizontale Sink-TAS (kt)")],
+                                ["depFrom",qsTr("Startwind aus (° wahr)")],["depSpeed",qsTr("Startwind (kt)")],
+                                ["cruiseFrom",qsTr("Reisewind aus (° wahr)")],["cruiseSpeed",qsTr("Reisewind (kt)")],
+                                ["destFrom",qsTr("Zielwind aus (° wahr)")],["destSpeed",qsTr("Zielwind (kt)")]
+                            ]
+                            delegate: NumericInput {
+                                required property var modelData
+                                visible: page.verticalInput.mode!=="perLeg" || (modelData[0]!=="cruiseFrom"&&modelData[0]!=="cruiseSpeed")
+                                caption: modelData[1]
+                                currentValue: page.verticalInput[modelData[0]]
+                                onEdited: newValue=>page.changeVertical(modelData[0],newValue)
+                            }
+                        }
+                        TextField {
+                            Layout.fillWidth: true
+                            placeholderText: qsTr("Windquelle und Prognosezeit UTC")
+                            text: page.verticalInput.source
+                            onTextEdited: page.changeVertical("source",text)
+                        }
+                        CheckBox {
+                            Layout.fillWidth: true
+                            text: qsTr("Höhenwinde, Zeiten und horizontale TAS geprüft")
+                            checked: page.verticalInput.confirmed
+                            onToggled: page.changeVertical("confirmed",checked)
+                        }
+                        Label { Layout.fillWidth: true; text: page.verticalText(); wrapMode: Text.Wrap }
+                        Button {
+                            Layout.fillWidth: true
+                            enabled: !!page.verticalResult && page.verticalResult.ready && page.verticalResult.markers.length>0
+                            text: qsTr("TOC / TOD auf Karte anzeigen")
+                            onClicked: page.publishMarkers()
+                        }
+                    }
                     SectionTitle { text: qsTr("Berechnung (Entwurf)") }
                     Label {
                         Layout.fillWidth: true
@@ -984,7 +1140,7 @@ Page {
                     Label {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
-                        text: qsTr("Reiseflug bleibt auf der gesamten Route angesetzt; Steigen und Sinken kommen zusätzlich dazu. Keine getrennten Windprofile, keine Top-of-climb-/Top-of-descent-Position. Eingaben gelten nur für diese Sitzung.")
+                        text: qsTr("Eingaben gelten nur für diese Sitzung. Ohne Phasenmodell bleibt die bisherige additive Berechnung aktiv.")
                     }
                     Button {
                         Layout.fillWidth: true
