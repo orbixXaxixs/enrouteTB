@@ -1,0 +1,10 @@
+Reference,Quantity,Value,Manufacturer part / specification,Footprint,Assembly
+Q1,1,P channel MOSFET,AO3401A,SOT-23,SMT
+U1,1,Current limiter latch-off,TPS2553DBV-1 (verify ordering code TPS2553DBVR-1),SOT-23-6,SMT
+R1,1,210 kOhm 1%,210k 1% 0805,0805,SMT
+C1 C2,2,1 uF 16V,X7R 0805,0805,SMT
+J1 J2 J3 J4,4,Harness header,1x2 2.54 mm,Through-hole,Manual
+External U2,1,5V buck-boost,Pololu S7V8F5,External wire harness,Manual
+External U3,1,BLE dev board,Adafruit Feather nRF52832,External,Manual
+External U4,1,RS232 receiver,MAX3232E 3.3V breakout,External,Manual
+External PCB,1,RX carrier,rev 0.1,External,Manual

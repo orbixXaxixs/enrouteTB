@@ -1,4 +1,6 @@
-# enrouteTB FLARM receive-only adapter — revision 0.1 (bench prototype)
+# enrouteTB FLARM receive-only adapter — revision 0.2 (bench prototype)
+
+**New default: Nordic nRF52832 BLE-only firmware and protected auxiliary-power daughterboard.** See [revision 0.2](power-rev02/README.md). The historic ESP32 notes below describe revision 0.1 USB-only comparison. Neither revision is released for flight.
 **NOT APPROVED FOR FLIGHT. Do not connect this prototype to installed avionics
 or aircraft power.** This is an experimental accessory, not a collision warning
 device, and does not replace the primary FLARM display or lookout.
@@ -34,8 +36,8 @@ behavior, GPS source priority, warning display, duplicates and reconnect
 behavior must be verified on a real device before any operational use.
 
 ## Build and bench test
-- Install PlatformIO Core 6.1.18, then from firmware/: `pio run`.
-- With the ESP32 connected by USB only: `pio run -t upload`.
+- Install PlatformIO Core 6.1.18, then from firmware/: `pio run -e feather-nrf52832` (new default) or `pio run -e esp32-c3-devkitm-1` (legacy).
+- With the correct board connected by USB only: `pio run -e feather-nrf52832 -t upload` (or explicitly select the legacy ESP32 environment).
 - From this directory: `sh tests/run.sh` (C++17 compiler and Python 3).
 - `python3 tests/simulator.py --seconds 30 --alarm` writes synthetic NMEA to
   stdout. Use `--port /dev/ttyUSB0 --baud 38400 --seconds 30 --drop-after 10`

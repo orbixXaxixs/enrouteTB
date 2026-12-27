@@ -21,4 +21,4 @@ jobs:
         with:
           python-version: '3.11'
       - run: pip install platformio==6.1.18
-      - run: pio run -d hardware/flarm-adapter/firmware
+      - run: pio run -d hardware/flarm-adapter/firmware -e feather-nrf52832 -e esp32-c3-devkitm-1
