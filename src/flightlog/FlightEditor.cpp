@@ -207,7 +207,7 @@ void Flightlog::FlightEditor::update()
             m_errors << tr("Invalid number of landings");
             break;
         case FlightEdit::Error::InvalidEngineTime:
-            m_errors << tr("Check engine time: use h:mm or whole minutes, enter both meter readings, and ensure the duration agrees with their difference.");
+            m_errors << tr("Check engine time: enter h:mm or whole minutes, two matching meter readings, or one reading plus duration.");
             break;
         }
     }

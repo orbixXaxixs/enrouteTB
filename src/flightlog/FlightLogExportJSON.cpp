@@ -56,10 +56,8 @@ auto Flightlog::FlightLogExportJSON::toJSON(const Flight& flight) -> QJsonObject
     }
 
     if (flight.engineTime().manual >= 0) json[u"engineManualMinutes"_s] = flight.engineTime().manual;
-    if (flight.engineStartMinutes() >= 0) {
-        json[u"engineStartMinutes"_s] = flight.engineStartMinutes();
-        json[u"engineEndMinutes"_s] = flight.engineEndMinutes();
-    }
+    if (flight.engineStartMinutes() >= 0) json[u"engineStartMinutes"_s] = flight.engineStartMinutes();
+    if (flight.engineEndMinutes() >= 0) json[u"engineEndMinutes"_s] = flight.engineEndMinutes();
     if (!flight.launchMethod().isEmpty()) json[u"launchMethod"_s] = flight.launchMethod();
 
     if (flight.departureCoordinate().isValid()) {

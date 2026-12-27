@@ -1392,7 +1392,8 @@ void tst_FlightEdit::engineTimeAndLaunchMethod()
     QCOMPARE(edit.result(now).flight.engineMinutes(), 45);
     QCOMPARE(edit.result(now).flight.launchMethod(), u"self"_s);
     edit.setText(FlightEdit::EngineStart, u"1234:00"_s, now);
-    QVERIFY(edit.result(now).errors.contains(Error::InvalidEngineTime));
+    QVERIFY(edit.result(now).engineTimeAcceptable);
+    QCOMPARE(edit.result(now).flight.engineTime().resolvedEnd(), 1234 * 60 + 45);
     edit.setText(FlightEdit::EngineEnd, u"1234:40"_s, now);
     QVERIFY(edit.result(now).errors.contains(Error::InvalidEngineTime));
     edit.setText(FlightEdit::EngineDuration, {}, now);

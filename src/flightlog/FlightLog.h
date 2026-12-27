@@ -223,6 +223,7 @@ public:
      *  stored; saveError() has been emitted then, and the log is unchanged.
      */
     Q_INVOKABLE bool save(const Flightlog::Flight& flight);
+    Q_INVOKABLE QString importVereinsfliegerFlight(const QVariantMap& entry);
 
     /*! \brief Remove a flight from the log by UUID
      *

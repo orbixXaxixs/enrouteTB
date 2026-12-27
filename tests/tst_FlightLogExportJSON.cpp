@@ -134,6 +134,12 @@ void tst_FlightLogExportJSON::engineTimeRoundTrip()
     QCOMPARE(read.engineStartMinutes(), 74055);
     QCOMPARE(read.engineEndMinutes(), 74085);
     QCOMPARE(read.launchMethod(), u"self"_s);
+    QVERIFY(flight.setEngineTime({45, -1, 74100}));
+    const auto singleMeter = FlightLogExportJSON::fromJSON(FlightLogExportJSON::toJSON(flight));
+    QCOMPARE(singleMeter.engineTime().manual, 45);
+    QCOMPARE(singleMeter.engineStartMinutes(), -1);
+    QCOMPARE(singleMeter.engineEndMinutes(), 74100);
+    QCOMPARE(singleMeter.engineTime().resolvedStart(), 74055);
     QVERIFY(flight.setEngineTime({0}));
     QCOMPARE(FlightLogExportJSON::fromJSON(FlightLogExportJSON::toJSON(flight)).engineMinutes(), 0);
     QCOMPARE(FlightLogExportJSON::fromJSON(QJsonObject()).engineMinutes(), -1);

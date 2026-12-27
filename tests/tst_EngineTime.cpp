@@ -28,6 +28,13 @@ static_assert(!EngineTime{31, 74055, 74085}.valid());
 static_assert(!EngineTime{-1, 74085, 74055}.valid());
 static_assert(!EngineTime{-1, 74085, -1}.valid());
 static_assert(!EngineTime{-1, -1, 74085}.valid());
+static_assert(EngineTime{45, 74055, -1}.valid());
+static_assert(EngineTime{45, 74055, -1}.resolvedEnd() == 74100);
+static_assert(EngineTime{45, -1, 74100}.resolvedStart() == 74055);
+static_assert(EngineTime{45}.resolvedStart() == -1);
+static_assert(EngineTime{45}.resolvedEnd() == -1);
+static_assert(!EngineTime{45, -1, 30}.valid());
+static_assert(!EngineTime{45, EngineTime::maximum, -1}.valid());
 static_assert(!EngineTime{-2}.valid());
 static_assert(!EngineTime{EngineTime::maximum + 1}.valid());
 

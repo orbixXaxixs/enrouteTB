@@ -20,15 +20,33 @@ struct EngineTime
     [[nodiscard]] constexpr bool valid() const
     {
         const auto inRange = [](int v) { return v >= unknown && v <= maximum; };
-        return inRange(manual) && inRange(start) && inRange(end)
-            && ((start == unknown && end == unknown)
-                || (start >= 0 && end >= start && (manual == unknown || manual == end - start)));
+        if (!inRange(manual) || !inRange(start) || !inRange(end)) return false;
+        if (start == unknown && end == unknown) return true;
+        if (start >= 0 && end >= 0)
+            return end >= start && (manual == unknown || manual == end - start);
+        if (manual < 0) return false;
+        // An actual reading plus a manually supplied duration can determine
+        // the other reading; no fictitious absolute reading is generated.
+        return start >= 0 ? manual <= maximum - start : manual <= end;
     }
 
     [[nodiscard]] constexpr int duration() const
     {
         if (!valid()) return unknown;
         return manual != unknown ? manual : (start == unknown ? unknown : end - start);
+    }
+
+    [[nodiscard]] constexpr int resolvedStart() const
+    {
+        if (!valid()) return unknown;
+        if (start >= 0) return start;
+        return end >= 0 && manual >= 0 ? end - manual : unknown;
+    }
+    [[nodiscard]] constexpr int resolvedEnd() const
+    {
+        if (!valid()) return unknown;
+        if (end >= 0) return end;
+        return start >= 0 && manual >= 0 ? start + manual : unknown;
     }
 
     [[nodiscard]] constexpr bool operator==(const EngineTime&) const = default;

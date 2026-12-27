@@ -530,7 +530,7 @@ CenteringDialog {
                     Layout.columnSpan: 2
                     Layout.fillWidth: true
                     wrapMode: Text.Wrap
-                    text: qsTr("Entweder die Laufzeit manuell eingeben oder beide Motorzählerstände. Sind alle Felder ausgefüllt, muss die Differenz zur Laufzeit passen. Leer bedeutet unbekannt, 0 bedeutet kein Motorlauf.")
+                    text: qsTr("Laufzeit manuell eingeben oder Zählerstände ablesen. Ein Zählerstand plus Laufzeit ergibt den anderen. Sind alle Felder ausgefüllt, muss die Differenz zur Laufzeit passen. Leer bedeutet unbekannt, 0 bedeutet kein Motorlauf.")
                 }
                 Button {
                     Layout.columnSpan: 2
