@@ -216,3 +216,29 @@ nichtkommerziell gemäß https://open-meteo.com/en/terms.
 
 Tests: node --test tests/icon-wind.test.cjs (synthetische Antworten;
 kein Live-Netzwerk- oder Android-Gerätetest).
+
+
+## Vertikales Streckenprofil (V6)
+
+Im Reiter **Ergebnis** unter „Vertikales Streckenprofil“ das Profil laden.
+Es werden ausschließlich lokal installierte Gelände-MBTiles und die
+Enroute-Luftraumpolygone verwendet; keine neue Datenübertragung.
+Stichproben entlang der Routenmittellinie (nominal 0,5 NM, höchstens 500
+Punkte, inklusive Wegpunktgrenzen; tatsächlicher maximaler Abstand angezeigt).
+Die Fluglinie verwendet die exakten berechneten Teilphasen des Höhenflugmodells;
+Druckhöhen und FL werden mit manuell eingegebenem QNH in ISA-angezeigte
+Höhen umgerechnet, nicht in wahre geometrische Höhen. Kein QNH-Ersatzwert.
+Geländelücken und nicht auflösbare Luftraumgrenzen werden gekennzeichnet.
+Keine Korridorprüfung, keine Aktivierungsprüfung, keine automatische
+Kollisionswarnung. Kartenabdeckung und Vollständigkeit sind nicht garantiert.
+
+Manuelle Hindernisse (Distanz ab Start, Oberkante ft MSL, Name/Quelle) sind
+sitzungsgebunden und werden bei Routenänderung gelöscht. Lokal vorhandene
+NOTAM-OBST-Kartenbezugspunkte bis ca. 2 NM um Stichproben können als orange
+Marken erscheinen (max. 100); sie sind keine bestätigten Hindernispositionen,
+Höhen unbekannt, NOTAM separat lesen. Keine vollständige Hindernisdatenbank.
+Berechnung nur bei Tastendruck; Änderungen der Karten verwerfen das Profil.
+
+Tests: node --test tests/route-profile.test.cjs tests/vertical-route.test.cjs.
+Vor Einsatz unabhängig mit offiziellen Flugvorbereitungsunterlagen und
+am Android-Gerät prüfen. Kein Freigabe- oder Sicherheitsnachweis.

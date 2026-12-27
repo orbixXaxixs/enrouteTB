@@ -27,8 +27,8 @@ function triangle(tas,track,v){
 }
 // Positions use distance along actual route legs. Zero-length legs are rejected.
 function calculate(route,alt,input,forecast) {
-    var r={ready:false,issues:[],legs:[],markers:[],minutes:NaN,fuel:NaN,distance:NaN}
-    function fail(s){r.issues.push(s);r.legs=[];r.markers=[];return r}
+    var r={ready:false,issues:[],legs:[],markers:[],profile:[],minutes:NaN,fuel:NaN,distance:NaN}
+    function fail(s){r.issues.push(s);r.legs=[];r.markers=[];r.profile=[];return r}
     if(!alt||!alt.ready)return fail("Höhenleistungsdaten zuerst vollständig bestätigen.")
     if(!input.confirmed||!String(input.source||"").trim())return fail("Windquelle und horizontale TAS für den Flug bestätigen.")
     if(!route.length||route.length>500||route.some(l=>!positive(l.distance)||!Number.isFinite(l.track)))return fail("Route ohne Nullstrecken (max. 500 Abschnitte) erforderlich.")
@@ -72,7 +72,13 @@ function calculate(route,alt,input,forecast) {
                 var dist=Math.min(room,remaining*tri.gs/60),dt=dist*60/tri.gs
                 if(!positive(dist)||!positive(dt))return false
                 var lo=reverse?cursor.offset-dist:cursor.offset
-                out.push({index:cursor.i,phase:phase,offset:lo,distance:dist,minutes:dt,fuel:step.fuel*dt/step.minutes,gs:tri.gs,heading:tri.heading,track:l.track,wind:wind(w)})
+                var a=phase==="Steigen"?alt.atmospheres[0].pressure:alt.atmospheres[1].pressure
+                var b=phase==="Steigen"?alt.atmospheres[1].pressure:alt.atmospheres[2].pressure
+                var span=1/steps.length, base=step.fraction-span/2
+                var elapsed=step.minutes-remaining
+                var f0=reverse?base+span*(1-(elapsed+dt)/step.minutes):base+span*elapsed/step.minutes
+                var f1=reverse?base+span*(1-elapsed/step.minutes):base+span*(elapsed+dt)/step.minutes
+                out.push({startPressure:a+(b-a)*f0,endPressure:a+(b-a)*f1,index:cursor.i,phase:phase,offset:lo,distance:dist,minutes:dt,fuel:step.fuel*dt/step.minutes,gs:tri.gs,heading:tri.heading,track:l.track,wind:wind(w)})
                 cursor.offset+=reverse?-dist:dist
                 remaining-=dt
             }
@@ -89,14 +95,16 @@ function calculate(route,alt,input,forecast) {
         var tri=triangle(alt.cruise.tas,l.track,winds[i])
         if(!tri)return fail("Reiseflug-Winddreieck nicht lösbar.")
         var dt=60*dist/tri.gs
-        cruise.push({index:i,phase:"Reise",offset:lo,distance:dist,minutes:dt,fuel:dt*alt.cruise.flow/60,gs:tri.gs,heading:tri.heading,track:l.track,wind:wind(winds[i])})
+        cruise.push({startPressure:alt.atmospheres[1].pressure,endPressure:alt.atmospheres[1].pressure,index:i,phase:"Reise",offset:lo,distance:dist,minutes:dt,fuel:dt*alt.cruise.flow/60,gs:tri.gs,heading:tri.heading,track:l.track,wind:wind(winds[i])})
     }
     var parts=forward.concat(cruise,backward.reverse())
     var minute=0,fuel=0,distance=0
     // Merge consecutive phase/leg slices. Heading and wind in the log are
     // representative of the first slice, not a constant steering instruction.
     for(var k=0;k<parts.length;k++){
-        var p=parts[k];minute+=p.minutes;fuel+=p.fuel;distance+=p.distance
+        var p=parts[k]
+        r.profile.push({startNM:distance,endNM:distance+p.distance,startPressure:p.startPressure,endPressure:p.endPressure,phase:p.phase})
+        minute+=p.minutes;fuel+=p.fuel;distance+=p.distance
         var prev=r.legs[r.legs.length-1]
         if(prev&&prev.index===p.index&&prev.phase===p.phase){prev.distance+=p.distance;prev.minutes+=p.minutes;prev.fuel+=p.fuel;prev.gs=60*prev.distance/prev.minutes}
         else r.legs.push(Object.assign({name:route[p.index].name+" · "+p.phase},p))

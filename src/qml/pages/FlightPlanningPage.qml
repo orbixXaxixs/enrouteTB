@@ -783,6 +783,12 @@ Page {
                         text: qsTr("Start- und Landestrecken prüfen")
                         onClicked: tabs.currentIndex=3
                     }
+                    RouteProfileView {
+                        Layout.fillWidth: true
+                        active: page.visible && tabs.currentIndex===2
+                        routeData: page.routeData
+                        verticalResult: page.verticalResult
+                    }
                     SectionTitle { text: qsTr("Navigationslog (wahr)") }
                     Label {
                         visible: !!page.verticalResult

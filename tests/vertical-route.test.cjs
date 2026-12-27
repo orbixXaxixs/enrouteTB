@@ -15,3 +15,14 @@ test('short route, missing data and invalid winds fail closed',()=>{let x=V.calc
 test('zero phase creates no marker, requires no phase TAS or endpoint winds',()=>{let a=altitude();a.climb={minutes:0,steps:[]};a.descent={minutes:0,steps:[]};let i=input();i.depSpeed='';i.destSpeed='';i.climbTas='';i.descentTas='';let x=V.calculate(route,a,i,null,0);assert.equal(x.ready,true);assert.equal(x.markers.length,0);near(x.minutes,30)})
 test('fuel and mass consume exact trip instead of additive model',()=>{let a=altitude(),x=V.calculate(route,a,input(),null,0),p=Object.assign(P.blankProfile(),{tas:120,cruise:24,climb:30,descent:12,taxi:0}),i=Object.assign(P.blankPlan(),{climbMin:6,descMin:6,alternateMin:0,reserveMin:30,extraPct:0});let c=P.calculate(p,i,route,x);near(c.fuel.trip,x.fuel);near(c.routeMinutes,x.minutes);let bad=P.calculate(p,i,route,{ready:false,issues:['bad']});assert.equal(bad.fuel,null);assert.ok(bad.issues.includes('bad'))})
 test('per-leg winds change phase and cruise distances; missing values fail',()=>{let i=input();i.mode='perLeg';i.legWinds=[{from:90,speed:30},{from:270,speed:10},{from:0,speed:0}];let x=V.calculate(route,altitude(),i);assert.equal(x.ready,true);assert.ok(x.markers[0].distance<9);near(x.distance,60);i.legWinds[1].speed='';assert.equal(V.calculate(route,altitude(),i).ready,false)})
+test('profile continuous in distance and pressure, markers coincide with cruise',()=>{
+    let x=V.calculate(route,altitude(),input(),null),p=x.profile
+    assert.ok(x.ready&&p.length>3)
+    near(p[0].startNM,0);near(p[0].startPressure,0)
+    near(p.at(-1).endNM,60);near(p.at(-1).endPressure,0)
+    for(let i=1;i<p.length;i++){near(p[i-1].endNM,p[i].startNM);near(p[i-1].endPressure,p[i].startPressure)}
+    for(let s of p){if(s.phase==='Steigen')assert.ok(s.endPressure>=s.startPressure);if(s.phase==='Sinken')assert.ok(s.endPressure<=s.startPressure)}
+    near(p.find(s=>s.phase==='Reise').startNM,x.markers[0].distance)
+    near(p.find(s=>s.phase==='Sinken').startNM,x.markers[1].distance)
+    assert.equal(V.calculate([{distance:15,track:90}],altitude(),input(),null).profile.length,0)
+})
