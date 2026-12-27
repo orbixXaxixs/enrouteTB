@@ -242,3 +242,83 @@ Berechnung nur bei Tastendruck; Änderungen der Karten verwerfen das Profil.
 Tests: node --test tests/route-profile.test.cjs tests/vertical-route.test.cjs.
 Vor Einsatz unabhängig mit offiziellen Flugvorbereitungsunterlagen und
 am Android-Gerät prüfen. Kein Freigabe- oder Sicherheitsnachweis.
+
+
+## Korridorprüfung und lokaler Hindernisimport (V7, Beta)
+
+Im Ergebnis unter „Vorausschauende Streckenprüfung“ aktivieren. Eigene
+Halbbreite (0,1–5 NM), vertikalen Prüfabstand (0–5000 ft, keine empfohlenen
+oder gesetzlichen Mindestwerte), Flugdatum UTC, gültiges QNH und bestätigte
+Höhenfluglinie eingeben. Streckenprofil laden, dann „Geometrische Konflikte
+prüfen“. Die Funktion bleibt aus, bis sie ausdrücklich aktiviert wird.
+Fünf Stichproben je Station (Mittellinie, ±50 % und ±100 % Halbbreite).
+Max. 500 Stationen / 2500 Abfragen. Kein flächendeckender Korridor:
+Zwischenräume, Kurven an Wegpunkten, aktuelle Kartenabdeckung und
+unvollständige Höhen können nicht garantiert erfasst werden.
+Für importierte Punkte wird unabhängig von den Gelände-Stichproben der
+sphärische Überlappungsbereich mit jedem Streckenabschnitt ermittelt; die
+niedrigste Höhe aus der berechneten Fluglinie in diesem Bereich wird mit
+der Hindernisoberkante verglichen. Manuelle Hindernisse werden an ihrer
+eingetragenen Routendistanz geprüft. Keine Flächen-/Linienhindernisse.
+Luftraumhinweise sind rein geometrisch (auch E/G); Aktivierung, Freigabe,
+NOTAM, Flugregeln und tatsächliche Höhen bleiben ungeprüft. Keine
+Entwarnung, keine Live-/GPS-Kollisionswarnung, keine Navigationsführung.
+QNH/ISA-Höhen sind keine wahren geometrischen Höhen. Trefferzahlen sind
+Beobachtungen inklusive möglicher Mehrfachzählungen, Liste max. 40,
+Puffer max. 10000 (weitere Beobachtungen gezählt und ausgewiesen).
+Kartendaten-, Eingabe- und Routenänderungen verwerfen Ergebnisse;
+Dateiimport ist lokal und sitzungsgebunden, keine Hintergrundübertragung.
+
+### Amtliche Quelle und Datenrechte
+
+DFS Geo-Daten: https://www.dfs.de/homepage/de/services/geo-daten/
+Datensatzportal: https://aip.dfs.de/datasets/
+DFS verweist auf unterschiedliche Nutzungsbedingungen je Datensatz.
+EnrouteTB liefert **keine DFS-Daten** mit und behauptet keine Freigabe
+für deren Weitergabe. Der Nutzer muss die passende Lizenz für lokalen
+Einsatz prüfen, den Datensatz rechtmäßig beziehen und dessen tatsächliche
+Gebietsabdeckung und Gültigkeit dokumentieren. Eine offizielle Datei
+stand beim Entwickeln nicht zur Verfügung. Import und AIXM-Konverter
+wurden nur mit synthetischen Testdaten geprüft. Die Quellenangaben werden
+nicht authentifiziert; abgelaufene/nicht zum Flugdatum passende Daten
+werden als solche beschriftet (weiterhin als Hinweise, keine Freigabe);
+selbst passende Datumsangaben sind kein Vollständigkeitsnachweis.
+
+### Konvertierung / Import
+
+`tools/convert_obstacles.py` (Python 3, Standardbibliothek) schreibt
+`enroute-obstacles-v1` JSON aus einem überprüften UTF-8-CSV mit exakt
+`id,lat,lon,top_ft_msl` (WGS84 Dezimalgrad, absolute Oberkante in ft MSL,
+keine AGL-Höhen). Metadaten: Quelle, Ausgabe, Gebietsabdeckung,
+Lizenzangabe, gültig von/bis (UTC-Datum inklusive), Anzahl ausgeschlossener
+Datensätze. Max. 60.000 Punkte / 8 MiB. Bei größerer Datei regional
+eindeutig abgrenzen und Metadaten entsprechend anpassen.
+
+Beispiel mit **Platzhaltern**, keine realen Flugdaten:
+
+```sh
+python3 tools/convert_obstacles.py eingabe.csv hindernisse.json \
+  --source "QUELLE" --edition "AUSGABE" --coverage "GEBIET" \
+  --license "NUTZUNGSBEDINGUNGEN" --valid-from JJJJ-MM-TT \
+  --valid-through JJJJ-MM-TT
+```
+
+Optional `--input-format aixm --confirm-aixm-top-msl` für einen engen
+AIXM 5.1/5.1.1-Punkt-Subset: eine BASELINE pro VerticalStructure,
+explizites EPSG:4326 oder CRS84, ElevatedPoint mit MSL/EGM_96/EGM_2008
+und FT/M. Vor Bestätigung anhand der gelieferten Produktspezifikation
+sicherstellen, dass die Elevation die Oberkante darstellt und der
+Höhenbezug geeignet ist. Keine Interpretation zeitlicher Deltas,
+Linien, Flächen, fehlender CRS/Datum oder vertikaler Ausdehnung als
+Oberkante. Nicht unterstützte Features/Parts verhindern standardmäßig
+die Ausgabe. Nur nach fachlicher Prüfung kann mit `--allow-exclusions`
+ein ausdrücklich unvollständiger Auszug erzeugt werden; Anzahl wird
+übertragen. `--excluded N` dokumentiert zusätzlich bereits bei der
+Quellaufbereitung ausgeschlossene Einträge. Keine Extrapolation oder
+Umdeutung fehlender Datensätze. AIXM-Modell:
+https://aixm.aero/sites/default/files/imce/AIXM511HTML/AIXM/Class_VerticalStructurePartGeometry.html
+
+JSON auf das Android-Gerät kopieren, in der Prüfung lokale Nutzung
+bestätigen und die Datei über den Dateiauswahldialog importieren.
+Dateiauswahl/Qt-QML muss noch auf einem Android-Gerät getestet werden.
+Tests: `node --test tests/route-conflicts.test.cjs tests/obstacle-converter.test.cjs`.

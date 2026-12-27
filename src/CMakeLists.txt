@@ -744,6 +744,8 @@ qt_add_qml_module(${PROJECT_NAME}
     qml/pages/VerticalRoute.js
     qml/pages/RouteProfile.js
     qml/pages/RouteProfileView.qml
+    qml/pages/RouteConflicts.js
+    qml/pages/ConflictReview.qml
     qml/pages/IconWind.js
     qml/pages/FlightRouteLibrary.qml
     qml/pages/InfoPage.qml
@@ -762,6 +764,8 @@ qt_add_qml_module(${PROJECT_NAME}
     SOURCES
     ui/FlightPlanningReport.h
     ui/FlightPlanningReport.cpp
+    ui/ObstacleFile.h
+    ui/ObstacleFile.cpp
     ui/DistanceSortProxyModel.h
     ui/DistanceSortProxyModel.cpp
     ui/NameFilterProxyModel.h

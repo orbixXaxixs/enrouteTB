@@ -17,6 +17,9 @@ ColumnLayout {
     property var notices: []
     property int cursor: 0
     property bool loaded: false
+    property real sampledWidth: 0
+    readonly property real requestWidth: conflict.requestedWidth
+    onRequestWidthChanged: if(loaded||queue.length)clear(qsTr("Korridor geändert – Profil neu laden."))
     property string status: ""
     readonly property real total: routeData ? routeData.reduce((a,l)=>a+l.distance,0) : 0
     readonly property var qnh: RP.number(qnhField.text)
@@ -51,6 +54,7 @@ ColumnLayout {
     }
     function loadProfile(){
         clear("")
+        sampledWidth=requestWidth
         queue=RP.positions(routeData,500)
         if(!queue.length){status=qsTr("Gültige Route mit weniger als 500 Abschnitten erforderlich.");return}
         status=qsTr("Lokale Karten werden abgetastet …")
@@ -76,27 +80,42 @@ ColumnLayout {
         } catch(e) { result=[] }
         notices=result
     }
+    function readPoint(c){
+        let terrain=NaN,spaces=[],known=false
+        if(c.isValid){
+            try{terrain=GeoMapProvider.terrainElevationAMSL(c).toFeet()}catch(e){}
+            try{
+                for(let a of GeoMapProvider.airspacesAtPosition(c)){
+                    if(a.isValid)spaces.push({name:String(a.name),category:String(a.CAT),lower:String(a.lowerBound),
+                        upper:String(a.upperBound),min:String(a.lowerBoundMin),max:String(a.upperBoundMax)})
+                }
+                known=true
+            }catch(e){}
+        }
+        return {terrain:terrain,spaces:spaces,known:known}
+    }
     Timer {
         interval: 16
         repeat: true
         running: view.active && view.queue.length>0
         onTriggered: {
             let chunk=[]
-            for(let i=0;i<4&&view.cursor<view.queue.length;i++,view.cursor++){
+            for(let i=0;i<(view.sampledWidth>0?1:4)&&view.cursor<view.queue.length;i++,view.cursor++){
                 let p=view.queue[view.cursor],l=view.routeData[p.index]
                 let c=l.a.isValid&&l.b.isValid?l.a.atDistanceAndAzimuth(l.a.distanceTo(l.b)*p.fraction,l.a.azimuthTo(l.b)):QtPositioning.coordinate()
-                let terrain=NaN,spaces=[],known=false
-                if(c.isValid){
-                    try{terrain=GeoMapProvider.terrainElevationAMSL(c).toFeet()}catch(e){}
-                    try{
-                        for(let a of GeoMapProvider.airspacesAtPosition(c)){
-                            if(a.isValid)spaces.push({name:String(a.name),category:String(a.CAT),lower:String(a.lowerBound),
-                                upper:String(a.upperBound),min:String(a.lowerBoundMin),max:String(a.upperBoundMax)})
-                        }
-                        known=true
-                    }catch(e){}
+                let center=view.readPoint(c),checks=[]
+                if(view.sampledWidth>0){
+                    checks.push(center)
+                    // Local forward bearing on the great-circle leg, reverse at destination.
+                    let bearing=c.isValid?(p.fraction<1-1e-8?c.azimuthTo(l.b): (c.azimuthTo(l.a)+180)%360):NaN
+                    for(let offset of [-1,-0.5,0.5,1]){
+                        let side=c.isValid&&Number.isFinite(bearing)
+                           ?c.atDistanceAndAzimuth(Math.abs(offset)*view.sampledWidth*1852,(bearing+(offset<0?270:90))%360)
+                           :QtPositioning.coordinate()
+                        checks.push(view.readPoint(side))
+                    }
                 }
-                chunk.push({distance:p.distance,coordinate:c,terrain:terrain,spaces:spaces,known:known})
+                chunk.push({distance:p.distance,coordinate:c,terrain:center.terrain,spaces:center.spaces,known:center.known,checks:checks})
             }
             view.samples=view.samples.concat(chunk)
             if(view.cursor>=view.queue.length){
@@ -126,6 +145,18 @@ ColumnLayout {
         text: !view.qnhValid ? qsTr("Ohne gültiges QNH keine Druckhöhen- oder FL-Darstellung.")
               : qsTr("Fluglinie und FL-Grenzen: ISA/QNH-Näherung, keine wahre geometrische Höhe. Temperatur- und Druckänderungen nicht berücksichtigt.")
     }
+    ConflictReview {
+        id: conflict
+        Layout.fillWidth: true
+        pageActive: view.active
+        profileLoaded: view.loaded
+        sampledWidth: view.sampledWidth
+        routeData: view.routeData
+        samples: view.samples
+        plan: view.planned
+        manualObstacles: view.obstacles
+        qnh: view.qnh
+    }
     Button {
         Layout.fillWidth: true
         text: view.queue.length?qsTr("Profil laden (%1/%2)").arg(view.cursor).arg(view.queue.length):qsTr("Streckenprofil laden / aktualisieren")
@@ -147,6 +178,8 @@ ColumnLayout {
         property var planData: view.planned
         property var obstacleData: view.obstacles
         property var notamData: view.notices
+        property var conflictResult: conflict.result
+        onConflictResultChanged: requestPaint()
         property var markers: view.verticalResult&&view.verticalResult.ready?view.verticalResult.markers:[]
         property real pressure: view.qnh
         onSampleDataChanged: requestPaint()
@@ -209,6 +242,10 @@ ColumnLayout {
                 ctx.fillStyle="#334155";ctx.fillText(m.name,Math.min(x(m.distance)+2,R-22),T+10)
             }
             ctx.restore()
+            if(conflictResult)for(let h of conflictResult.items){
+                ctx.fillStyle=h.kind==="unknown"?"#a16207":"#b91c1c"
+                ctx.fillRect(x(h.start)-1,T,Math.max(3,x(h.end)-x(h.start)),4)
+            }
             ctx.fillStyle="#c2410c"
             for(let d of notamData)ctx.fillRect(x(d)-1,B+2,3,7)
             ctx.textAlign="center";ctx.fillStyle="#334155"
@@ -218,7 +255,7 @@ ColumnLayout {
     }
     Label {
         Layout.fillWidth: true; wrapMode: Text.Wrap; visible: view.loaded
-        text: qsTr("Braun Gelände · Blau/Rot Luftraum · Türkis Fluglinie · Rot Dreieck manuelles Hindernis · Grau am Fuß fehlende Geländedaten · Orange am Fuß Hindernis-NOTAM-Bezugspunkt. *Fluglinie/FL nur QNH-Näherung.")
+        text: qsTr("Braun Gelände · Blau/Rot Luftraum · Türkis Fluglinie · Rot Dreieck manuelles Hindernis · Grau am Fuß fehlende Geländedaten · Orange am Fuß Hindernis-NOTAM-Bezugspunkt · Am oberen Rand Stichproben-Konflikthinweise (sichtbare Listeneinträge). *Fluglinie/FL nur QNH-Näherung.")
     }
     Label {
         Layout.fillWidth: true; wrapMode: Text.Wrap; visible: view.loaded
