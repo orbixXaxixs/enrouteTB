@@ -8,6 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(ExternalProject)
 option(QTDEPLOY "Generate and run Qt deployment scripts" OFF)
+option(ENROUTE_DIRECT_OPERA "Build the native OPERA HDF5 radar decoder" ON)
 option(FLIGHTLOG "Build the flight log UI and its background-location declarations (work in progress)" OFF)
 
 # Up to Qt 6.11, Qt for iOS ships a single "ios" kit with one fat static library per

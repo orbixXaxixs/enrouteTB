@@ -178,6 +178,10 @@ set(SOURCES
     weather/ObserverList.h
     weather/TAF.h
     weather/WeatherDataProvider.h
+    weather/OperaProjection.h
+    weather/OperaRadarDecoder.h
+    weather/OperaRadarProvider.h
+    weather/ForecastWindProvider.h
     weather/Wind.h
 
     # C++ files
@@ -297,6 +301,9 @@ set(SOURCES
     weather/ObserverList.cpp
     weather/TAF.cpp
     weather/WeatherDataProvider.cpp
+    weather/OperaRadarDecoder.cpp
+    weather/OperaRadarProvider.cpp
+    weather/ForecastWindProvider.cpp
     weather/Wind.cpp
 )
 
@@ -326,6 +333,7 @@ set(ENROUTE_COMMON_LIBRARIES
     Qt6::Concurrent
     Qt6::Core
     Qt6::HttpServer
+    Qt6::Network
     Qt6::Positioning
     Qt6::Quick
     Qt6::QuickControls2
@@ -336,6 +344,11 @@ set(ENROUTE_COMMON_LIBRARIES
     enrouteOGN
     libzip::zip
 )
+if(ENROUTE_DIRECT_OPERA)
+    list(APPEND ENROUTE_COMMON_LIBRARIES hdf5-static)
+    add_compile_definitions(ENROUTE_HAVE_HDF5)
+endif()
+
 
 #
 # Generate Android executable
@@ -677,6 +690,10 @@ qt_add_qml_module(${PROJECT_NAME}
     qml/items/ExportFormatMenu.qml
     qml/items/FilterField.qml
     qml/items/FlightMap.qml
+    qml/items/OperaRadarOverlay.qml
+    qml/items/WindMapOverlay.qml
+    qml/items/WindForecastDialog.qml
+    qml/items/WindForecastMath.js
     qml/items/FlightVector.qml
     qml/items/Footer.qml
     qml/items/Global.qml

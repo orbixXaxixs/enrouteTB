@@ -98,3 +98,16 @@ qt_add_executable(tst_MapLibreLabels
 target_include_directories(tst_MapLibreLabels SYSTEM PRIVATE $<TARGET_PROPERTY:mbgl-core,INCLUDE_DIRECTORIES>)
 target_link_libraries(tst_MapLibreLabels PRIVATE QMapLibre::Core Qt6::Core Qt6::Test)
 add_test(NAME MapLibreLabels COMMAND tst_MapLibreLabels)
+
+
+# Pure QML JavaScript forecast math uses Node only as a deterministic test runner.
+find_program(ENROUTE_NODE_EXECUTABLE NAMES node nodejs)
+if(ENROUTE_NODE_EXECUTABLE)
+    add_test(NAME WindForecastMath
+        COMMAND ${ENROUTE_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tst_WindForecastMath.js)
+endif()
+
+# Direct radar projection is independently testable without Qt or HDF5.
+add_executable(tst_OperaProjection tst_OperaProjection.cpp)
+target_include_directories(tst_OperaProjection PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME OperaProjection COMMAND tst_OperaProjection)

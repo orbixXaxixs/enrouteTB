@@ -517,6 +517,56 @@ Item {
                     }
                 }
 
+                OperaRadarOverlay {
+                    id: radarOverlay
+                    anchors.fill: flightMap
+                    mapView: flightMap
+                    visible: OperaRadarProvider.enabled
+                }
+
+                WindMapOverlay {
+                    id: windOverlay
+                    anchors.fill: flightMap
+                    mapView: flightMap
+                    visible: false
+                }
+
+                WindForecastDialog {
+                    id: windDialog
+                    mapView: flightMap
+                    overlay: windOverlay
+                    precipitationOverlay: radarOverlay
+                }
+
+                Label {
+                    anchors.horizontalCenter: parent.horizontalCenter
+                    anchors.top: parent.top
+                    anchors.topMargin: SafeInsets.top + 4
+                    width: Math.min(implicitWidth, parent.width * 0.65)
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    padding: 5
+                    visible: windOverlay.visible || radarOverlay.visible
+                    color: "white"
+                    background: Rectangle { color: "#cc203040"; radius: 5 }
+                    text: {
+                        let radarText = ""
+                        if (radarOverlay.visible)
+                            radarText = radarOverlay.renderable ? qsTr("OPERA / EUMETNET · CC BY 4.0 · %1 UTC · Grey: no data")
+                                .arg(new Date(OperaRadarProvider.observed*1000).toISOString().slice(11,16)) :
+                                qsTr("OPERA: no current observation")
+                        if (!windOverlay.visible) return radarText
+                        const data = windOverlay.data
+                        if (!data || windOverlay.values.length !== 25)
+                            return radarText + "\n" + qsTr("Wind: no valid forecast")
+                        return radarText + (radarText ? "\n" : "") + (data.model === "icon_eu" ? "DWD ICON-EU" : "ECMWF IFS 0.25°")
+                            + " / Open-Meteo\n" + new Date(windOverlay.forecastTime*1000).toISOString().slice(0,16).replace("T"," ") + " UTC"
+                            + " · " + (ForecastWindProvider.altitudeFeet === 0 ? qsTr("Ground") : ForecastWindProvider.altitudeFeet + " ft MSL")
+                            + "\n" + qsTr("Downloaded %1 h ago · model run unknown").arg(Math.floor((windOverlay.now-data.downloaded)/3600))
+                            + "\n" + qsTr("Blue <10 · teal 10–19 · green 20–29 · amber 30–39 · red ≥40 kt")
+                    }
+                }
+
                 Pane {
                     Material.elevation: 1
                     anchors.centerIn: parent
@@ -809,6 +859,12 @@ Item {
                                 } else
                                     Global.mapBearingPolicy = Global.mapBearingRevertPolicyRect
                             }
+                        }
+
+                        MapButton {
+                            text: "WX"
+                            visible: !Global.currentVAC.isValid
+                            onClicked: windDialog.open()
                         }
 
                         MapButton {
