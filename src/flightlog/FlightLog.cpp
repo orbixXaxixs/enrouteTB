@@ -33,6 +33,7 @@
 #include "geomaps/Waypoint.h"
 #include "flightlog/FlightDetector.h"
 #include "flightlog/FlightLog.h"
+#include "flightlog/VereinsfliegerProtocol.h"
 #include "flightlog/FlightLogExtras.h"
 #include "flightlog/FlightLogBackground.h"
 #include "flightlog/FlightLogExportForeFlight.h"
@@ -191,6 +192,34 @@ bool Flightlog::FlightLog::save(const Flightlog::Flight& flight)
     auto f = flight;
     resolveCoordinates(f);
     return storeFlight(f, nullptr);
+}
+
+
+QString Flightlog::FlightLog::importVereinsfliegerFlight(const QVariantMap& entry)
+{
+    const auto draft = VF::parseDraft(entry);
+    if (!draft || !draft->start.isValid() || !draft->end.isValid() || draft->end < draft->start ||
+        draft->end > QDateTime::currentDateTimeUtc() || draft->callsign.isEmpty() ||
+        draft->departure.isEmpty() || draft->arrival.isEmpty() || draft->landings < 1 || draft->landings > 99)
+        return tr("Ungültiger Vereinsflieger-Datensatz.");
+    Flight imported(QUuid::fromString(draft->uuid));
+    if (findFlight(imported.uuid())) return tr("Dieser Vereinsflieger-Flug ist bereits lokal gespeichert.");
+    for (const auto& existing : m_model->flights()) {
+        VF::Draft local;
+        local.callsign = existing.aircraftCallsign();
+        local.start = existing.startTime(); local.end = existing.landingTime();
+        if (VF::localOverlap(*draft, local))
+            return tr("Möglicher lokaler Doppeleintrag. Der vorhandene GPS-Flug wird nicht überschrieben.");
+    }
+    imported.setAircraftCallsign(draft->callsign);
+    imported.setDepartureICAO(draft->departure); imported.setArrivalICAO(draft->arrival);
+    imported.setStartTime(draft->start); imported.setLandingTime(draft->end);
+    imported.setOffBlockTime(draft->offBlock); imported.setOnBlockTime(draft->onBlock);
+    imported.setPilotName(draft->pilot); imported.setComments(draft->comment);
+    imported.setLandingCount(draft->landings); imported.setLaunchMethod(draft->launch);
+    if (!imported.setEngineTime({-1, draft->meterStart, draft->meterEnd}))
+        return tr("Ungültige Motorzählerdaten.");
+    return save(imported) ? QString() : tr("Flug konnte nicht lokal gespeichert werden.");
 }
 
 

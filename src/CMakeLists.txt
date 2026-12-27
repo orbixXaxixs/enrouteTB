@@ -105,6 +105,9 @@ set(SOURCES
     navigation/BaroCache.h
     navigation/Clock.h
     navigation/FlightRoute.h
+    flightlog/EngineTime.h
+    flightlog/VereinsfliegerProtocol.h
+    flightlog/VereinsfliegerClient.h
     flightlog/Flight.h
     flightlog/FlightDetector.h
     flightlog/FlightEdit.h
@@ -227,6 +230,8 @@ set(SOURCES
     navigation/Atmosphere.cpp
     navigation/BaroCache.cpp
     navigation/Clock.cpp
+    flightlog/VereinsfliegerProtocol.cpp
+    flightlog/VereinsfliegerClient.cpp
     flightlog/Flight.cpp
     flightlog/FlightDetector.cpp
     flightlog/FlightEdit.cpp

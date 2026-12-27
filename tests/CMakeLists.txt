@@ -40,6 +40,14 @@ add_executable(tst_OperaProjection tst_OperaProjection.cpp)
 target_include_directories(tst_OperaProjection PRIVATE ${CMAKE_SOURCE_DIR}/src)
 add_test(NAME OperaProjection COMMAND tst_OperaProjection)
 
+add_executable(tst_EngineTime tst_EngineTime.cpp)
+target_include_directories(tst_EngineTime PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME EngineTime COMMAND tst_EngineTime)
+find_program(FLIGHTLOG_SCHEMA_PYTHON NAMES python3)
+if(FLIGHTLOG_SCHEMA_PYTHON)
+    add_test(NAME FlightLogSchema COMMAND ${FLIGHTLOG_SCHEMA_PYTHON} ${CMAKE_CURRENT_SOURCE_DIR}/tst_flightlog_schema.py)
+endif()
+
 find_package(Qt6 COMPONENTS Test QUIET)
 if(NOT Qt6Test_FOUND)
     message(STATUS "Qt Test not found. The unit tests are not built.")
@@ -54,6 +62,17 @@ qt_add_executable(tst_FlightDetector
 target_include_directories(tst_FlightDetector PRIVATE ${CMAKE_SOURCE_DIR}/src)
 target_link_libraries(tst_FlightDetector PRIVATE Qt6::Core Qt6::Positioning Qt6::Qml Qt6::Test)
 add_test(NAME FlightDetector COMMAND tst_FlightDetector)
+
+qt_add_executable(tst_Vereinsflieger
+    tst_Vereinsflieger.cpp
+    ${CMAKE_SOURCE_DIR}/src/flightlog/VereinsfliegerClient.cpp
+    ${CMAKE_SOURCE_DIR}/src/flightlog/VereinsfliegerClient.h
+    ${CMAKE_SOURCE_DIR}/src/flightlog/VereinsfliegerProtocol.cpp
+    ${CMAKE_SOURCE_DIR}/src/flightlog/VereinsfliegerProtocol.h
+)
+target_include_directories(tst_Vereinsflieger PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(tst_Vereinsflieger PRIVATE Qt6::Core Qt6::Network Qt6::Qml Qt6::Test)
+add_test(NAME Vereinsflieger COMMAND tst_Vereinsflieger)
 
 # Flight.cpp is left out: it needs Navigation::Aircraft, and with it the app.
 # The test covers what the header defines. Flight.h is not listed either: moc

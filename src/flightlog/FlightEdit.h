@@ -190,7 +190,11 @@ public:
         Comments,
 
         /*! \brief Number of landings, from 1 to 99. An empty field means one. */
-        Landings
+        Landings,
+        EngineDuration,
+        EngineStart,
+        EngineEnd,
+        LaunchMethod
     };
 
     /*! \brief Problems that keep the flight from being saved */
@@ -226,7 +230,8 @@ public:
         OnBlockTimeInFuture,
 
         /*! \brief The field for the number of landings is neither empty nor a number from 1 to 99 */
-        InvalidLandingCount
+        InvalidLandingCount,
+        InvalidEngineTime
     };
 
     /*! \brief Entries that can be saved, but are probably incomplete or mistyped
@@ -289,6 +294,7 @@ public:
 
         /*! \brief True if the field for the number of landings is empty or holds a number from 1 to 99 */
         bool landingsAcceptable {false};
+        bool engineTimeAcceptable {true};
 
         /*! \brief The off-block time */
         FlightEditTime offBlock;
@@ -412,7 +418,7 @@ public:
     [[nodiscard]] static auto normalizedTime(const QString& time) -> QString;
 
 private:
-    static constexpr int fieldCount = 11;
+    static constexpr int fieldCount = 15;
 
     // The four times of the flight
     struct Times
