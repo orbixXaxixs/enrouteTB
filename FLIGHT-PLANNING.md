@@ -322,3 +322,76 @@ JSON auf das Android-Gerät kopieren, in der Prüfung lokale Nutzung
 bestätigen und die Datei über den Dateiauswahldialog importieren.
 Dateiauswahl/Qt-QML muss noch auf einem Android-Gerät getestet werden.
 Tests: `node --test tests/route-conflicts.test.cjs tests/obstacle-converter.test.cjs`.
+
+
+## Live-Konflikthinweise und Segelflugsektoren (V8, Beta)
+
+In der bewegten Karte „Live-Hinweise AUS · Einstellungen“ öffnen.
+Standardmäßig deaktiviert. Gelände, Hindernisse, Luftraum und Sprachhinweise
+separat schaltbar; Luftraumklassen/-typen einzeln auswählbar. E/F/G/GLD
+standardmäßig nicht ausgewählt. Einstellungen werden lokal gespeichert;
+QNH ist sitzungsgebunden, muss aktuell eingegeben werden. Keine Übertragung
+von Position, Kurs oder Hindernisdatei an einen Server durch dieses Modul.
+
+Nur wenn die Karte sichtbar und die App aktiv ist. Alle fünf Sekunden
+geradlinige Projektion auf GPS-Kurs mit aktueller gemeldeter Geschwindigkeit
+und Vertikalgeschwindigkeit (30–120 s). Stichproben alle fünf Sekunden
+(Mittellinie und links/rechts Prüfabstand; GPS-Fehler, falls vorhanden,
+addiert); kein kontinuierlicher flächendeckender Korridor und kein
+Kurvenmodell. Gelände und Punkt-Hindernisse werden mit GNSS-Höhe verglichen
+(GNSS-Höhenfehler soweit verfügbar); Hindernisse mit sphärischer
+Korridorüberschneidung aus dem gemeinsamen sitzungsgebundenen Import.
+Kein vollständiger Datensatz, keine Flächen/Leitungen, keine Freigabe.
+Fehlende/zu alte GPS-Daten und unplausible Druckhöhe werden nicht durch
+letzte bekannte Daten ersetzt. FL in gemessener Druckhöhe; MSL/AGL-Grenzen
+nur mit aktuellem manuell eingegebenem QNH (ISA-Näherung); keine GNSS-Höhe
+als Luftfahrt-Druckhöhenersatz. Druckhöhenquelle nicht separat zeitlich
+validierbar. Fehlende Höhen oder Grenzen ergeben ungeklärte Hinweise.
+Keine Warnung ist keine Entwarnung. Die Audioausgabe ist optional,
+begrenzt und kann vom Gerät oder anderen Benachrichtigungen blockiert sein.
+Optische Hinweise bleiben sichtbar. Kein zertifiziertes TAWS/ACAS.
+
+### Bestätigungen
+
+Je konkretem Luftraum (SHA256 des vollständigen GeoJSON-Features; nicht
+nur Name) „Einmal bestätigen“ oder „24 h bestätigen …“. Einmal gilt
+für die aktuelle Begegnung; nach zwei vollständigen Prüfungen ohne
+diesen Konflikt, bei Verlust der Prüfung/GPS oder neuem Karteninhalt
+wird wieder gewarnt. 24 h gelten ab Bestätigung exakt 86.400 Sekunden
+über App-Neustarts hinweg; bei Zeitrücksprung ungültig. Eine Änderung des
+Features hat einen neuen Schlüssel. Bestätigte Warnungen bleiben im
+Detailmenü sichtbar, können einzeln oder alle zurückgesetzt werden.
+Bestätigungen lassen Kartendarstellung, Flugplanung und andere
+Gelände-/Hindernis-/Luftraumhinweise unberührt. Keine Freigabe.
+
+### Bestätigte aktivierte Segelflugsektoren
+
+Kein verifizierter Echtzeit-Aktivierungsdienst vorhanden. Nicht allein
+aus einer GLD-Geometrie, NOTAM-Bezeichnung oder Position auf Aktivierung
+schließen. Nur mit aktuell bestätigter Betriebsabsprache/Freigabe
+„Sektoren/Lufträume an GPS-Position laden“; konkreten GLD-Sektor und
+betroffenen A–D/CTR-Luftraum wählen (Name, Kategorie, Grenzen sichtbar),
+bestätigten Höhenbereich (GND, ft MSL, AGL, FL), Restdauer 1–720 Minuten
+und Quelle eingeben, Zuordnung ausdrücklich bestätigen. Auswahl wird
+aus einem festen Schnappschuss getroffen, nicht automatisch verschoben.
+Aktivierungen bleiben nur in dieser App-Sitzung, maximal 50
+Zuordnungen; jeweils widerrufbar, automatisch ablaufend. Nur die
+geometrische Überschneidung einer Stichprobe innerhalb beider
+identifizierter Polygone, dessen veröffentlichter und bestätigter
+vertikaler Sektorgrenzen (inklusive Prüfabstand) und Zeitfenster
+unterdrückt den betreffenden A–D/CTR-Hinweis. Keine Unterdrückung bei
+ungeklärten Höhen, geänderten Feature-IDs, Ablauf während der
+Vorhersage oder Stichproben außerhalb der Freigabe. Andere Zonen,
+RMZ/TMZ, Beschränkungen, Gelände und Hindernisse unberührt. Eine separat
+erteilte 24-h-Bestätigung kann den betreffenden Luftraum weiterhin
+ausblenden. Bei mehreren betroffenen Zonen jede Zuordnung separat
+bestätigen. Sektor selbst (GLD) ist als eigener Typ wählbar.
+Die Funktion prüft nicht, ob die reale Aktivierung rechtlich wirksam ist;
+kein Ersatz für Flugleiter/Tower, gültige NfL, NOTAM und Betriebsabsprache.
+
+Tests: `node --test tests/live-conflict.test.cjs` mit synthetischen
+Szenarien; einschließlich Uhr-Rücksprung, exakter 24-h-Ablauf,
+unabhängiger Warnungen, begrenzter Sektorhöhen, geänderter Geometrie und
+Verlassen des freigegebenen Bereichs. Android-Gerätetest, echte
+Druckhöhen-/GPS-Quellen, Ton, Kartenabdeckung und tatsächlich bestätigte
+Sektoraktivierung sind vor Einsatz weiter zu prüfen.

@@ -4,6 +4,7 @@ import QtQuick.Controls
 import QtQuick.Dialogs as Dialogs
 import QtQuick.Layouts
 import akaflieg_freiburg.enroute
+import "../items"
 import "RouteProfile.js" as RP
 import "RouteConflicts.js" as RC
 
@@ -17,7 +18,7 @@ ColumnLayout {
     required property var plan
     required property var manualObstacles
     required property var qnh
-    property var dataset: null
+    readonly property var dataset: Global.liveObstacleDataset
     property string importStatus: ""
     property var prepared: null
     property var hitBuffer: []
@@ -103,12 +104,12 @@ ColumnLayout {
         nameFilters: [qsTr("Enroute-Hindernisse (*.json)"),qsTr("Alle Dateien (*)")]
         fileMode: Dialogs.FileDialog.OpenFile
         onAccepted: {
-            review.dataset=null
+            Global.liveObstacleDataset=null
             let loaded=reader.read(selectedFile)
             if(loaded.error){review.importStatus=loaded.error;return}
             let parsed=RC.parseDataset(loaded.text)
             if(parsed.error){review.importStatus=parsed.error;return}
-            review.dataset=parsed
+            Global.liveObstacleDataset=parsed
             review.importStatus=qsTr("Datei eingelesen (Herkunft nicht authentifiziert).")
         }
     }
@@ -129,9 +130,10 @@ ColumnLayout {
     Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: review.requested; text: qsTr("Flugdatum UTC: für den angegebenen Gültigkeitszeitraum der Hindernisdatei.") }
     CheckBox {
         id: licenseCheck
+        checked: !!Global.liveObstacleDataset
         Layout.fillWidth: true; visible: review.requested
         text: qsTr("Lokale Nutzung erlaubt")
-        onCheckedChanged: if(!checked){review.dataset=null;review.importStatus=""}
+        onCheckedChanged: if(!checked){Global.liveObstacleDataset=null;review.importStatus=""}
     }
     Button {
         Layout.fillWidth: true; visible: review.requested
@@ -139,7 +141,7 @@ ColumnLayout {
         text: qsTr("Hindernisdatei importieren (JSON)")
         onClicked: picker.open()
     }
-    Button { Layout.fillWidth: true; visible: review.requested&&!!review.dataset; text: qsTr("Datei aus Sitzung entfernen"); onClicked: {review.dataset=null;review.importStatus=""} }
+    Button { Layout.fillWidth: true; visible: review.requested&&!!review.dataset; text: qsTr("Datei aus Sitzung entfernen"); onClicked: {Global.liveObstacleDataset=null;review.importStatus=""} }
     Label {
         Layout.fillWidth: true; wrapMode: Text.Wrap; visible: review.requested&&review.importStatus.length>0
         text: review.importStatus

@@ -705,6 +705,8 @@ qt_add_qml_module(${PROJECT_NAME}
     qml/items/MapSet.qml
     qml/items/MenuToolButton.qml
     qml/items/MFM.qml
+    qml/items/LiveConflictPanel.qml
+    qml/items/LiveConflictMath.js
     qml/items/NavBar.qml
     qml/items/NotificationArea.qml
     qml/items/PixelFilteredCoordinate.qml

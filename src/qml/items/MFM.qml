@@ -87,6 +87,11 @@ Item {
             visible: !Global.currentVAC.isValid
         }
 
+        LiveConflictPanel {
+            Layout.fillWidth: true
+            monitorActive: root.visible && Qt.application.state === Qt.ApplicationActive
+        }
+
         SplitView {
             Layout.fillWidth: true
             Layout.fillHeight: true
