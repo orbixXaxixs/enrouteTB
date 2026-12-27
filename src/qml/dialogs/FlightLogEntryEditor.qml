@@ -52,6 +52,7 @@ CenteringDialog {
     // True if the dialog was opened with addFlight(), false if it was opened
     // with edit(). Read it only; edit() and addFlight() set it.
     property bool isNewFlight: false
+    signal prepareVereinsflieger()
 
     modal: true
 
@@ -93,6 +94,10 @@ CenteringDialog {
         callsignField.text = editor.callsign
         commentsField.text = editor.comments
         landingsField.text = editor.landings
+        engineDurationField.text = editor.engineDuration
+        engineStartField.text = editor.engineStart
+        engineEndField.text = editor.engineEnd
+        launchMethodField.currentIndex = Math.max(0, launchMethodField.methods.indexOf(editor.launchMethod))
 
         // A new flight usually has its departure filled in already. The
         // takeoff time is then the first mandatory field that is empty.
@@ -465,6 +470,76 @@ CenteringDialog {
                     validator: IntValidator { bottom: 1; top: 99 }
                     color: editor.landingsAcceptable ? dateLabel.color : Global.errorColor
                     onTextChanged: editor.landings = text
+                }
+
+                Label {
+                    Layout.alignment: Qt.AlignBaseline
+                    text: qsTr("Startart")
+                }
+                ComboBox {
+                    id: launchMethodField
+                    Layout.fillWidth: true
+                    readonly property var methods: ["", "winch", "aerotow", "self"]
+                    model: [qsTr("Nicht angegeben"), qsTr("Winde"), qsTr("F-Schlepp"), qsTr("Eigenstart")]
+                    onActivated: editor.launchMethod = methods[currentIndex]
+                }
+
+                Label {
+                    Layout.columnSpan: 2
+                    Layout.fillWidth: true
+                    Layout.topMargin: font.pixelSize / 2
+                    text: qsTr("Motorlaufzeit (optional)")
+                    font.bold: true
+                }
+
+                Label {
+                    Layout.alignment: Qt.AlignBaseline
+                    text: qsTr("Motorlaufzeit")
+                }
+                TextInputField {
+                    id: engineDurationField
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("z. B. 0:45 oder 45 Minuten")
+                    color: editor.engineTimeAcceptable ? dateLabel.color : Global.errorColor
+                    onTextChanged: editor.engineDuration = text
+                }
+
+                Label {
+                    Layout.alignment: Qt.AlignBaseline
+                    text: qsTr("Zähler vorher")
+                }
+                TextInputField {
+                    id: engineStartField
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("hhhh:mm")
+                    color: editor.engineTimeAcceptable ? dateLabel.color : Global.errorColor
+                    onTextChanged: editor.engineStart = text
+                }
+                Label {
+                    Layout.alignment: Qt.AlignBaseline
+                    text: qsTr("Zähler nachher")
+                }
+                TextInputField {
+                    id: engineEndField
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("hhhh:mm")
+                    color: editor.engineTimeAcceptable ? dateLabel.color : Global.errorColor
+                    onTextChanged: editor.engineEnd = text
+                }
+                Label {
+                    Layout.columnSpan: 2
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("Entweder die Laufzeit manuell eingeben oder beide Motorzählerstände. Sind alle Felder ausgefüllt, muss die Differenz zur Laufzeit passen. Leer bedeutet unbekannt, 0 bedeutet kein Motorlauf.")
+                }
+                Button {
+                    Layout.columnSpan: 2
+                    Layout.fillWidth: true
+                    visible: GlobalSettings.vereinsfliegerDraftEnabled
+                    enabled: editor.acceptableInput && Number.isFinite(editor.result.landingTime.getTime())
+                             && editor.result.landingTime.getTime() >= editor.result.startTime.getTime()
+                    text: qsTr("Speichern und Vereinsflieger vorbereiten")
+                    onClicked: flightEditorDialog.prepareVereinsflieger()
                 }
             }
         }

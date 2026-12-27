@@ -78,6 +78,7 @@ class tst_FlightLogExportJSON : public QObject
 
 private slots:
     void roundTrip();
+    void engineTimeRoundTrip();
     void trackFileIsPartOfTheFormat();
     void notAFlightLog();
     void newerVersionIsNotRead();
@@ -120,6 +121,26 @@ void tst_FlightLogExportJSON::roundTrip()
     QVERIFY(!flights.at(1).arrivalCoordinate().isValid());
 }
 
+
+void tst_FlightLogExportJSON::engineTimeRoundTrip()
+{
+    auto flight = sampleFlight();
+    QVERIFY(flight.setEngineTime({-1, 74055, 74085}));
+    flight.setLaunchMethod(u"self"_s);
+    const auto json = FlightLogExportJSON::toJSON(flight);
+    const auto read = FlightLogExportJSON::fromJSON(json);
+    QCOMPARE(read.engineMinutes(), 30);
+    QCOMPARE(read.engineTime().manual, -1);
+    QCOMPARE(read.engineStartMinutes(), 74055);
+    QCOMPARE(read.engineEndMinutes(), 74085);
+    QCOMPARE(read.launchMethod(), u"self"_s);
+    QVERIFY(flight.setEngineTime({0}));
+    QCOMPARE(FlightLogExportJSON::fromJSON(FlightLogExportJSON::toJSON(flight)).engineMinutes(), 0);
+    QCOMPARE(FlightLogExportJSON::fromJSON(QJsonObject()).engineMinutes(), -1);
+    auto invalid = json;
+    invalid[u"engineEndMinutes"_s] = 74000;
+    QCOMPARE(FlightLogExportJSON::fromJSON(invalid).engineMinutes(), -1);
+}
 
 void tst_FlightLogExportJSON::trackFileIsPartOfTheFormat()
 {

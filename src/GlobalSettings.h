@@ -113,6 +113,7 @@ public:
      *  Always false in builds without the flight log, see flightLogEnabled.
      */
     Q_PROPERTY(bool autoFlightDetection READ autoFlightDetection WRITE setAutoFlightDetection NOTIFY autoFlightDetectionChanged)
+    Q_PROPERTY(bool vereinsfliegerDraftEnabled READ vereinsfliegerDraftEnabled WRITE setVereinsfliegerDraftEnabled NOTIFY vereinsfliegerDraftEnabledChanged)
 
     /*! \brief Should we expand notam abbreviations */
     Q_PROPERTY(bool expandNotamAbbreviations READ expandNotamAbbreviations WRITE setExpandNotamAbbreviations NOTIFY expandNotamAbbreviationsChanged)
@@ -218,6 +219,7 @@ public:
      * @returns Property autoFlightDetection
      */
     [[nodiscard]] auto autoFlightDetection() const -> bool;
+    [[nodiscard]] bool vereinsfliegerDraftEnabled() const { return m_settings.value(QStringLiteral("FlightLog/vereinsfliegerDraftEnabled"), false).toBool(); }
 
     /*! \brief Getter function for property of the same name
      *
@@ -360,6 +362,7 @@ public:
      * @param newAutoFlightDetection Property autoFlightDetection
      */
     void setAutoFlightDetection(bool newAutoFlightDetection);
+    void setVereinsfliegerDraftEnabled(bool enabled);
 
     /*! \brief Setter function for property of the same name
      *
@@ -459,6 +462,7 @@ signals:
 
     /*! \brief Notifier signal */
     void autoFlightDetectionChanged();
+    void vereinsfliegerDraftEnabledChanged();
 
     /*! \brief Notifier signal */
     void expandNotamAbbreviationsChanged();

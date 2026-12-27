@@ -61,6 +61,43 @@ Page {
     readonly property bool inFlight: FlightLog.detectionState === FlightDetector.InFlight
                                      || FlightLog.detectionState === FlightDetector.LandingPhase
 
+    function isCompletedFlight(flight) {
+        const start = flight.startTime.getTime()
+        const end = flight.landingTime.getTime()
+        return Number.isFinite(start) && Number.isFinite(end) && end >= start && end <= Date.now()
+               && flight.uuidString !== FlightLog.flightInProgressUuid
+    }
+
+    function prepareVereinsflieger(flight) {
+        if (!GlobalSettings.vereinsfliegerDraftEnabled || !page.isCompletedFlight(flight))
+            return
+        const unknown = qsTr("Nicht angegeben")
+        const time = d => Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 16).replace("T", " ") + " UTC" : unknown
+        const minutes = value => value < 0 ? unknown : Math.floor(value / 60) + ":" + String(value % 60).padStart(2, "0")
+        const methods = {"winch": qsTr("Winde"), "aerotow": qsTr("F-Schlepp"), "self": qsTr("Eigenstart")}
+        const lines = [
+            qsTr("Flugdatum: %1").arg(flight.startTime.toISOString().slice(0, 10)),
+            qsTr("Pilot: %1").arg(flight.pilotName || unknown),
+            qsTr("Kennzeichen: %1").arg(flight.aircraftCallsign || unknown),
+            qsTr("Startplatz: %1").arg(flight.departureICAO || unknown),
+            qsTr("Landeplatz: %1").arg(flight.arrivalICAO || unknown),
+            qsTr("Startart: %1").arg(methods[flight.launchMethod] || unknown),
+            qsTr("Off-Block: %1").arg(time(flight.offBlockTime)),
+            qsTr("Start: %1").arg(time(flight.startTime)),
+            qsTr("Landung: %1").arg(time(flight.landingTime)),
+            qsTr("On-Block: %1").arg(time(flight.onBlockTime)),
+            qsTr("Flugzeit: %1").arg(flight.flightTime() || unknown),
+            qsTr("Blockzeit: %1").arg(flight.blockTime() || unknown),
+            qsTr("Landungen: %1").arg(flight.landingCount > 0 ? flight.landingCount : unknown),
+            qsTr("Motorlaufzeit (h:mm): %1").arg(minutes(flight.engineMinutes)),
+            qsTr("Motorzähler vorher (h:mm): %1").arg(minutes(flight.engineStartMinutes)),
+            qsTr("Motorzähler nachher (h:mm): %1").arg(minutes(flight.engineEndMinutes)),
+            qsTr("Bemerkungen: %1").arg(flight.comments || unknown)
+        ]
+        vereinsfliegerDialog.draft = lines.join("\n")
+        vereinsfliegerDialog.open()
+    }
+
     function editFlight(flight) {
         PlatformAdaptor.vibrateBrief()
         flightEditor.edit(flight)
@@ -274,6 +311,13 @@ Page {
                             PlatformAdaptor.vibrateBrief()
                             GlobalSettings.showCurrentFlightTrace = checked
                         }
+                    }
+
+                    MenuItem {
+                        text: qsTr("Vereinsflieger-Übergabe vorbereiten")
+                        checkable: true
+                        checked: GlobalSettings.vereinsfliegerDraftEnabled
+                        onTriggered: GlobalSettings.vereinsfliegerDraftEnabled = checked
                     }
 
                     MenuSeparator {}
@@ -825,6 +869,14 @@ Page {
                         }
                     }
 
+                    MenuItem {
+                        visible: GlobalSettings.vereinsfliegerDraftEnabled
+                        height: visible ? implicitHeight : 0
+                        enabled: !flightRow.inProgress && page.isCompletedFlight(flightRow.flight)
+                        text: qsTr("Vereinsflieger vorbereiten…")
+                        onTriggered: page.prepareVereinsflieger(flightRow.flight)
+                    }
+
                     ExportFormatMenu {
                         title: Global.isAndroidOrIos ? qsTr("Share…") : qsTr("Export…")
                         formats: ["csv", "json", "igc", "gpx"]
@@ -971,6 +1023,53 @@ Page {
         parent: page
     }
 
+    CenteringDialog {
+        id: vereinsfliegerDialog
+        title: qsTr("Vereinsflieger – Flug prüfen")
+        modal: true
+        standardButtons: Dialog.Close
+        property string draft: ""
+        onClosed: draft = ""
+
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Nur lokale Übernahmehilfe: Es wird kein Flug übertragen. Prüfe im Vereinsflieger zuerst, ob er bereits in der Startliste oder im Flugbuch vorhanden ist. Ergänze fehlende Daten dort.")
+            }
+            ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.preferredHeight: Math.min(280, Math.max(100, vereinsfliegerDialog.avHeight / 3))
+                TextArea {
+                    id: draftField
+                    readOnly: true
+                    selectByMouse: true
+                    textFormat: TextEdit.PlainText
+                    wrapMode: TextEdit.Wrap
+                    text: vereinsfliegerDialog.draft
+                }
+            }
+            Button {
+                Layout.fillWidth: true
+                text: qsTr("Flugdaten kopieren")
+                onClicked: {
+                    draftField.selectAll()
+                    draftField.copy()
+                    draftField.deselect()
+                }
+            }
+            Button {
+                Layout.fillWidth: true
+                text: qsTr("Vereinsflieger öffnen (manuell)")
+                onClicked: {
+                    if (!Qt.openUrlExternally("https://www.vereinsflieger.de/"))
+                        Global.toast.doToast(qsTr("Vereinsflieger konnte nicht geöffnet werden."))
+                }
+            }
+        }
+    }
+
     // Error of an export, share or save; see showError()
     LongTextDialog {
         id: errorDialog
@@ -1087,6 +1186,14 @@ Page {
         id: flightEditor
 
         title: flightEditor.isNewFlight ? qsTr("Add Flight") : qsTr("Edit Flight")
+
+        onPrepareVereinsflieger: {
+            const edited = flightEditor.editedFlight
+            if (GlobalSettings.vereinsfliegerDraftEnabled && page.isCompletedFlight(edited) && FlightLog.save(edited)) {
+                flightEditor.accept()
+                page.prepareVereinsflieger(edited)
+            }
+        }
 
         onApplied: {
             if (FlightLog.save(flightEditor.editedFlight)) {

@@ -55,6 +55,13 @@ auto Flightlog::FlightLogExportJSON::toJSON(const Flight& flight) -> QJsonObject
         json[u"landingCount"_s] = flight.landingCount();
     }
 
+    if (flight.engineTime().manual >= 0) json[u"engineManualMinutes"_s] = flight.engineTime().manual;
+    if (flight.engineStartMinutes() >= 0) {
+        json[u"engineStartMinutes"_s] = flight.engineStartMinutes();
+        json[u"engineEndMinutes"_s] = flight.engineEndMinutes();
+    }
+    if (!flight.launchMethod().isEmpty()) json[u"launchMethod"_s] = flight.launchMethod();
+
     if (flight.departureCoordinate().isValid()) {
         json[u"departureLat"_s] = flight.departureCoordinate().latitude();
         json[u"departureLon"_s] = flight.departureCoordinate().longitude();
@@ -102,6 +109,11 @@ auto Flightlog::FlightLogExportJSON::fromJSON(const QJsonObject& json) -> Flight
     f.setAircraftCallsign(json.value(u"aircraftCallsign"_s).toString());
     f.setComments(json.value(u"comments"_s).toString());
     f.setLandingCount(json.value(u"landingCount"_s).toInt(0));
+    const auto minutes = [&json](const QString& key) {
+        return json.contains(key) ? json.value(key).toInt(EngineTime::invalid) : EngineTime::unknown;
+    };
+    (void)f.setEngineTime({minutes(u"engineManualMinutes"_s), minutes(u"engineStartMinutes"_s), minutes(u"engineEndMinutes"_s)});
+    f.setLaunchMethod(json.value(u"launchMethod"_s).toString());
 
     if (json.contains(u"departureLat"_s) && json.contains(u"departureLon"_s)) {
         f.setDepartureCoordinate(QGeoCoordinate(

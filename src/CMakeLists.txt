@@ -105,6 +105,7 @@ set(SOURCES
     navigation/BaroCache.h
     navigation/Clock.h
     navigation/FlightRoute.h
+    flightlog/EngineTime.h
     flightlog/Flight.h
     flightlog/FlightDetector.h
     flightlog/FlightEdit.h

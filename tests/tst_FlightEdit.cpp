@@ -226,6 +226,7 @@ private slots:
     // Other fields
     void airfieldsAreNormalized();
     void detailsAreTaken();
+    void engineTimeAndLaunchMethod();
     void identityAndTrackAreKept();
 
     // Coordinates
@@ -1380,6 +1381,35 @@ void tst_FlightEdit::retypedOffBlockLeavesTheOtherTimes()
     QCOMPARE(result.warnings, QList<Warning> {Warning::LongTaxiIn});
 }
 
+
+void tst_FlightEdit::engineTimeAndLaunchMethod()
+{
+    auto flight = ordinaryFlight();
+    FlightEdit edit(flight, now);
+    QCOMPARE(edit.result(now).flight.engineMinutes(), -1);
+    edit.setText(FlightEdit::EngineDuration, u"45"_s, now);
+    edit.setText(FlightEdit::LaunchMethod, u"self"_s, now);
+    QCOMPARE(edit.result(now).flight.engineMinutes(), 45);
+    QCOMPARE(edit.result(now).flight.launchMethod(), u"self"_s);
+    edit.setText(FlightEdit::EngineStart, u"1234:00"_s, now);
+    QVERIFY(edit.result(now).errors.contains(Error::InvalidEngineTime));
+    edit.setText(FlightEdit::EngineEnd, u"1234:40"_s, now);
+    QVERIFY(edit.result(now).errors.contains(Error::InvalidEngineTime));
+    edit.setText(FlightEdit::EngineDuration, {}, now);
+    auto result = edit.result(now);
+    QVERIFY(result.engineTimeAcceptable);
+    QCOMPARE(result.flight.engineMinutes(), 40);
+    QCOMPARE(result.flight.engineTime().manual, -1);
+    const FlightEdit reopened(result.flight, now);
+    QCOMPARE(reopened.text(FlightEdit::EngineDuration), QString());
+    QCOMPARE(reopened.text(FlightEdit::EngineStart), u"1234:00"_s);
+    QCOMPARE(reopened.text(FlightEdit::EngineEnd), u"1234:40"_s);
+    QCOMPARE(reopened.result(now).flight.engineMinutes(), 40);
+    edit.setText(FlightEdit::EngineStart, {}, now);
+    edit.setText(FlightEdit::EngineEnd, {}, now);
+    edit.setText(FlightEdit::EngineDuration, u"0"_s, now);
+    QCOMPARE(edit.result(now).flight.engineMinutes(), 0);
+}
 
 QTEST_GUILESS_MAIN(tst_FlightEdit)
 #include "tst_FlightEdit.moc"

@@ -49,7 +49,8 @@ void Flightlog::FlightEditor::edit(const Flightlog::Flight& flight)
     m_edit = FlightEdit(flight, QDateTime::currentDateTimeUtc());
 
     for (const auto field : {FlightEdit::Departure, FlightEdit::Arrival, FlightEdit::Date, FlightEdit::OffBlock, FlightEdit::Takeoff, FlightEdit::Landing,
-                             FlightEdit::OnBlock, FlightEdit::Pilot, FlightEdit::Callsign, FlightEdit::Comments, FlightEdit::Landings}) {
+                             FlightEdit::OnBlock, FlightEdit::Pilot, FlightEdit::Callsign, FlightEdit::Comments, FlightEdit::Landings,
+                             FlightEdit::EngineDuration, FlightEdit::EngineStart, FlightEdit::EngineEnd, FlightEdit::LaunchMethod}) {
         if (m_edit.text(field) != previous.text(field)) {
             emitTextChanged(field);
         }
@@ -148,6 +149,18 @@ void Flightlog::FlightEditor::emitTextChanged(FlightEdit::Field field)
     case FlightEdit::Landings:
         emit landingsChanged();
         break;
+    case FlightEdit::EngineDuration:
+        emit engineDurationChanged();
+        break;
+    case FlightEdit::EngineStart:
+        emit engineStartChanged();
+        break;
+    case FlightEdit::EngineEnd:
+        emit engineEndChanged();
+        break;
+    case FlightEdit::LaunchMethod:
+        emit launchMethodChanged();
+        break;
     }
 }
 
@@ -192,6 +205,9 @@ void Flightlog::FlightEditor::update()
             break;
         case FlightEdit::Error::InvalidLandingCount:
             m_errors << tr("Invalid number of landings");
+            break;
+        case FlightEdit::Error::InvalidEngineTime:
+            m_errors << tr("Check engine time: use h:mm or whole minutes, enter both meter readings, and ensure the duration agrees with their difference.");
             break;
         }
     }
