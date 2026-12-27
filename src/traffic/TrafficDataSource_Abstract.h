@@ -429,6 +429,9 @@ protected:
      */
     void processFLARMData(const QString& data);
 
+    // Discard incomplete frames when changing a physical connection.
+    void clearFLARMStream() { m_FLARMDataBuffer.clear(); }
+
     /*! \brief Process one GDL90 message
      *
      *  This method expects exactly one GDL90 message, with the starting and

@@ -85,7 +85,28 @@ QString extractNMEAMessage(const QString& input)
         return {};
     }
     auto message = pieces[0].mid(1);
-    auto checksum = pieces[1].toInt(nullptr, 16);
+    // A BLE notification can end halfway through the checksum. Never accept
+    // a one-digit checksum or an invalid conversion (which can yield zero).
+    const auto checksumText = pieces[1].trimmed();
+    if (checksumText.size() != 2)
+    {
+        return {};
+    }
+    for (const auto digit : checksumText)
+    {
+        if (!((digit >= u'0' && digit <= u'9') ||
+              (digit >= u'A' && digit <= u'F') ||
+              (digit >= u'a' && digit <= u'f')))
+        {
+            return {};
+        }
+    }
+    bool checksumOk = false;
+    auto checksum = checksumText.toInt(&checksumOk, 16);
+    if (!checksumOk)
+    {
+        return {};
+    }
 
     // Compute my own checksum and compare
     quint8 myChecksum = 0;

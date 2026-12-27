@@ -1,0 +1,398 @@
+(kicad_sch (version 20250114) (generator "eeschema") (uuid "e107ac06-1503-4fb1-884e-b30cf6018e10") (paper "A4") (title_block (title "enrouteTB bench-only RX carrier") (rev "0.1")) (lib_symbols (symbol "Connector_Generic:Conn_01x02"
+		(pin_names
+			(offset 1.016)
+			(hide yes)
+		)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(duplicate_pin_numbers_are_jumpers no)
+		(property "Reference" "J"
+			(at 0 2.54 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "Conn_01x02"
+			(at 0 -5.08 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 0 0 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 0 0 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Generic connector, single row, 01x02, script generated (kicad-library-utils/schlib/autogen/connector/)"
+			(at 0 0 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "ki_keywords" "connector"
+			(at 0 0 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "ki_fp_filters" "Connector*:*_1x??_*"
+			(at 0 0 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(symbol "Conn_01x02_1_1"
+			(rectangle
+				(start -1.27 1.27)
+				(end 1.27 -3.81)
+				(stroke
+					(width 0.254)
+					(type default)
+				)
+				(fill
+					(type background)
+				)
+			)
+			(rectangle
+				(start -1.27 0.127)
+				(end 0 -0.127)
+				(stroke
+					(width 0.1524)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+			(rectangle
+				(start -1.27 -2.413)
+				(end 0 -2.667)
+				(stroke
+					(width 0.1524)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+			(pin passive line
+				(at -5.08 0 0)
+				(length 3.81)
+				(name "Pin_1"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(number "1"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+			)
+			(pin passive line
+				(at -5.08 -2.54 0)
+				(length 3.81)
+				(name "Pin_2"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(number "2"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+			)
+		)
+		(embedded_fonts no)
+	) (symbol "Connector_Generic:Conn_01x03"
+		(pin_names
+			(offset 1.016)
+			(hide yes)
+		)
+		(exclude_from_sim no)
+		(in_bom yes)
+		(on_board yes)
+		(in_pos_files yes)
+		(duplicate_pin_numbers_are_jumpers no)
+		(property "Reference" "J"
+			(at 0 5.08 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Value" "Conn_01x03"
+			(at 0 -5.08 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Footprint" ""
+			(at 0 0 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Datasheet" ""
+			(at 0 0 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "Description" "Generic connector, single row, 01x03, script generated (kicad-library-utils/schlib/autogen/connector/)"
+			(at 0 0 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "ki_keywords" "connector"
+			(at 0 0 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(property "ki_fp_filters" "Connector*:*_1x??_*"
+			(at 0 0 0)
+			(show_name no)
+			(do_not_autoplace no)
+			(hide yes)
+			(effects
+				(font
+					(size 1.27 1.27)
+				)
+			)
+		)
+		(symbol "Conn_01x03_1_1"
+			(rectangle
+				(start -1.27 3.81)
+				(end 1.27 -3.81)
+				(stroke
+					(width 0.254)
+					(type default)
+				)
+				(fill
+					(type background)
+				)
+			)
+			(rectangle
+				(start -1.27 2.667)
+				(end 0 2.413)
+				(stroke
+					(width 0.1524)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+			(rectangle
+				(start -1.27 0.127)
+				(end 0 -0.127)
+				(stroke
+					(width 0.1524)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+			(rectangle
+				(start -1.27 -2.413)
+				(end 0 -2.667)
+				(stroke
+					(width 0.1524)
+					(type default)
+				)
+				(fill
+					(type none)
+				)
+			)
+			(pin passive line
+				(at -5.08 2.54 0)
+				(length 3.81)
+				(name "Pin_1"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(number "1"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+			)
+			(pin passive line
+				(at -5.08 0 0)
+				(length 3.81)
+				(name "Pin_2"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(number "2"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+			)
+			(pin passive line
+				(at -5.08 -2.54 0)
+				(length 3.81)
+				(name "Pin_3"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+				(number "3"
+					(effects
+						(font
+							(size 1.27 1.27)
+						)
+					)
+				)
+			)
+		)
+		(embedded_fonts no)
+	))
+(symbol (lib_id "Connector_Generic:Conn_01x02") (at 63.5 63.5 0) (unit 1) (in_bom yes) (on_board yes) (dnp no) (uuid "aa90e213-baa7-4cb7-b8fe-4f2df6a01954")
+(property "Reference" "J1" (at 63.5 55.88 0) (effects (font (size 1.27 1.27)) ))
+(property "Value" "FLARM_RX_ONLY" (at 63.5 71.12 0) (effects (font (size 1.27 1.27)) ))
+(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical" (at 63.5 63.5 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(pin "1" (uuid "c97a5be1-5f3b-4e32-afae-33ee8b56b933"))
+(pin "2" (uuid "4916c6e2-6e5f-4e15-a680-9a7211183455"))
+(instances (project "flarm-carrier" (path "/e107ac06-1503-4fb1-884e-b30cf6018e10" (reference "J1") (unit 1)))))
+(wire (pts (xy 40.64 63.5) (xy 58.42 63.5)) (stroke (width 0) (type default)) (uuid "9dccb94c-1d47-42a6-88a1-78bcdb5b76e9"))
+(label "RS232_RX" (at 40.64 63.5 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "0ac72333-c451-4f28-a2c2-6ea57e5cca07"))
+(wire (pts (xy 40.64 66.04) (xy 58.42 66.04)) (stroke (width 0) (type default)) (uuid "6a579ea0-c9e4-49c6-940d-678a284c1030"))
+(label "GND" (at 40.64 66.04 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "2bfe10e4-c10f-4df6-a378-53f75c4f094a"))
+(symbol (lib_id "Connector_Generic:Conn_01x02") (at 127 63.5 0) (unit 1) (in_bom yes) (on_board yes) (dnp no) (uuid "58ab2043-46c9-446b-8bbd-faa03b062c78")
+(property "Reference" "J2" (at 127 55.88 0) (effects (font (size 1.27 1.27)) ))
+(property "Value" "MODULE_RS232" (at 127 71.12 0) (effects (font (size 1.27 1.27)) ))
+(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical" (at 127 63.5 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(pin "1" (uuid "bda0ebb4-5980-4ef3-a085-b1159634fb5f"))
+(pin "2" (uuid "35cbc3ab-f3f3-434d-8d5d-1d97a1f8a59f"))
+(instances (project "flarm-carrier" (path "/e107ac06-1503-4fb1-884e-b30cf6018e10" (reference "J2") (unit 1)))))
+(wire (pts (xy 104.14 63.5) (xy 121.92 63.5)) (stroke (width 0) (type default)) (uuid "db436764-b0ab-4d2a-a080-e773ceb4a31d"))
+(label "RS232_RX" (at 104.14 63.5 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "860d0dce-a64a-49c0-b087-63ca1792caa9"))
+(wire (pts (xy 104.14 66.04) (xy 121.92 66.04)) (stroke (width 0) (type default)) (uuid "fd4ec328-a626-406d-b12d-d585094d797b"))
+(label "GND" (at 104.14 66.04 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "13c80c1e-8073-4a1c-83b8-2369633bbe6d"))
+(symbol (lib_id "Connector_Generic:Conn_01x03") (at 63.5 101.6 0) (unit 1) (in_bom yes) (on_board yes) (dnp no) (uuid "1e879e86-0d3b-4fd1-a7f6-c4506a9f66e3")
+(property "Reference" "J3" (at 63.5 93.97999999999999 0) (effects (font (size 1.27 1.27)) ))
+(property "Value" "MODULE_LOGIC" (at 63.5 109.22 0) (effects (font (size 1.27 1.27)) ))
+(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical" (at 63.5 101.6 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(pin "1" (uuid "a960f831-6934-4462-af3c-ca9b23f90919"))
+(pin "2" (uuid "161a6db3-c4df-40c2-8677-d5ea3cc9c142"))
+(pin "3" (uuid "f9f23f4c-d675-44aa-8d55-3d8f14548c3f"))
+(instances (project "flarm-carrier" (path "/e107ac06-1503-4fb1-884e-b30cf6018e10" (reference "J3") (unit 1)))))
+(wire (pts (xy 40.64 99.06) (xy 58.42 99.06)) (stroke (width 0) (type default)) (uuid "5f3d1dc7-8ca9-4015-922f-c2af73e11c70"))
+(label "GND" (at 40.64 99.06 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "2cb8678a-1957-41d9-a5ed-1bbdad581765"))
+(wire (pts (xy 40.64 101.6) (xy 58.42 101.6)) (stroke (width 0) (type default)) (uuid "e7d3c025-5e51-4325-a16b-1539a08d90cb"))
+(label "3V3" (at 40.64 101.6 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "1d7143f5-fc1a-40cc-99fb-59afd5023f97"))
+(wire (pts (xy 40.64 104.14) (xy 58.42 104.14)) (stroke (width 0) (type default)) (uuid "4d63f2d1-7ee8-4120-8d09-8d0076b9706f"))
+(label "UART_RX" (at 40.64 104.14 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "3510618e-a95f-4237-bc7d-198bcb3eec8f"))
+(symbol (lib_id "Connector_Generic:Conn_01x03") (at 127 101.6 0) (unit 1) (in_bom yes) (on_board yes) (dnp no) (uuid "43a98370-04a4-443a-87ca-54bb027c97a2")
+(property "Reference" "J4" (at 127 93.97999999999999 0) (effects (font (size 1.27 1.27)) ))
+(property "Value" "ESP32_LOGIC" (at 127 109.22 0) (effects (font (size 1.27 1.27)) ))
+(property "Footprint" "Connector_PinHeader_2.54mm:PinHeader_1x03_P2.54mm_Vertical" (at 127 101.6 0) (effects (font (size 1.27 1.27)) (hide yes)))
+(pin "1" (uuid "fb98be01-4ea9-4803-8f06-7fbd69eb17ba"))
+(pin "2" (uuid "d9917021-4e83-4104-874c-d158f63c5de8"))
+(pin "3" (uuid "96f73486-8e57-479b-8afb-3ebbe349cf8d"))
+(instances (project "flarm-carrier" (path "/e107ac06-1503-4fb1-884e-b30cf6018e10" (reference "J4") (unit 1)))))
+(wire (pts (xy 104.14 99.06) (xy 121.92 99.06)) (stroke (width 0) (type default)) (uuid "50e467f4-ca73-464f-9fb0-ab9760262c5e"))
+(label "GND" (at 104.14 99.06 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "c5a33a15-0ae3-4fd9-8a1e-45b444dd7ca9"))
+(wire (pts (xy 104.14 101.6) (xy 121.92 101.6)) (stroke (width 0) (type default)) (uuid "7fcb4df0-ac0f-4823-ad5b-8d9e8ef3a583"))
+(label "3V3" (at 104.14 101.6 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "e0168652-b584-41c3-91db-690e1a4023cf"))
+(wire (pts (xy 104.14 104.14) (xy 121.92 104.14)) (stroke (width 0) (type default)) (uuid "1000c42d-c006-4b20-a0cc-6115d28c9f9e"))
+(label "UART_RX" (at 104.14 104.14 0) (effects (font (size 1.27 1.27)) (justify left bottom)) (uuid "b30b378e-dcab-431e-a7af-cb975e94aaa4"))
+(text "External RS232 receiver module: J2 R1IN / GND; J3 GND / VCC / R1OUT." (at 40.64 127 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "632f0360-149f-43ca-82b6-2517d600ef02"))
+(text "J4: ESP32 GND / 3V3 / GPIO4. USB power only. No TX, no aircraft bus power." (at 40.64 132.08 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "7adda601-a64f-45d4-8962-184a24668660"))
+(text "BENCH ONLY. Verify module ratings, pinouts and electrical compatibility before use." (at 40.64 137.16 0) (effects (font (size 1.27 1.27)) (justify left)) (uuid "2ad7394f-e28f-4474-8eaf-bfae5b174b9f"))
+(sheet_instances (path "/" (page "1"))))

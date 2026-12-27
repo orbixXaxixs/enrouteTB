@@ -27,6 +27,7 @@
 #include <QBluetoothServiceInfo>
 #include <QBluetoothSocket>
 #include <QLowEnergyController>
+#include <QTimer>
 
 #include "traffic/TrafficDataSource_AbstractSocket.h"
 
@@ -177,6 +178,11 @@ private slots:
 
 private:
     Q_DISABLE_COPY_MOVE(TrafficDataSource_BluetoothLowEnergy)
+
+    // Reconnect only while the data source is requested. A stalled controller
+    // is reset rather than remaining connected indefinitely without FLARM data.
+    QTimer m_retryTimer;
+    bool m_connectionRequested = false;
 
     // Permissions
     QBluetoothPermission m_bluetoothPermission;

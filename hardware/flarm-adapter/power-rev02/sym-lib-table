@@ -1,0 +1,1 @@
+(sym_lib_table (version 7) (lib (name "flarm-power")(type "KiCad")(uri "${KIPRJMOD}/flarm-power.kicad_sym")(options "")(descr "Bench power blocks")))

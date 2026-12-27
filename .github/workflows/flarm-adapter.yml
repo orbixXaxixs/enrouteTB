@@ -1,0 +1,24 @@
+name: FLARM adapter bench checks
+on:
+  push:
+    paths:
+      - 'hardware/flarm-adapter/**'
+      - '.github/workflows/flarm-adapter.yml'
+  pull_request:
+    paths:
+      - 'hardware/flarm-adapter/**'
+      - '.github/workflows/flarm-adapter.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  bench:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh hardware/flarm-adapter/tests/run.sh
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install platformio==6.1.18
+      - run: pio run -d hardware/flarm-adapter/firmware -e feather-nrf52832 -e esp32-c3-devkitm-1
