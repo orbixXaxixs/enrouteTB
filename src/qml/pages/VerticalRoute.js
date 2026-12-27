@@ -26,7 +26,7 @@ function triangle(tas,track,v){
     return positive(gs)?{gs:gs,heading:(track+correction*180/Math.PI+360)%360}:null
 }
 // Positions use distance along actual route legs. Zero-length legs are rejected.
-function calculate(route,alt,input) {
+function calculate(route,alt,input,forecast) {
     var r={ready:false,issues:[],legs:[],markers:[],minutes:NaN,fuel:NaN,distance:NaN}
     function fail(s){r.issues.push(s);r.legs=[];r.markers=[];return r}
     if(!alt||!alt.ready)return fail("Höhenleistungsdaten zuerst vollständig bestätigen.")
@@ -37,7 +37,11 @@ function calculate(route,alt,input) {
     var dep=alt.climb.minutes>0?vector(input.depFrom,input.depSpeed):null, dest=alt.descent.minutes>0?vector(input.destFrom,input.destSpeed):null
     if((alt.climb.minutes>0&&!dep)||(alt.descent.minutes>0&&!dest))return fail("Gültiger Start-/Zielwind für die Höheninterpolation fehlt.")
     var winds=[]
-    if(input.mode==="manual"){
+    if(input.mode==="forecast"){
+        if(!forecast||!Array.isArray(forecast.winds)||forecast.winds.length!==route.length||forecast.winds.some(v=>!v||!Number.isFinite(v.n)||!Number.isFinite(v.e)||Math.hypot(v.n,v.e)>200.000001))
+            return fail("DWD-ICON-Reisewind fehlt, ist unvollständig oder abgelaufen. Kein automatischer Ersatz.")
+        winds=forecast.winds
+    }else if(input.mode==="manual"){
         var cw=vector(input.cruiseFrom,input.cruiseSpeed)
         if(!cw)return fail("Gültiger Reiseflugwind fehlt.")
         winds=route.map(()=>cw)

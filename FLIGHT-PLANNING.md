@@ -176,10 +176,43 @@ aus dem Reiter Höhe/Ergebnis explizit angezeigt werden.
 
 Optional können Reisewinde je Streckenabschnitt manuell gepflegt werden.
 Start- und Zielwind werden separat eingegeben, Höheninterpolation wie oben.
-Keine Netzwerkabfragen, keine externe Übertragung der Route; automatische
-DWD-ICON-Datenanbindung ist noch nicht integriert.
+Im manuellen Modus keine Netzwerkabfragen oder externe Übertragung der Route.
 Keine Hindernis-/Gelände-/Luftraum-/Wetterfreigabe. Unabhängig prüfen.
 Das V3-Additivmodell bleibt nur bei explizit deaktiviertem Phasenmodell aktiv.
 
 Tests: node --test tests/vertical-route.test.cjs (synthetische Wetterdaten,
 kein Android-Gerätetest).
+
+
+## Optionaler DWD-ICON-Höhenwind (V5)
+
+Im Reiter **Höhe** unter **Vertikale Flugphasen und Höhenwind** den Modus
+„DWD ICON – Reisewind je Abschnitt“ wählen. Nach Einwilligung in der App
+und explizitem Tastendruck werden die auf zwei Dezimalstellen gerundeten
+Mittelpunkte von höchstens 30 Legs an Open-Meteo gesendet. Keine Live-GPS-
+Position, Flugzeugdaten, Wegpunktnamen oder IDs. Die Einwilligung gilt nur
+für die Sitzung. Keine Hintergrundabfragen und keine automatische Aktualisierung.
+Wahl der Prognosestunde (UTC, 0–48 Stunden ab nächster voller Stunde).
+DWD ICON (Modell dwd_icon_seamless), via HTTPS /v1/dwd-icon:
+https://open-meteo.com/en/docs/dwd-api. Druckhöhe wird in ISA-Druck
+umgerechnet, Windvektoren werden logarithmisch zwischen zwei Druckflächen
+interpoliert. Nächstgelegene Modellzelle, ohne DEM-Downscaling.
+Keine Extrapolation außerhalb der verfügbaren Druckflächen oder unter dem
+Modellboden. Fehlende Werte, falsche Einheiten oder Zeiten, Netzwerkfehler,
+Zeitüberschreitungen und abgelaufene Daten sperren die Online-Berechnung.
+Start-/Zielwind bleiben manuell; die Steig-/Sinkphasen interpolieren vom/zum
+Reisewind des jeweiligen Legs. Ein UTC-Prognosezeitpunkt für die gesamte
+Route, kein voll raumzeitlich aufgelöstes Wetterprofil. Modellbodenprüfung
+ist keine Gelände- oder Hindernisfreigabe. Daten unabhängig prüfen.
+
+Nur Sitzungs-Cache (max. drei Stunden, spätestens eine Stunde nach
+Prognosezeit); Änderungen von Route, Reiseflughöhe, Zeitwahl oder Modus
+verwerfen die Prognose. Auch veröffentlichte TOC/TOD-Kartenmarkierungen
+verfallen. Die manuelle Planung funktioniert weiterhin ohne Netz und ohne
+Einwilligung. Quelle, Abruf-/Prognosezeit und Windwerte stehen im PDF.
+Daten: DWD ICON / Open-Meteo, CC BY 4.0, interpoliert
+(https://creativecommons.org/licenses/by/4.0/). Freie API ausschließlich
+nichtkommerziell gemäß https://open-meteo.com/en/terms.
+
+Tests: node --test tests/icon-wind.test.cjs (synthetische Antworten;
+kein Live-Netzwerk- oder Android-Gerätetest).

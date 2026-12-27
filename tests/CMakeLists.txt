@@ -16,6 +16,7 @@ if(NODE_EXECUTABLE)
         add_test(NAME RunwayPerformance COMMAND ${NODE_EXECUTABLE} --test ${CMAKE_CURRENT_SOURCE_DIR}/runway-performance.test.cjs)
         add_test(NAME AltitudePerformance COMMAND ${NODE_EXECUTABLE} --test ${CMAKE_CURRENT_SOURCE_DIR}/altitude-performance.test.cjs)
         add_test(NAME VerticalRoute COMMAND ${NODE_EXECUTABLE} --test ${CMAKE_CURRENT_SOURCE_DIR}/vertical-route.test.cjs)
+        add_test(NAME IconWind COMMAND ${NODE_EXECUTABLE} --test ${CMAKE_CURRENT_SOURCE_DIR}/icon-wind.test.cjs)
     endif()
 endif()
 

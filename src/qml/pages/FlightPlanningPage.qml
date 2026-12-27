@@ -10,6 +10,7 @@ import "FlightPlanning.js" as Planning
 import "RunwayPerformance.js" as Runway
 import "AltitudePerformance.js" as Altitude
 import "VerticalRoute.js" as Vertical
+import "IconWind.js" as IconWind
 
 Page {
     id: page
@@ -36,8 +37,84 @@ Page {
     readonly property var effectivePlan: Altitude.effective(activeProfile, planData, altitudeResult, altitudeEnabled)
     property bool verticalEnabled: true
     property var verticalInput: Vertical.blank()
+    property bool onlineConsent: false
+    property int forecastHour: 0
+    property var forecast: null
+    property var windRequest: null
+    property int forecastGeneration: 0
+    property string forecastStatus: ""
+    property double forecastClock: Date.now()
+    Timer {
+        interval: 30000
+        running: page.windRequest!==null
+        onTriggered: page.cancelWind(qsTr("Zeitüberschreitung beim Höhenwindabruf. Erneut versuchen."))
+    }
+    Timer {
+        interval: 10000
+        repeat: true
+        running: page.forecast!==null
+        onTriggered: if(Date.now()>=page.forecast.expires) {
+            page.forecastClock=Date.now()
+            page.cancelWind(qsTr("Höhenwinddaten abgelaufen. Erneut abrufen."))
+        }
+    }
+    readonly property var usableForecast: onlineConsent && IconWind.usable(forecast,routeData.length,
+        Vertical.number(altitudeInput.cruiseHeight),forecastClock) ? forecast : null
     readonly property var verticalResult: altitudeEnabled && verticalEnabled
-        ? Vertical.calculate(routeData,altitudeResult,verticalInput) : null
+        ? Vertical.calculate(routeData,altitudeResult,verticalInput,usableForecast) : null
+    function abortWind(){
+        forecastGeneration++
+        if(windRequest!==null){
+            let x=windRequest
+            windRequest=null
+            x.onreadystatechange=null
+            x.abort()
+        }
+    }
+    function cancelWind(message){
+        abortWind()
+        forecast=null
+        forecastStatus=message||""
+        if(verticalInput.mode==="forecast")changeVertical("confirmed",false)
+        clearMarkers()
+    }
+    function chooseWindMode(mode){
+        cancelWind("")
+        onlineConsent=false
+        changeVertical("mode",mode)
+        changeVertical("source","")
+    }
+    function loadWind(){
+        // No background requests. Each request requires explicit in-app consent and a button press.
+        if(!onlineConsent||verticalInput.mode!=="forecast"||!altitudeEnabled||!verticalEnabled)return
+        cancelWind("")
+        let coords=routeData.map(l=>{
+            let c=positionAt(l,0.5)
+            return {lat:c.latitude,lon:c.longitude}
+        })
+        let t=Date.now(), valid=Math.ceil(t/3600000)*3600000+forecastHour*3600000
+        let request=IconWind.request(coords,Vertical.number(altitudeInput.cruiseHeight),valid,t)
+        if(!request){forecastStatus=qsTr("Keine abgedeckte Reiseflugdruckhöhe oder ungültige Route (1–30 Abschnitte). Manuelle Winde eingeben.");return}
+        let generation=forecastGeneration, xhr=new XMLHttpRequest()
+        windRequest=xhr
+        forecastStatus=qsTr("DWD ICON wird abgerufen …")
+        xhr.onreadystatechange=function(){
+            if(xhr.readyState!==XMLHttpRequest.DONE||generation!==page.forecastGeneration)return
+            page.windRequest=null
+            try {
+                if(xhr.status!==200)throw Error("HTTP")
+                let now=Date.now()
+                let result=IconWind.parse(JSON.parse(xhr.responseText),request,now)
+                if(!result)throw Error("coverage")
+                page.forecastClock=now
+                page.forecast=result
+                page.changeVertical("source","DWD ICON / Open-Meteo (CC BY 4.0); Start-/Zielwind manuell")
+                page.forecastStatus=qsTr("Prognose gültig: %1 UTC; Quelle prüfen und Daten bestätigen.").arg(new Date(result.valid).toISOString().slice(0,16).replace("T"," "))
+            }catch(e){page.forecastStatus=qsTr("Keine vollständigen Höhenwinddaten. Druckniveau, Modellabdeckung und Netz prüfen oder manuell planen.")}
+        }
+        try {xhr.open("GET",request.url);xhr.send()}
+        catch(e){abortWind();forecastStatus=qsTr("Höhenwindabruf fehlgeschlagen.")}
+    }
     function changeVertical(key,value) {
         let v=Planning.copy(verticalInput)
         v[key]=value
@@ -63,7 +140,7 @@ Page {
     }
     function publishMarkers(){
         let r=verticalResult
-        if(!r||!r.ready)return
+        if(!r||!r.ready||(verticalInput.mode==="forecast"&&!IconWind.usable(forecast,routeData.length,Vertical.number(altitudeInput.cruiseHeight),Date.now())))return
         let items=[]
         for(let m of r.markers){
             let c=positionAt(routeData[m.index],m.fraction)
@@ -71,11 +148,13 @@ Page {
             items.push({name:m.name,latitude:c.latitude,longitude:c.longitude})
         }
         Global.planningMarkers=items
+        Global.planningMarkerExpiry=verticalInput.mode==="forecast"&&forecast?forecast.expires:0
         notice=qsTr("TOC/TOD als Planungsmarkierungen auf der Navigationskarte angezeigt. Zur Karte zurückkehren.")
     }
-    function clearMarkers(){Global.planningMarkers=[]}
-    onVerticalEnabledChanged: if(initialized) clearMarkers()
-    onAltitudeEnabledChanged: if(initialized) clearMarkers()
+    function clearMarkers(){Global.planningMarkers=[];Global.planningMarkerExpiry=0}
+    onVerticalEnabledChanged: if(initialized) {clearMarkers();if(!verticalEnabled){onlineConsent=false;cancelWind("")}}
+    onAltitudeEnabledChanged: if(initialized) {clearMarkers();if(!altitudeEnabled){onlineConsent=false;cancelWind("")}}
+    onOnlineConsentChanged: if(initialized&&!onlineConsent)cancelWind("")
     onVerticalInputChanged: if(initialized) clearMarkers()
     onAltitudeInputChanged: if(initialized) clearMarkers()
     readonly property var calculation: {
@@ -88,13 +167,13 @@ Page {
         let a=Planning.copy(altitudeInput)
         a[key]=value
         if(key!=="confirmed")a.confirmed=false
-        if(key==="cruiseHeight"&&initialized)changeVertical("confirmed",false)
+        if(key==="cruiseHeight"&&initialized){cancelWind("");changeVertical("confirmed",false)}
         altitudeInput=a
     }
     function invalidateAltitude() {
         if(altitudeInput.confirmed)editAltitude("confirmed",false)
     }
-    onRouteDataChanged: if(initialized) { invalidateAltitude(); resetLegWinds() }
+    onRouteDataChanged: if(initialized) { invalidateAltitude(); cancelWind(""); resetLegWinds() }
     function verticalText(){
         let r=verticalResult
         if(!r)return ""
@@ -181,6 +260,8 @@ Page {
     }
     onCalculationChanged: if(initialized) invalidateRunway()
     onActiveProfileChanged: if(initialized) {
+        cancelWind("")
+        onlineConsent=false
         altitudeInput=Altitude.blank(activeProfile.name)
         verticalInput=Vertical.blank()
         resetLegWinds()
@@ -236,6 +317,7 @@ Page {
         clearMarkers()
         initialized = true
     }
+    Component.onDestruction: abortWind()
     onProfilesChanged: if (initialized) saved.profileJson = JSON.stringify(profiles)
     onSelectedChanged: if (initialized) saved.profileIndex = selected
     onPlanDataChanged: if (initialized) { saved.planJson = JSON.stringify(planData); invalidateAltitude(); clearMarkers() }
@@ -284,7 +366,15 @@ Page {
         if(verticalResult){
             t+="\nVERTIKALES STRECKENMODELL\n"+verticalText()+"\n"
             for(let key of Object.keys(verticalInput))t+=key+": "+verticalInput[key]+"\n"
-            t+="Reisewinde je Abschnitt: "+JSON.stringify(verticalInput.legWinds)+"\n"
+            if(verticalInput.mode==="forecast"){
+                if(usableForecast){
+                    t+="Prognose UTC: "+new Date(usableForecast.valid).toISOString()+" | Abruf: "+new Date(usableForecast.fetched).toISOString()+"\n"+IconWind.attribution+"\n"
+                    for(let j=0;j<usableForecast.winds.length;j++){
+                        let w=Vertical.wind(usableForecast.winds[j])
+                        t+=routeData[j].name+": "+fmt(w.from,0)+"° wahr / "+fmt(w.speed,1)+" kt\n"
+                    }
+                }else t+="Keine gültige ICON-Prognose.\n"
+            }else t+="Reisewinde je Abschnitt: "+JSON.stringify(verticalInput.legWinds)+"\n"
         }
         t += "\nSTRECKE (wahre Kurse; "+(verticalResult?"Phasenmodell, TH am Teilstreckenbeginn":"Reiseflugmodell")+")\n"
         for (let l of c.legs) t += l.name + ": " + fmt(l.distance,1) + " NM | TC " + fmt(l.track,0) + "° | TH " + fmt(l.heading,0) + "° | GS " + fmt(l.gs,1) + " kt | " + fmt(l.minutes,1) + " min\n"
@@ -1067,14 +1157,77 @@ Page {
                         Layout.fillWidth: true
                         ComboBox {
                             Layout.fillWidth: true
-                            model: [qsTr("Manueller Höhenwind"),qsTr("Manueller Reisewind je Streckenabschnitt")]
-                            currentIndex: page.verticalInput.mode==="perLeg"?1:0
-                            onActivated: index=>page.changeVertical("mode",index===1?"perLeg":"manual")
+                            model: [qsTr("Manueller Höhenwind"),qsTr("Manueller Reisewind je Streckenabschnitt"),qsTr("DWD ICON – Reisewind je Abschnitt")]
+                            currentIndex: ["manual","perLeg","forecast"].indexOf(page.verticalInput.mode)
+                            onActivated: index=>page.chooseWindMode(["manual","perLeg","forecast"][index])
                         }
                         Label {
                             Layout.fillWidth: true
                             wrapMode: Text.Wrap
                             text: qsTr("Windvektoren werden zwischen Start-, Reise- und Zielhöhe interpoliert. Horizontale TAS für Steigen/Sinken aus bestätigten Daten eingeben; keine automatische Geländefreigabe.")
+                        }
+                        ColumnLayout {
+                            visible: page.verticalInput.mode==="forecast"
+                            Layout.fillWidth: true
+                            Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                text: qsTr("DWD ICON / Open-Meteo (CC BY 4.0, interpolierte Daten). Nur für nichtkommerzielle Nutzung. Pro Abschnitt wird der auf 0,01° gerundete Routenmittelpunkt gesendet, keine Live-Position oder Flugzeugdaten. Start-/Zielwind bleiben manuell. Ein UTC-Prognosezeitpunkt für die gesamte Route.")
+                            }
+                            CheckBox {
+                                Layout.fillWidth: true
+                                text: qsTr("Optionale Koordinatenübertragung an Open-Meteo erlauben")
+                                checked: page.onlineConsent
+                                onToggled: page.onlineConsent=checked
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                text: qsTr("Prognosestunden ab nächster voller UTC-Stunde (0–48)")
+                            }
+                            SpinBox {
+                                from: 0; to: 48
+                                value: page.forecastHour
+                                onValueModified: {page.forecastHour=value;page.cancelWind("")}
+                            }
+                            Button {
+                                Layout.fillWidth: true
+                                enabled: page.onlineConsent && page.windRequest===null && page.altitudeEnabled
+                                text: qsTr("Höhenwind laden")
+                                onClicked: page.loadWind()
+                            }
+                            Button {
+                                Layout.fillWidth: true
+                                visible: page.windRequest!==null
+                                text: qsTr("Abruf abbrechen")
+                                onClicked: page.cancelWind(qsTr("Abruf abgebrochen."))
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                text: page.forecastStatus
+                                wrapMode: Text.Wrap
+                            }
+                            Repeater {
+                                model: page.usableForecast?page.usableForecast.winds:[]
+                                delegate: Label {
+                                    required property int index
+                                    required property var modelData
+                                    Layout.fillWidth: true
+                                    wrapMode: Text.Wrap
+                                    text: {
+                                        let w=Vertical.wind(modelData)
+                                        return page.routeData[index].name+": "+page.fmt(w.from,0)+"° / "+page.fmt(w.speed,1)+" kt"
+                                    }
+                                }
+                            }
+                            Button {
+                                text: qsTr("Nutzungsbedingungen")
+                                onClicked: Global.openExternally("https://open-meteo.com/en/terms")
+                            }
+                            Button {
+                                text: qsTr("Datenlizenz CC BY 4.0")
+                                onClicked: Global.openExternally("https://creativecommons.org/licenses/by/4.0/")
+                            }
                         }
                         Repeater {
                             model: page.verticalInput.mode==="perLeg"?page.routeData:[]
@@ -1104,7 +1257,7 @@ Page {
                             ]
                             delegate: NumericInput {
                                 required property var modelData
-                                visible: page.verticalInput.mode!=="perLeg" || (modelData[0]!=="cruiseFrom"&&modelData[0]!=="cruiseSpeed")
+                                visible: page.verticalInput.mode==="manual" || (modelData[0]!=="cruiseFrom"&&modelData[0]!=="cruiseSpeed")
                                 caption: modelData[1]
                                 currentValue: page.verticalInput[modelData[0]]
                                 onEdited: newValue=>page.changeVertical(modelData[0],newValue)
@@ -1119,6 +1272,7 @@ Page {
                         CheckBox {
                             Layout.fillWidth: true
                             text: qsTr("Höhenwinde, Zeiten und horizontale TAS geprüft")
+                            enabled: page.verticalInput.mode!=="forecast" || !!page.usableForecast
                             checked: page.verticalInput.confirmed
                             onToggled: page.changeVertical("confirmed",checked)
                         }

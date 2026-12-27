@@ -41,9 +41,16 @@ Item {
 
     // Session-only planning preview, never inserted into Navigator.flightRoute.
     property var planningMarkers: []
+    property double planningMarkerExpiry: 0
+    Timer {
+        interval: 10000
+        repeat: true
+        running: global.planningMarkerExpiry>0
+        onTriggered: if(Date.now()>=global.planningMarkerExpiry){global.planningMarkers=[];global.planningMarkerExpiry=0}
+    }
     Connections {
         target: Navigator.flightRoute
-        function onWaypointsChanged() { global.planningMarkers=[] }
+        function onWaypointsChanged() { global.planningMarkers=[];global.planningMarkerExpiry=0 }
     }
 
     // Platform flags. The platform does not change at run time.
