@@ -54,20 +54,38 @@ than three hours and winds exceeding Enroute's existing supported range.
   model initialization timestamp, native grids, altitude metadata and
   explicit coverage. Do not equate the hosted API's licence with the model data licence.
 
-## OPERA radar adapter
+## Direct OPERA radar (no private server)
 
-The experimental OPERA RATE adapter is now implemented via the separately
-deployable snapshot bridge at tools/opera-radar. It downloads the public
-source S3 cache, validates and reprojects ODIM rain-rate data to EPSG:3857
-and encodes a labelled precipitation PNG with an explicit grey missing-data
-mask. The Qt singleton uses a user-entered HTTPS endpoint, bounded atomic
-cache, source observation time, a 30-minute expiry and a separate opacity
-control. It never sends route or position data to the radar endpoint.
-One frame is displayed at a time; historical animation is not implemented.
-The renderer is a geographic affine image overlay which deliberately refuses
-inconsistent map projection/wrapping. Native MapLibre image-source refreshes
-are still a future improvement. No server has been deployed or live OPERA
-file validated here. See tools/opera-radar/README.md for deployment.
+Native on-device OPERA RATE support replaces the former optional HTTPS bridge.
+The app accesses the documented public rolling S3 cache directly, selects
+a recent RATE ODIM HDF5 product, validates its observation timestamp and metadata,
+then uses a native static HDF5 library and the ellipsoidal Lambert azimuthal
+equal-area transform to create a Web Mercator overlay. Input coordinates and
+all four corners are validated; unsupported projections, missing data and
+invalid sizes are rejected. No position or route is sent. No credentials or
+private server are needed. Source: EUMETNET OPERA CC BY 4.0, modified by EnrouteTB.
+https://eumetnet.github.io/openradardata-documentation/2-ORD-API-discovering-and-accessing-data/
+https://eumetnet.github.io/openradardata-documentation/1-ORD-API-overview/
+
+Radar starts disabled. Enable WX > Enable radar to request a frame (or use the
+fresh local cache); disable it to hide the raster, stop timers and downloads,
+cancel processing between rows and release the image. No background refresh.
+Manual refresh is rate limited; optional automatic refresh every 15 minutes
+is off by default and runs only on the visible moving map while the app is
+active. Battery saver defaults to 480 × 480; full resolution option is 960 × 960
+(rendered preview, not native 2 km grid). Only the most recent image is cached;
+grey marks missing coverage and valid dry pixels are transparent. Observations
+expire after 30 minutes. No historical animation.
+
+Native HDF5 2.0.0 is fetched from a fixed upstream release commit at build time
+and linked statically, reusing zlib. CMake >=3.26 is needed for this option.
+Build with -DENROUTE_DIRECT_OPERA=OFF to omit the dependency entirely; the radar
+toggle is then disabled. Previous server bridge scripts remain optional
+development tools only, not referenced by the app. No hosted service or
+live OPERA file validation has been performed in this workspace. The projection
+test checks coordinates against independent PROJ values; full native build and
+real ODIM decoding, georeferencing, battery/performance and Android testing
+are required before release. Not for tactical weather avoidance.
 
 ## Time-dependent per-leg planning
 

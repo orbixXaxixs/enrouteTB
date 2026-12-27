@@ -3,7 +3,13 @@
 #include <QObject>
 #include <QQmlEngine>
 #include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QPointer>
+#include <QFutureWatcher>
 #include <QUrl>
+#include <QDateTime>
+#include <functional>
+#include "weather/OperaRadarDecoder.h"
 
 namespace Weather {
 class OperaRadarProvider : public QObject {
@@ -14,24 +20,42 @@ class OperaRadarProvider : public QObject {
     Q_PROPERTY(double observed READ observed NOTIFY changed)
     Q_PROPERTY(QString status READ status NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(bool enabled READ enabled WRITE setEnabled NOTIFY changed)
+    Q_PROPERTY(bool ecoMode READ ecoMode WRITE setEcoMode NOTIFY changed)
+    Q_PROPERTY(bool available READ available CONSTANT)
 public:
     explicit OperaRadarProvider(QObject *parent=nullptr);
-    QUrl imageUrl() const { return m_imageUrl; }
-    double observed() const { return m_observed; }
+    ~OperaRadarProvider() override;
+    QUrl imageUrl() const { return m_enabled?m_imageUrl:QUrl(); }
+    double observed() const { return m_enabled?m_observed:0; }
     QString status() const { return m_status; }
     bool busy() const { return m_busy; }
-    Q_INVOKABLE void request(const QUrl &endpoint);
+    bool enabled() const { return m_enabled; }
+    bool ecoMode() const { return m_ecoMode; }
+    bool available() const;
+    void setEnabled(bool value);
+    void setEcoMode(bool value);
+    Q_INVOKABLE void request();
+    Q_INVOKABLE void cancel();
     Q_INVOKABLE void clearCache();
 signals:
     void changed();
 private:
-    bool load(const QByteArray &bytes, bool persist);
+    void get(const QUrl &url,qint64 max,quint64 token,std::function<void(QByteArray,bool)> done);
+    void listHour(const QDateTime &hour,bool fallback,quint64 token);
+    void finish(const QString &status);
+    bool loadCache();
+    bool saveImage(const QImage &image,qint64 observed);
     QString cacheDir() const;
     QNetworkAccessManager m_network;
+    QPointer<QNetworkReply> m_reply;
+    QFutureWatcher<Opera::Decoded> m_worker;
+    std::shared_ptr<std::atomic_bool> m_cancel;
     QUrl m_imageUrl;
     double m_observed=0;
     QString m_status;
-    bool m_busy=false;
+    bool m_busy=false,m_enabled=false,m_ecoMode=true,m_workerActive=false;
     qint64 m_lastRequest=0;
+    quint64 m_generation=0;
 };
 }

@@ -521,7 +521,7 @@ Item {
                     id: radarOverlay
                     anchors.fill: flightMap
                     mapView: flightMap
-                    visible: false
+                    visible: OperaRadarProvider.enabled
                 }
 
                 WindMapOverlay {

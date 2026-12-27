@@ -178,6 +178,8 @@ set(SOURCES
     weather/ObserverList.h
     weather/TAF.h
     weather/WeatherDataProvider.h
+    weather/OperaProjection.h
+    weather/OperaRadarDecoder.h
     weather/OperaRadarProvider.h
     weather/ForecastWindProvider.h
     weather/Wind.h
@@ -299,6 +301,7 @@ set(SOURCES
     weather/ObserverList.cpp
     weather/TAF.cpp
     weather/WeatherDataProvider.cpp
+    weather/OperaRadarDecoder.cpp
     weather/OperaRadarProvider.cpp
     weather/ForecastWindProvider.cpp
     weather/Wind.cpp
@@ -341,6 +344,11 @@ set(ENROUTE_COMMON_LIBRARIES
     enrouteOGN
     libzip::zip
 )
+if(ENROUTE_DIRECT_OPERA)
+    list(APPEND ENROUTE_COMMON_LIBRARIES hdf5-static)
+    add_compile_definitions(ENROUTE_HAVE_HDF5)
+endif()
+
 
 #
 # Generate Android executable

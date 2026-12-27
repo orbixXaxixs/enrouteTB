@@ -8,20 +8,40 @@ Item {
     id: root
     required property FlightMap mapView
     property real transparency: 0.65
+    property bool autoRefresh: false
     property real now: Date.now()/1000
     readonly property bool fresh: OperaRadarProvider.observed > 0 &&
         now >= OperaRadarProvider.observed && now-OperaRadarProvider.observed <= 1800
     readonly property bool renderable: fresh && raster.geometryOk && raster.status === Image.Ready
     clip: true
-    onVisibleChanged: { now=Date.now()/1000; updateProjection() }
+    onVisibleChanged: {
+        now=Date.now()/1000
+        if (!visible && OperaRadarProvider.busy) OperaRadarProvider.cancel()
+        updateProjection()
+    }
+    Connections {
+        target: Qt.application
+        function onStateChanged() {
+            if (Qt.application.state !== Qt.ApplicationActive && OperaRadarProvider.busy)
+                OperaRadarProvider.cancel()
+            else if (Qt.application.state === Qt.ApplicationActive) root.now=Date.now()/1000
+        }
+    }
+    Timer {
+        interval: 15*60*1000
+        repeat: true
+        running: root.visible && root.autoRefresh && Qt.application.state === Qt.ApplicationActive
+        onTriggered: OperaRadarProvider.request()
+    }
     onWidthChanged: updateProjection()
     onHeightChanged: updateProjection()
     Timer {
-        interval: 10000; repeat: true; running: root.visible
+        interval: 10000; repeat: true; running: root.visible && Qt.application.state === Qt.ApplicationActive
         onTriggered: root.now=Date.now()/1000
     }
     Connections {
         target: root.mapView
+        enabled: root.visible
         function onCenterChanged() { root.updateProjection() }
         function onBearingChanged() { root.updateProjection() }
         function onZoomLevelChanged() { root.updateProjection() }
@@ -48,7 +68,7 @@ Item {
         id: raster
         property bool geometryOk: false
         visible: root.renderable
-        source: OperaRadarProvider.imageUrl
+        source: root.visible && root.fresh ? OperaRadarProvider.imageUrl : ""
         cache: false
         smooth: false
         opacity: root.transparency

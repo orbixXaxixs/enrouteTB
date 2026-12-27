@@ -1,0 +1,35 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# HDF5 2.0.0, immutable release commit (upstream BSD-style license).
+# Using a dedicated directory keeps third-party CMake settings out of Enroute.
+if(CMAKE_VERSION VERSION_LESS 3.26)
+    message(FATAL_ERROR "Native OPERA radar requires CMake 3.26+; use -DENROUTE_DIRECT_OPERA=OFF to build without radar")
+endif()
+include(FetchContent)
+set(BUILD_SHARED_LIBS OFF)
+set(BUILD_STATIC_LIBS ON)
+set(BUILD_TESTING OFF)
+set(HDF5_BUILD_TOOLS OFF)
+set(HDF5_BUILD_EXAMPLES OFF)
+set(HDF5_BUILD_HL_LIB OFF)
+set(HDF5_BUILD_CPP_LIB OFF)
+set(HDF5_BUILD_FORTRAN OFF)
+set(HDF5_BUILD_JAVA OFF)
+set(HDF5_ENABLE_SZIP_SUPPORT OFF)
+set(HDF5_ENABLE_ZLIB_SUPPORT ON)
+set(HDF5_ENABLE_ROS3_VFD OFF)
+set(HDF5_ENABLE_HDFS OFF)
+set(HDF5_ENABLE_PARALLEL OFF)
+set(HDF5_ENABLE_PLUGIN_SUPPORT OFF)
+set(HDF5_ENABLE_THREADSAFE OFF)
+set(HDF5_ALLOW_EXTERNAL_SUPPORT NO)
+# Existing zlib is already configured by 3rdParty/CMakeLists.txt.
+set(H5_ZLIB_HEADER "zlib.h")
+get_target_property(H5_ZLIB_INCLUDE_DIRS ZLIB::ZLIB INTERFACE_INCLUDE_DIRECTORIES)
+FetchContent_Declare(enroute_hdf5
+    URL https://github.com/HDFGroup/hdf5/archive/a6ff8aed236ee1e1deff6415e88b16c42b22f17c.tar.gz
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+FetchContent_MakeAvailable(enroute_hdf5)
+if(NOT TARGET hdf5-static)
+    message(FATAL_ERROR "Native HDF5 static target not found")
+endif()
+target_link_libraries(hdf5-static PRIVATE ZLIB::ZLIB)

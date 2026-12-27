@@ -106,3 +106,8 @@ if(ENROUTE_NODE_EXECUTABLE)
     add_test(NAME WindForecastMath
         COMMAND ${ENROUTE_NODE_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tst_WindForecastMath.js)
 endif()
+
+# Direct radar projection is independently testable without Qt or HDF5.
+add_executable(tst_OperaProjection tst_OperaProjection.cpp)
+target_include_directories(tst_OperaProjection PRIVATE ${CMAKE_SOURCE_DIR}/src)
+add_test(NAME OperaProjection COMMAND tst_OperaProjection)

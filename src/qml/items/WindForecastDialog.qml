@@ -115,22 +115,31 @@ Dialog {
 
         Label { text: qsTr("OPERA precipitation radar"); font.bold: true }
         CheckBox {
-            text: qsTr("Show precipitation radar")
-            checked: root.precipitationOverlay.visible
-            onToggled: root.precipitationOverlay.visible=checked
+            text: qsTr("Enable radar (direct OPERA download)")
+            enabled: OperaRadarProvider.available
+            checked: OperaRadarProvider.enabled
+            onToggled: {
+                OperaRadarProvider.enabled=checked
+                if(checked && OperaRadarProvider.enabled && OperaRadarProvider.observed===0)
+                    OperaRadarProvider.request()
+            }
         }
-        TextField {
-            id: radarEndpoint
-            Layout.fillWidth: true
-            placeholderText: qsTr("HTTPS OPERA snapshot URL")
+        CheckBox {
+            text: qsTr("Battery saver (reduced resolution)")
+            enabled: OperaRadarProvider.enabled
+            checked: OperaRadarProvider.ecoMode
+            onToggled: OperaRadarProvider.ecoMode=checked
+        }
+        CheckBox {
+            text: qsTr("Automatic refresh every 15 minutes")
+            enabled: OperaRadarProvider.enabled
+            checked: root.precipitationOverlay.autoRefresh
+            onToggled: root.precipitationOverlay.autoRefresh=checked
         }
         Button {
-            text: qsTr("Download radar observation")
-            enabled: radarEndpoint.text.startsWith("https://") && !OperaRadarProvider.busy
-            onClicked: {
-                OperaRadarProvider.request(radarEndpoint.text)
-                root.precipitationOverlay.visible=true
-            }
+            text: qsTr("Refresh radar now")
+            enabled: OperaRadarProvider.enabled && !OperaRadarProvider.busy
+            onClicked: OperaRadarProvider.request()
         }
         Button {
             text: qsTr("Clear radar cache")
@@ -139,13 +148,14 @@ Dialog {
         }
         Slider {
             Layout.fillWidth: true
+            enabled: OperaRadarProvider.enabled
             from: 0.1; to: 0.8; value: root.precipitationOverlay.transparency
             onMoved: root.precipitationOverlay.transparency=value
         }
         Label {
             Layout.fillWidth: true; wrapMode: Text.WordWrap
-            text: OperaRadarProvider.status + "\n" +
-                qsTr("Radar requires an HTTPS snapshot service. EUMETNET OPERA RATE, CC BY 4.0, rendered by EnrouteTB. Blue ≥0.1, green ≥0.5, yellow ≥2, orange ≥5, red ≥10, purple ≥25 mm/h. Grey: no data; transparent outside coverage is not dry. Observations expire after 30 minutes. Not for tactical weather avoidance.")
+            text: (OperaRadarProvider.available ? OperaRadarProvider.status : qsTr("Native radar decoder unavailable in this build")) + "\n" +
+                qsTr("Direct public OPERA data. Processing takes place on this device. Radar and automatic refresh are off by default. EUMETNET OPERA RATE, CC BY 4.0, rendered by EnrouteTB. Blue ≥0.1, green ≥0.5, yellow ≥2, orange ≥5, red ≥10, purple ≥25 mm/h. Grey: no data; transparent outside coverage is not dry. Observations expire after 30 minutes. Not for tactical weather avoidance.")
         }
         Button {
             text: qsTr("Service terms")
