@@ -39,6 +39,25 @@ Traffic::TrafficDataSource_BluetoothLowEnergy::TrafficDataSource_BluetoothLowEne
 
     // Initial setup of the controller
     setupController(m_info);
+    m_retryTimer.setInterval(15000);
+    connect(&m_retryTimer, &QTimer::timeout, this, [this]() {
+        if (!m_connectionRequested || receivingHeartbeat())
+        {
+            return;
+        }
+        if (m_discoveryAgent->isActive())
+        {
+            m_discoveryAgent->stop();
+        }
+        if (m_control->state() != QLowEnergyController::UnconnectedState)
+        {
+            cleanupServices();
+            clearFLARMStream();
+            m_control->disconnectFromDevice();
+            return; // retry on the next timer tick
+        }
+        connectToTrafficReceiver();
+    });
 }
 
 
@@ -63,6 +82,12 @@ QString Traffic::TrafficDataSource_BluetoothLowEnergy::sourceName() const
 
 void Traffic::TrafficDataSource_BluetoothLowEnergy::connectToTrafficReceiver()
 {
+    m_connectionRequested = true;
+    if (!m_retryTimer.isActive())
+    {
+        m_retryTimer.start();
+    }
+
     // Do not do anything if the traffic receiver is connected and is receiving.
     if (receivingHeartbeat())
     {
@@ -77,9 +102,10 @@ void Traffic::TrafficDataSource_BluetoothLowEnergy::connectToTrafficReceiver()
     // Check if we have sufficient permissions
     switch (qApp->checkPermission(m_bluetoothPermission)) {
     case Qt::PermissionStatus::Undetermined:
-        qApp->requestPermission(m_bluetoothPermission, this, [this]() { connectToTrafficReceiver(); });
+        qApp->requestPermission(m_bluetoothPermission, this, [this]() { if (m_connectionRequested) connectToTrafficReceiver(); });
         return;
     case Qt::PermissionStatus::Denied:
+        m_retryTimer.stop();
         setErrorString( tr("Necessary permissions have been denied.") );
         return;
     case Qt::PermissionStatus::Granted:
@@ -90,7 +116,7 @@ void Traffic::TrafficDataSource_BluetoothLowEnergy::connectToTrafficReceiver()
     setConnectivityStatus(tr("Searching for device."));
     if (m_discoveryAgent->isActive())
     {
-        m_discoveryAgent->stop();
+        return;
     }
     m_discoveryAgent->start(QBluetoothDeviceDiscoveryAgent::LowEnergyMethod);
 }
@@ -105,7 +131,12 @@ void Traffic::TrafficDataSource_BluetoothLowEnergy::cleanupServices()
 
 void Traffic::TrafficDataSource_BluetoothLowEnergy::disconnectFromTrafficReceiver()
 {
+    m_connectionRequested = false;
+    m_retryTimer.stop();
+    m_discoveryAgent->stop();
     cleanupServices();
+    clearFLARMStream();
+    resetReceivingHeartbeat();
 
     m_control->disconnectFromDevice();
     setErrorString();
@@ -118,6 +149,10 @@ void Traffic::TrafficDataSource_BluetoothLowEnergy::disconnectFromTrafficReceive
 
 void Traffic::TrafficDataSource_BluetoothLowEnergy::onCharacteristicChanged(const QLowEnergyCharacteristic &characteristic, const QByteArray &newValue)
 {
+    if (!m_connectionRequested)
+    {
+        return;
+    }
     if ((characteristic.uuid() == nordicUARTTxCharacteristicID) || (characteristic.uuid() == simpleUARTCharacteristicID))
     {
         emit dataReceived(QString(newValue));
@@ -183,6 +218,10 @@ void Traffic::TrafficDataSource_BluetoothLowEnergy::onDiscoveryError(QBluetoothD
 
 void Traffic::TrafficDataSource_BluetoothLowEnergy::onServiceDiscoveryFinished()
 {
+    if (!m_connectionRequested)
+    {
+        return;
+    }
     // Discard any service objects left over from a previous connection before
     // creating new ones — they are parented to this (not the controller), so they
     // would otherwise leak, and their stale signal connections could interfere.
@@ -279,6 +318,8 @@ void Traffic::TrafficDataSource_BluetoothLowEnergy::onStateChanged(QLowEnergyCon
     switch(state)
     {
     case QLowEnergyController::UnconnectedState:
+        clearFLARMStream();
+        resetReceivingHeartbeat();
         setConnectivityStatus( tr("The controller is not connected to a remote device.") );
         break;
     case QLowEnergyController::ConnectingState:
@@ -304,9 +345,9 @@ void Traffic::TrafficDataSource_BluetoothLowEnergy::onStateChanged(QLowEnergyCon
 
 void Traffic::TrafficDataSource_BluetoothLowEnergy::onDeviceDiscovered(const QBluetoothDeviceInfo &info)
 {
-    // Compare by name. If you have multiple devices with the same name,
-    // you might need a more specific filter (like Service UUIDs).
-    if (info.name() == m_info.name()) {
+    // Never switch to a different aircraft's adapter merely because its name matches.
+    if (m_connectionRequested && m_control->state() == QLowEnergyController::UnconnectedState
+        && Traffic::ConnectionInfo(info).sameConnectionAs(Traffic::ConnectionInfo(m_info))) {
         m_discoveryAgent->stop();
 
         // Update our stored info with the fresh UUID/handle provided by the OS

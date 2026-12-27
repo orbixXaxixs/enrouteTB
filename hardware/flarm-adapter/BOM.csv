@@ -1,0 +1,10 @@
+Reference,Quantity,Part,Specification,Status
+U1,1,ESP32-C3-DevKitM-1,ESP32-C3 Arduino board with USB power,Bench only
+U2,1,MAX3232 receiver breakout,3.3 V supply and accessible R1IN R1OUT verify module schematic,Bench only
+J1 J2,2,Pin header,1x2 2.54 mm,Prototype harness
+J3 J4,2,Pin header,1x3 2.54 mm,Prototype harness
+H1 H2,2,M2 standoff and screw,2.2 mm PCB holes,Prototype
+PCB,1,Passive carrier,23 x 31 mm 2 layer,DRC checked
+PS1,1,USB power source,Regulated 5 V via ESP32 USB,Bench only
+W1,1,Custom harness,Separate wires with keys and strain relief,Verify actual parts
+ENC1,1,Printed enclosure,OpenSCAD concept dimensions,Not fit tested
