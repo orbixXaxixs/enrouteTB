@@ -21,6 +21,9 @@
 #pragma once
 
 #include <QGeoPositionInfo>
+#include <QElapsedTimer>
+#include <QList>
+#include <QPair>
 
 #include <optional>
 
@@ -92,6 +95,11 @@ public slots:
      *  superclass.
      */
     void disconnectFromTrafficReceiver() override;
+
+    // Test-only landing replay at a caller-selected synthetic airfield.
+    // Includes a synthetic departure and ends without inventing GPS fixes.
+    void setLandingReplay(const QGeoCoordinate& origin, bool truncated);
+    void clearLandingReplay();
 
     /*! \brief Set distance that is to be reported by this class as the barometric altitude of ownship
      *
@@ -179,6 +187,9 @@ private:
 
     // Simulator related members
     QTimer simulatorTimer;
+    QElapsedTimer replayClock;
+    QList<QPair<int, QGeoPositionInfo>> replay;
+    qsizetype replayIndex {0};
     QGeoPositionInfo geoInfo;
     Units::Distance barometricHeight;
     QVector<TrafficFactorData_WithPosition> trafficFactors;

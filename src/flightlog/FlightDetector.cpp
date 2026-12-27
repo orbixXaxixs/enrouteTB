@@ -59,6 +59,11 @@ void Flightlog::FlightDetector::process(const Input& input)
         return;
     }
 
+    if (m_lastFixTime.isValid() && input.timestamp <= m_lastFixTime) {
+        return;
+    }
+    m_lastFixTime = input.timestamp;
+
     const auto groundSpeed = input.groundSpeed;
     const auto altitudeAMSL = input.altitudeAMSL;
 
@@ -206,24 +211,50 @@ void Flightlog::FlightDetector::process(const Input& input)
         // Near airport and low altitude → enter landing phase
         m_landingPhaseEntryTime = input.timestamp;
         m_lowSpeedEntryTime = {};
-        m_slowInLandingPhase = false;
+        m_slowInLandingPhase = groundSpeed.isFinite() && groundSpeed < touchdownSpeed
+            && (altitudeAMSL - airfieldElevation) <= Units::Distance::fromFT(touchdownHeightFT)
+            && (!altAGL.isFinite() || altAGL <= Units::Distance::fromFT(touchdownHeightFT));
         m_detectionState = LandingPhase;
         emit detectionStateChanged();
         break;
     }
 
     case LandingPhase: {
-        // A full stop ends the flight: the aircraft has not been faster than
-        // the moving speed for landingConfirmTimeoutS. A single slow fix is
-        // not enough. In a touch-and-go the aircraft is slow during the roll
-        // and takes off again, and that is one more landing of the same
-        // flight, see below. A fix without ground speed counts as slow, so
-        // that a flight without speed data still ends.
-        const bool fast = groundSpeed.isFinite() && !(groundSpeed < movingSpeed);
-        if (groundSpeed.isFinite() && groundSpeed < touchdownSpeed) {
+        // A low pass in a headwind can be slow without touching down.
+        // Require near-surface altitude for touchdown evidence. Missing
+        // speed is never evidence of a stop.
+        const auto closest = airfieldNear(input.coordinate);
+        const auto height = closest.has_value() && altitudeAMSL.isFinite()
+            ? altitudeAMSL - Units::Distance::fromM(closest->coordinate.altitude())
+            : Units::Distance {};
+        const bool nearSurface = height.isFinite()
+            && height <= Units::Distance::fromFT(touchdownHeightFT)
+            && height >= Units::Distance::fromM(-25.0)
+            && (!input.altitudeAGL.isFinite() || input.altitudeAGL <= Units::Distance::fromFT(touchdownHeightFT));
+        if (nearSurface && groundSpeed.isFinite() && groundSpeed < touchdownSpeed) {
             m_slowInLandingPhase = true;
         }
-        if (fast) {
+
+        // Independent, conservative evidence for finishing a recording that
+        // ends before the normal 60 s confirmation: several recent fixes
+        // close to the surface, at taxi/walking speed, ending almost stopped.
+        if (nearSurface && groundSpeed.isFinite() && groundSpeed < Units::Speed::fromKMH(20)) {
+            if (!m_lastTaxiTime.isValid() || m_lastTaxiTime.secsTo(input.timestamp) > 12
+                || m_lastTaxiTime >= input.timestamp) {
+                m_firstTaxiTime = input.timestamp;
+            }
+            m_lastTaxiTime = input.timestamp;
+            m_lastTaxiCoordinate = input.coordinate;
+            m_stoppedEvidence = m_firstTaxiTime.secsTo(input.timestamp) >= 8
+                && groundSpeed < Units::Speed::fromKMH(10);
+        } else {
+            m_firstTaxiTime = {};
+            m_lastTaxiTime = {};
+            m_stoppedEvidence = false;
+        }
+
+        const bool slow = nearSurface && groundSpeed.isFinite() && groundSpeed < movingSpeed;
+        if (!slow) {
             m_lowSpeedEntryTime = {};
         } else if (!m_lowSpeedEntryTime.isValid()) {
             m_lowSpeedEntryTime = input.timestamp;
@@ -276,6 +307,9 @@ void Flightlog::FlightDetector::process(const Input& input)
             m_landingPhaseEntryTime = {};
             m_lowSpeedEntryTime = {};
             m_slowInLandingPhase = false;
+            m_firstTaxiTime = {};
+            m_lastTaxiTime = {};
+            m_stoppedEvidence = false;
             m_detectionState = InFlight;
             emit detectionStateChanged();
         }
@@ -283,6 +317,18 @@ void Flightlog::FlightDetector::process(const Input& input)
     }
 
     } // switch
+}
+
+
+bool Flightlog::FlightDetector::finishRecordingIfStopped()
+{
+    if (m_detectionState != LandingPhase || !m_stoppedEvidence) {
+        return false;
+    }
+    const auto time = m_landingPhaseEntryTime;
+    const auto coordinate = m_lastTaxiCoordinate;
+    endFlight(time, coordinate);
+    return true;
 }
 
 
@@ -347,6 +393,7 @@ void Flightlog::FlightDetector::resumeFlight(const QDateTime& startTime, int lan
 
 void Flightlog::FlightDetector::clearPendingState()
 {
+    m_lastFixTime = {};
     m_pendingDepartureICAO.clear();
     m_pendingDepartureCoordinate = {};
     m_pendingDepartureElevation = {};
@@ -355,4 +402,8 @@ void Flightlog::FlightDetector::clearPendingState()
     m_landingCount = 0;
     m_lowSpeedEntryTime = {};
     m_slowInLandingPhase = false;
+    m_firstTaxiTime = {};
+    m_lastTaxiTime = {};
+    m_lastTaxiCoordinate = {};
+    m_stoppedEvidence = false;
 }

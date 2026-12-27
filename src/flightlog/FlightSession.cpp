@@ -42,6 +42,17 @@ Flightlog::FlightSession::FlightSession(Host* host,
     , m_flightInProgressFile(directory + u"/flight-in-progress.json"_s)
     , m_unsavedFlightsFile(directory + u"/unsaved-flights.json"_s)
 {
+    // A missing FLARM/GPS stream is not itself a landing. Give the
+    // position provider time to switch sources before using existing taxi
+    // evidence. Valid fixes restart this watchdog; no fix is fabricated.
+    m_positionLossTimer.setSingleShot(true);
+    m_positionLossTimer.setInterval(20000);
+    connect(&m_positionLossTimer, &QTimer::timeout, this, [this]() {
+        if (m_host->detectionEnabled()) {
+            m_detector->finishRecordingIfStopped();
+        }
+    });
+
     // Takeoff and landing, as the detector finds them
     connect(m_detector, &FlightDetector::detectionStateChanged, this, &FlightSession::onDetectionStateChanged);
     connect(m_detector, &FlightDetector::takeoffDetected, this, &FlightSession::onTakeoffDetected);
@@ -86,6 +97,14 @@ void Flightlog::FlightSession::processFix(const FlightDetector::Input& fix, Unit
         return;
     }
 
+    if (!fix.timestamp.isValid() || !fix.coordinate.isValid()) {
+        return;
+    }
+    if (!m_lastWatchdogFix.isValid() || fix.timestamp > m_lastWatchdogFix) {
+        m_lastWatchdogFix = fix.timestamp;
+        m_positionLossTimer.start();
+    }
+
     // Record the track while the detector is not idle: from the takeoff
     // phase on, so that the track includes the takeoff roll. The recorder
     // comes before the detector by choice, not by need. A fix is recorded
@@ -117,6 +136,8 @@ void Flightlog::FlightSession::endFlight(const QDateTime& time, const QGeoCoordi
 
 void Flightlog::FlightSession::stopDetection()
 {
+    m_positionLossTimer.stop();
+    m_lastWatchdogFix = {};
     // Reset the detector's own state machine so it doesn't stay stuck in
     // InFlight/LandingPhase — otherwise a later endFlight() call would still
     // pass the detector's guard and report a landing for a flight that
