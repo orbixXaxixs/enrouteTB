@@ -8,6 +8,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
 include(ExternalProject)
 option(QTDEPLOY "Generate and run Qt deployment scripts" OFF)
+option(ENROUTE_DIRECT_OPERA "Build the native OPERA HDF5 radar decoder" ON)
 
 # Up to Qt 6.11, Qt for iOS ships a single "ios" kit with one fat static library per
 # module, with an arm64 slice for the device and an x86_64 slice for the simulator; there
@@ -72,7 +73,7 @@ include(GNUInstallDirs)
 # private-module warning that Qt would otherwise print on every configure.
 set(QT_NO_PRIVATE_MODULE_WARNING ON)
 
-find_package(Qt6 6.9 COMPONENTS Bluetooth Concurrent Core Gui HttpServer LinguistTools Location LocationPrivate Positioning Quick QuickControls2 Sql Svg TextToSpeech REQUIRED)
+find_package(Qt6 6.9 COMPONENTS Bluetooth Concurrent Core Gui HttpServer LinguistTools Location LocationPrivate Network Positioning Quick QuickControls2 Sql Svg TextToSpeech REQUIRED)
 set(QT_VERSION ${Qt6Core_VERSION})
 
 # main.cpp uses QApplication on the desktop platforms and QGuiApplication on

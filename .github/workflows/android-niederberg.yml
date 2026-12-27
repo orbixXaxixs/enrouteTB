@@ -29,6 +29,12 @@ jobs:
     - name: Checkout submodules
       run: |
         git -C enroute submodule update --init --recursive --depth 1 --jobs 8
+    - name: Test planning, wind and OPERA projection on host
+      run: |
+        node --test enroute/tests/*.test.cjs
+        node enroute/tests/tst_WindForecastMath.js
+        g++ -std=c++20 -Wall -Wextra -pedantic -Ienroute/src enroute/tests/tst_OperaProjection.cpp -o "${RUNNER_TEMP}/opera-projection-test"
+        "${RUNNER_TEMP}/opera-projection-test"
     - name: Read Qt version
       run: echo "QT_VERSION=$(cat enroute/.github/qt-version)" >> "$GITHUB_ENV"
     - name: Install Qt for Android arm64
@@ -104,6 +110,7 @@ jobs:
           -G Ninja\
           -DCMAKE_BUILD_TYPE:STRING=Debug \
           -DFLIGHTLOG=ON \
+          -DENROUTE_DIRECT_OPERA=ON \
           -DCMAKE_C_COMPILER_LAUNCHER="ccache" \
           -DCMAKE_CXX_COMPILER_LAUNCHER="ccache"
         cmake --build build-enroute

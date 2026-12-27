@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+pragma ComponentBehavior: Bound
+
+import QtQuick
+import QtQuick.Controls.Material
+import QtQuick.Layouts
+import akaflieg_freiburg.enroute
+import "WindForecastMath.js" as WindMath
+
+Dialog {
+    id: root
+    required property FlightMap mapView
+    required property WindMapOverlay overlay
+    required property OperaRadarOverlay precipitationOverlay
+    title: qsTr("Weather · experimental")
+    modal: true
+    standardButtons: Dialog.Close
+    width: Math.min(parent.width - 24, 460)
+    anchors.centerIn: parent
+
+    height: Math.min(parent.height - 24, windControls.implicitHeight + 120)
+
+    contentItem: ScrollView {
+        clip: true
+        contentWidth: availableWidth
+        ColumnLayout {
+        id: windControls
+        width: parent.width
+        spacing: 6
+        CheckBox {
+            text: qsTr("Show wind on map")
+            checked: root.overlay.visible
+            onToggled: root.overlay.visible = checked
+        }
+        CheckBox {
+            text: qsTr("Animated flow (off = arrows)")
+            checked: root.overlay.animated
+            onToggled: root.overlay.animated = checked
+        }
+        Label { text: qsTr("Forecast model") }
+        ComboBox {
+            id: modelChoice
+            Layout.fillWidth: true
+            model: ["DWD ICON-EU", "ECMWF IFS 0.25° (Open Data)"]
+        }
+        Label { text: qsTr("Altitude (MSL; ground = 10 m AGL)") }
+        ComboBox {
+            id: altitude
+            Layout.fillWidth: true
+            model: [0,1000,2000,3000,5000,7000,10000,15000]
+            currentIndex: model.indexOf(ForecastWindProvider.altitudeFeet)
+            displayText: currentValue === 0 ? qsTr("Ground") : currentValue + " ft"
+            onActivated: ForecastWindProvider.altitudeFeet = currentValue
+            delegate: ItemDelegate {
+                required property int modelData
+                text: modelData === 0 ? qsTr("Ground") : modelData + " ft"
+                width: altitude.width
+            }
+        }
+        Label {
+            text: qsTr("Forecast time: +%1 h (UTC)").arg(ForecastWindProvider.leadHours)
+        }
+        Slider {
+            Layout.fillWidth: true
+            from: 0
+            to: 72
+            stepSize: 1
+            value: ForecastWindProvider.leadHours
+            onMoved: ForecastWindProvider.leadHours = Math.round(value)
+        }
+        Label {
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            text: qsTr("Download sends a 25-point grid around the map centre (rounded to 0.01°) to Open-Meteo. Free service only for non-commercial use; consult its terms. No continuous location tracking.")
+        }
+        CheckBox {
+            id: consent
+            Layout.fillWidth: true
+            text: qsTr("I allow sending the map grid to Open-Meteo and accept its terms")
+        }
+        RowLayout {
+            Button {
+                text: qsTr("Download area")
+                enabled: consent.checked && !ForecastWindProvider.busy && root.mapView.mapReady
+                onClicked: {
+                    const spacing = Math.max(0.1, Math.min(4, Math.max(root.mapView.width,root.mapView.height) /
+                                          Math.max(1,root.mapView.pixelPer10km) * 10 / 300))
+                    const center = root.mapView.center
+                    ForecastWindProvider.request(Math.round(center.latitude*100)/100, Math.round(center.longitude*100)/100, Math.round(spacing*100)/100,
+                                                 modelChoice.currentIndex === 0 ? "icon_eu" : "ecmwf_ifs025")
+                    root.overlay.visible = true
+                    consent.checked = false
+                }
+            }
+            Button {
+                text: qsTr("Clear cache")
+                enabled: !ForecastWindProvider.busy
+                onClicked: ForecastWindProvider.clearCache()
+            }
+        }
+        BusyIndicator {
+            Layout.alignment: Qt.AlignHCenter
+            running: ForecastWindProvider.busy
+            visible: running
+        }
+        Label {
+            Layout.fillWidth: true
+            text: ForecastWindProvider.status
+            wrapMode: Text.WordWrap
+        }
+        Label {
+            Layout.fillWidth: true
+            wrapMode: Text.WordWrap
+            text: qsTr("Interpolated model forecast, not observed wind or an official aviation briefing. Missing / out-of-area values are blank. Source: Open-Meteo; DWD / ECMWF (CC BY 4.0).")
+        }
+
+        Label { text: qsTr("OPERA precipitation radar"); font.bold: true }
+        CheckBox {
+            text: qsTr("Enable radar (direct OPERA download)")
+            enabled: OperaRadarProvider.available
+            checked: OperaRadarProvider.enabled
+            onToggled: {
+                OperaRadarProvider.enabled=checked
+                if(checked && OperaRadarProvider.enabled && OperaRadarProvider.observed===0)
+                    OperaRadarProvider.request()
+            }
+        }
+        CheckBox {
+            text: qsTr("Battery saver (reduced resolution)")
+            enabled: OperaRadarProvider.enabled
+            checked: OperaRadarProvider.ecoMode
+            onToggled: OperaRadarProvider.ecoMode=checked
+        }
+        CheckBox {
+            text: qsTr("Automatic refresh every 15 minutes")
+            enabled: OperaRadarProvider.enabled
+            checked: root.precipitationOverlay.autoRefresh
+            onToggled: root.precipitationOverlay.autoRefresh=checked
+        }
+        Button {
+            text: qsTr("Refresh radar now")
+            enabled: OperaRadarProvider.enabled && !OperaRadarProvider.busy
+            onClicked: OperaRadarProvider.request()
+        }
+        Button {
+            text: qsTr("Clear radar cache")
+            enabled: !OperaRadarProvider.busy
+            onClicked: OperaRadarProvider.clearCache()
+        }
+        Slider {
+            Layout.fillWidth: true
+            enabled: OperaRadarProvider.enabled
+            from: 0.1; to: 0.8; value: root.precipitationOverlay.transparency
+            onMoved: root.precipitationOverlay.transparency=value
+        }
+        Label {
+            Layout.fillWidth: true; wrapMode: Text.WordWrap
+            text: (OperaRadarProvider.available ? OperaRadarProvider.status : qsTr("Native radar decoder unavailable in this build")) + "\n" +
+                qsTr("Direct public OPERA data. Processing takes place on this device. Radar and automatic refresh are off by default. EUMETNET OPERA RATE, CC BY 4.0, rendered by EnrouteTB. Blue ≥0.1, green ≥0.5, yellow ≥2, orange ≥5, red ≥10, purple ≥25 mm/h. Grey: no data; transparent outside coverage is not dry. Observations expire after 30 minutes. Not for tactical weather avoidance.")
+        }
+        Button {
+            text: qsTr("Service terms")
+            onClicked: Global.openExternally("https://open-meteo.com/en/terms")
+        }
+        }
+    }
+}
