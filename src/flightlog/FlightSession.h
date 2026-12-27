@@ -416,6 +416,8 @@ private:
     // m_flightInProgressTimer.
     const QString m_flightInProgressFile;
     QTimer m_flightInProgressTimer;
+    QTimer m_positionLossTimer;
+    QDateTime m_lastWatchdogFix;
 
     // Flights that are complete, but could not be stored at their landing.
     // They are not in the log, or are there as stored at takeoff, without

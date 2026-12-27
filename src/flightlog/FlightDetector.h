@@ -79,7 +79,8 @@ namespace Flightlog {
  *  - **Landing (near a charted airfield)**: Altitude below 100 ft above
  *    airfield elevation within 5 km of an airfield starts the landing phase.
  *    The landing is confirmed, and the flight ends, when the aircraft has
- *    then been below the moving speed for 60 seconds. The landing
+ *    then been near the surface and below the moving speed for 60 seconds.
+ *    A lost recording can finish sooner only after sustained taxi-speed evidence. The landing
  *    time is the start of the landing phase.
  *  - **Landing (anywhere, e.g. an outlanding)**: Ground speed below the
  *    moving speed, sustained for 60 seconds, while
@@ -96,7 +97,7 @@ namespace Flightlog {
  *    airfield, continues the same flight. Pattern work therefore gives one
  *    flight with several landings. A short slow stretch during the roll does
  *    not end the flight. The landing count goes up by one only if the ground
- *    speed was below the touchdown speed at some fix of the landing phase,
+ *    speed was below the touchdown speed at a fix within 35 ft of the surface,
  *    which is taken as evidence of a touchdown. A go-around or a low pass is
  *    not counted. A touch-and-go whose roll stays above the touchdown speed
  *    is not counted either, because it cannot be told from a go-around.
@@ -227,6 +228,9 @@ public:
      */
     void resetDetection();
 
+    // Called after recording/position loss, never to infer a landing from silence alone.
+    bool finishRecordingIfStopped();
+
     /*! \brief Number of landings counted so far in the flight in progress
      *
      *  These are the touch-and-goes of the flight. The landing that ends the
@@ -300,6 +304,8 @@ private:
 
     DetectionState m_detectionState {Idle};
 
+    QDateTime m_lastFixTime;
+
     // Pending data accumulated during TakeoffPhase / InFlight / LandingPhase
     QString m_pendingDepartureICAO;
     QGeoCoordinate m_pendingDepartureCoordinate;
@@ -309,6 +315,11 @@ private:
     // Pending data accumulated during LandingPhase
     QDateTime m_landingPhaseEntryTime;
     int m_landingCount {0};
+    QDateTime m_firstTaxiTime;
+    QDateTime m_lastTaxiTime;
+    QGeoCoordinate m_lastTaxiCoordinate;
+    bool m_stoppedEvidence {false};
+    static constexpr double touchdownHeightFT = 35.0;
 
     // True if a fix of the current landing phase had a ground speed below
     // the touchdown speed: evidence of a touchdown

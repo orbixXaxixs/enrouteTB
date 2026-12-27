@@ -26,6 +26,7 @@
 #include <tuple>
 
 #include "flightlog/FlightDetector.h"
+#include "flightlog/FlightReplayProfiles.h"
 
 using namespace Qt::Literals::StringLiterals;
 using Flightlog::FlightDetector;
@@ -209,6 +210,9 @@ private slots:
     void lowAndFastDoesNotEndFlight();
     void leavingAirfieldLowAndFast();
     void landingWithoutGroundSpeed();
+    void recordingEndsDuringTaxi();
+    void replayLandingProfiles();
+    void slowGoAroundAboveSurface();
     void goAroundIsNotALanding();
     void speedsOfAircraftWithMinimumSpeed();
     void takeoffIntoHeadwind();
@@ -733,7 +737,7 @@ void tst_FlightDetector::leavingAirfieldLowAndFast()
 
 void tst_FlightDetector::landingWithoutGroundSpeed()
 {
-    // Fixes without ground speed count as slow, so the flight ends
+    // Unknown speed is not proof of landing.
     Scenario s;
     s.takeOff();
     s.fix(240, NaN, 80, 300);
@@ -742,11 +746,64 @@ void tst_FlightDetector::landingWithoutGroundSpeed()
     s.fix(309, NaN, 0);
     QCOMPARE(s.state(), FlightDetector::LandingPhase);
     s.fix(310, NaN, 0);
-    QCOMPARE(s.state(), FlightDetector::Idle);
-    QCOMPARE(s.landings.size(), 1);
-    QCOMPARE(s.landings[0].time, at(240));
+    QCOMPARE(s.state(), FlightDetector::LandingPhase);
+    QVERIFY(s.landings.isEmpty());
+    QVERIFY(!s.detector.finishRecordingIfStopped());
 }
 
+
+void tst_FlightDetector::replayLandingProfiles()
+{
+    for (const bool truncated : {false, true}) {
+        Scenario s;
+        s.takeOff();
+        for (const auto& sample : Flightlog::Replay::landing(truncated)) {
+            s.fix(240 + sample.seconds, sample.speedKMH / 1.852,
+                  sample.heightM / 0.3048);
+        }
+        if (truncated) {
+            QVERIFY(s.landings.isEmpty());
+            QVERIFY(s.detector.finishRecordingIfStopped());
+        }
+        QCOMPARE(s.takeoffs.size(), 1);
+        QCOMPARE(s.landings.size(), 1);
+        QCOMPARE(s.landings[0].landingCount, 1);
+        QCOMPARE(s.state(), FlightDetector::Idle);
+    }
+}
+
+void tst_FlightDetector::recordingEndsDuringTaxi()
+{
+    Scenario s;
+    s.takeOff();
+    s.fix(240, 65, 80, 300);
+    s.fix(250, 40, 0);
+    s.fix(260, 10, 0);
+    s.fix(264, 7, 0);
+    s.fix(268, 3, 0);
+    QVERIFY(s.landings.isEmpty());
+    QVERIFY(s.detector.finishRecordingIfStopped());
+    QCOMPARE(s.landings.size(), 1);
+    QCOMPARE(s.landings[0].landingCount, 1);
+    QVERIFY(!s.detector.finishRecordingIfStopped());
+
+    Scenario airborne;
+    airborne.takeOff();
+    airborne.fix(240, 35, 80);
+    QVERIFY(!airborne.detector.finishRecordingIfStopped());
+    QVERIFY(airborne.landings.isEmpty());
+}
+
+void tst_FlightDetector::slowGoAroundAboveSurface()
+{
+    Scenario s;
+    s.takeOff();
+    s.fix(240, 65, 80, 300);
+    s.fix(250, 20, 50);
+    s.fix(260, 70, 250, 600);
+    QCOMPARE(s.detector.landingCount(), 0);
+    QVERIFY(!s.detector.finishRecordingIfStopped());
+}
 
 void tst_FlightDetector::goAroundIsNotALanding()
 {

@@ -20,6 +20,7 @@
 
 
 #include "traffic/TrafficDataSource_Simulate.h"
+#include "flightlog/FlightReplayProfiles.h"
 
 
 // Member functions
@@ -45,6 +46,10 @@ void Traffic::TrafficDataSource_Simulate::connectToTrafficReceiver()
     }
 
     setConnectivityStatus( tr("Connected.") );
+    if (!replay.isEmpty()) {
+        replayIndex = 0;
+        replayClock.start();
+    }
     simulatorTimer.start();
 }
 
@@ -57,8 +62,70 @@ void Traffic::TrafficDataSource_Simulate::disconnectFromTrafficReceiver()
 }
 
 
+void Traffic::TrafficDataSource_Simulate::setLandingReplay(const QGeoCoordinate& origin, bool truncated)
+{
+    // Do not feed real flight paths into a public test scenario.
+    disconnectFromTrafficReceiver();
+    replay.clear();
+    replayIndex = 0;
+    geoInfo = {};
+    barometricHeight = {};
+    if (!origin.isValid() || !qIsFinite(origin.altitude())) {
+        return;
+    }
+    const auto add = [this, &origin](int t, double height, double speed, double distance, double direction) {
+        auto coordinate = origin.atDistanceAndAzimuth(distance, direction);
+        coordinate.setAltitude(origin.altitude() + height);
+        QGeoPositionInfo info(coordinate, QDateTime::currentDateTimeUtc());
+        info.setAttribute(QGeoPositionInfo::GroundSpeed, speed / 3.6);
+        info.setAttribute(QGeoPositionInfo::Direction, direction == 90.0 ? 90.0 : 270.0);
+        replay.append({t, info});
+    };
+    add(0, 0, 0, 0, 90);
+    add(10, 0, 74, 100, 90);
+    add(20, 30, 110, 400, 90);
+    add(30, 76, 130, 800, 90);
+    add(60, 100, 120, 1100, 90);
+    // Straight synthetic final, with distances integrated backwards from
+    // the end of the rollout. Relative altitude and speed are quantized.
+    const auto profile = Flightlog::Replay::landing(truncated);
+    double remaining = 0;
+    for (size_t i = 1; i < profile.size(); ++i) {
+        remaining += (profile[i].seconds - profile[i-1].seconds)
+            * (profile[i].speedKMH + profile[i-1].speedKMH) / 7.2;
+    }
+    for (size_t i = 0; i < profile.size(); ++i) {
+        if (i > 0) {
+            remaining -= (profile[i].seconds - profile[i-1].seconds)
+                * (profile[i].speedKMH + profile[i-1].speedKMH) / 7.2;
+        }
+        add(90 + profile[i].seconds, profile[i].heightM,
+            profile[i].speedKMH, qMax(0.0, remaining), 90);
+        replay.last().second.setAttribute(QGeoPositionInfo::Direction, 270.0);
+    }
+}
+
+void Traffic::TrafficDataSource_Simulate::clearLandingReplay()
+{
+    disconnectFromTrafficReceiver();
+    replay.clear();
+    replayIndex = 0;
+    geoInfo = {};
+}
+
 void Traffic::TrafficDataSource_Simulate::sendSimulatorData()
 {
+    if (!replay.isEmpty()) {
+        if (replayIndex >= replay.size()) {
+            disconnectFromTrafficReceiver();
+            geoInfo = {};
+            return;
+        }
+        if (replayClock.elapsed() < replay.at(replayIndex).first * 1000LL) {
+            return;
+        }
+        geoInfo = replay.at(replayIndex++).second;
+    }
 
     geoInfo.setTimestamp( QDateTime::currentDateTimeUtc() );
     if (geoInfo.isValid())
