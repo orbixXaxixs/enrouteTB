@@ -434,33 +434,71 @@ function parseEnvelope(raw) {
         return rows
     }catch(e){return null}
 }
-// Read explicit declared distances only, never infer from runway length.
-function runwayChoices(description) {
+// Enroute GeoJSON RWY is a human-readable description (comma or bullet
+// separators). Geometry never implies TORA, TODA, ASDA or LDA.
+function runwayChoices(description, orientation) {
     var rows=[], byId={}
     function get(id){
         id=id.toUpperCase()
         if(!byId[id]){byId[id]={id:id};rows.push(byId[id])}
         return byId[id]
     }
+    function merge(row,key,value){
+        if(row[key]===undefined)row[key]=value
+        else if(row[key]!==value)row[key]=null // conflicting records are unknown
+    }
+    function delta(a,b){return Math.abs(normalize(a-b+180)-180)}
+    function nominal(id){return normalize(Number(id.slice(0,2))*10)}
+    function reciprocal(id){
+        var n=(Number(id.slice(0,2))+17)%36+1
+        return String(n).padStart(2,"0")+(id[2]==="L"?"R":id[2]==="R"?"L":id[2]||"")
+    }
     for(var raw of description||[]){
-        if(!/^RWY\s/i.test(raw))continue
+        if(typeof raw!=="string"||!/^RWY\s/i.test(raw))continue
         var current=null
         for(var line of raw.replace(/^RWY\s+/i,"").split(/<br\s*\/?\s*>|\n|;/i)){
             var id=line.match(/^\s*(?:RWY\s*)?(0[1-9]|[12][0-9]|3[0-6])([LCR]?)\b/i)
             if(id){
                 current=get(id[1]+id[2])
                 var pair=line.slice(id[0].length).match(/^\s*[/–-]\s*(0[1-9]|[12][0-9]|3[0-6])([LCR]?)\b/i)
-                if(pair){get(pair[1]+pair[2]);current=null} // shared physical row: no per-direction declared distances
+                var physical=[current]
+                if(pair)physical.push(get(pair[1]+pair[2]))
+                var dim=line.match(/\b(\d{1,5}(?:[.,]\d+)?)\s*[x×]\s*(\d{1,4}(?:[.,]\d+)?)\s*m\b/i)
+                var surface=line.match(/\b(ASPH(?:ALT)?|CONC(?:RETE)?|GRASS|GRAS|TAR|SAND|WATER|BRICK|MACAM|STONE|CORAL|CLAY|LATERITE|GRAVEL|EARTH|ICE|SNOW|RUBBER|METAL|STEEL|WOOD)\b/i)
+                var restricted=/\b(?:closed|gesperrt|unsafe condition|poor condition|deformed)\b/i.test(line)
+                for(var row of physical){
+                    if(dim&&positive(number(dim[1]))&&positive(number(dim[2]))){
+                        merge(row,"length",number(dim[1]));merge(row,"width",number(dim[2]))
+                    }
+                    if(surface)merge(row,"surface",surface[1].toUpperCase())
+                    if(restricted)row.restricted=true
+                }
+                // Bare heading in RWY is not necessarily true north: the
+                // upstream converter separately corrects ORI for variation.
+                // Only explicitly true direction may be used for other strips.
+                var heading=line.match(/\b(\d{1,3}(?:[.,]\d+)?)\s*°\s*(?:T\b|true\b|wahr\b)/i)
+                if(heading&&number(heading[1])<=360&&delta(number(heading[1]),nominal(current.id))<45){
+                    merge(current,"heading",normalize(number(heading[1])))
+                    if(pair&&reciprocal(current.id)===physical[1].id)
+                        merge(physical[1],"heading",normalize(number(heading[1])+180))
+                }
+                if(pair)current=null // shared physical row: no per-direction declared distances
             }
             if(!current)continue
-            for(var key of ["TORA","TODA","LDA"]){
+            for(var key of ["TORA","TODA","LDA","ASDA"]){
                 var match=line.match(new RegExp("\\b"+key+"\\s*[:=]?\\s*(\\d{1,5})\\s*m\\b","i"))
-                if(match&&Number(match[1])>0){
-                    var field=key.toLowerCase(), value=Number(match[1])
-                    if(current[field]===undefined)current[field]=value
-                    else if(current[field]!==value)current[field]=null
-                }
+                if(match&&Number(match[1])>0)merge(current,key.toLowerCase(),Number(match[1]))
             }
+        }
+    }
+    // ORI represents the preferred runway only. Use it when the dataset
+    // identifies exactly one physical axis, never for a different runway.
+    if(Number.isFinite(orientation)&&orientation>=0&&orientation<=360&&rows.length>0&&
+        rows.length<=2&&(rows.length===1||reciprocal(rows[0].id)===rows[1].id)){
+        for(var row of rows){
+            var h=normalize(orientation), opposite=normalize(h+180)
+            if(delta(opposite,nominal(row.id))<delta(h,nominal(row.id)))h=opposite
+            if(delta(h,nominal(row.id))<45&&row.heading===undefined)row.heading=h
         }
     }
     return rows
@@ -567,3 +605,4 @@ function cgChartGeometry(result, keys) {
     return {xmin:x0-dx*.15,xmax:x1+dx*.15,ymin:y0-dy*.15,ymax:y1+dy*.15,
         polygon:poly,points:points,trajectory:trajectory,out:result.cg.out}
 }
+

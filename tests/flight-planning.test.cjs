@@ -380,3 +380,42 @@ test('historical reference notes round trip but cannot authorize a profile',()=>
     const result=P.parseProfileDocument(P.encodeProfileDocument([q]),false)[0];
     assert.equal(result.referenceNotes,q.referenceNotes);assert.equal(result.confirmed,false);
 });
+
+
+test('Enroute upstream RWY formats expose geometry separately from declared distance',()=>{
+    for(const text of ['RWY 09/27 • 640×18m • ASPH • 093°','RWY 09/27, 640x18m, ASPH, 093°']){
+        const rows=P.runwayChoices([text],95);
+        assert.equal(rows.length,2);
+        assert.equal(rows[0].length,640);assert.equal(rows[1].width,18);
+        assert.equal(rows[0].surface,'ASPH');assert.equal(rows[0].heading,95);assert.equal(rows[1].heading,275);
+        for(const row of rows)for(const key of ['tora','toda','lda','asda'])assert.equal(row[key],undefined);
+    }
+    const rows=P.runwayChoices(['RWY 09/27 TORA 640 m<br>09 TORA 550 m TODA 600 m LDA 500 m<br>27 LDA 520 m']);
+    assert.equal(rows[0].tora,550);assert.equal(rows[0].toda,600);assert.equal(rows[1].lda,520);
+    assert.equal(rows[1].tora,undefined);
+});
+test('ambiguous and multi-runway headings never inherit preferred runway orientation',()=>{
+    const rows=P.runwayChoices(['RWY 09/27 • 600×20m • GRASS • 090°<br>18/36 • 500×20m • ASPH • 180°'],90);
+    for(const row of rows)assert.equal(row.heading,undefined);
+    const parallel=P.runwayChoices(['RWY 09L/27R • 600×20m • GRASS • 090°<br>09R/27L • 500×20m • ASPH • 090°'],90);
+    assert.equal(parallel.length,4);for(const row of parallel)assert.equal(row.heading,undefined);
+    assert.equal(P.runwayChoices(['RWY 09/27 • 090°'])[0].heading,undefined);
+    const explicit=P.runwayChoices(['RWY 09/27 • 092° true<br>18/36 • 182° wahr']);
+    assert.equal(explicit[0].heading,92);assert.equal(explicit[1].heading,272);assert.equal(explicit[3].heading,2);
+    assert.equal(P.runwayChoices(['RWY 09/27'],0)[0].heading,undefined);
+});
+test('runway map changes invalidate old corrections but unchanged map preserves manual entries',()=>{
+    const R=vm.createContext({});vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/qml/pages/RunwayPerformance.js'),'utf8').replace(/^\.pragma library\s*/,''),R);
+    let r=R.syncAirfield(R.blank(),{key:'synthetic',name:'Synthetic',elevation:200});
+    const rows=P.runwayChoices(['RWY 09/27 • 600×20m • GRASS • 090°'],92);
+    r=R.selectAirfieldRunway(r,rows[0]);assert.equal(r.runway,92);assert.equal(r.surface,0);assert.equal(r.tora,'');
+    r.tora=550;r.roll=220;r.confirmed=true;
+    r=R.selectAirfieldRunway(r,rows[0]);assert.equal(r.tora,550);assert.equal(r.confirmed,true);
+    const changed=P.runwayChoices(['RWY 09/27 • 600×20m • GRASS • temporarily closed • 090°'],92);
+    r=R.selectAirfieldRunway(r,changed[0]);assert.equal(r.tora,'');assert.equal(r.confirmed,false);assert.equal(r.runwayRestricted,true);
+    r.confirmed=true;
+    assert.ok(R.calculate('manual','takeoff',r,700,800,'Synthetic').issues.some(x=>x.includes('gesperrt')));
+    assert.equal(changed[1].restricted,true);
+    const w=R.windComponents(92,92,10,15);approx(w.head,10);approx(w.cross,0);
+    const tail=R.windComponents(272,92,10,15);approx(tail.head,-15);
+});

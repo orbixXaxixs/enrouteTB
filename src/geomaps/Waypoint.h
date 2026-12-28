@@ -187,6 +187,11 @@ public:
      */
     Q_PROPERTY(Units::Angle variation READ variation CONSTANT)
 
+    // Orientation from the map's ORI property, not inferred from a runway number.
+    Q_PROPERTY(double mapRunwayOrientation READ mapRunwayOrientation CONSTANT)
+    [[nodiscard]] double mapRunwayOrientation() const;
+
+
 
     //
     // GETTER METHODS
@@ -404,3 +409,4 @@ auto qHash(const GeoMaps::Waypoint& waypoint) -> size_t;
 
 // Declare meta types
 Q_DECLARE_METATYPE(GeoMaps::Waypoint)
+

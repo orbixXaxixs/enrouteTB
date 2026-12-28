@@ -362,7 +362,23 @@ Page {
         const tick=weatherTick, downloading=WeatherDataProvider.downloading
         return runwayMetar()
     }
-    readonly property var publishedRunways: routeAirfield?Planning.runwayChoices(routeAirfield.tabularDescription):[]
+    readonly property var publishedRunways: routeAirfield?Planning.runwayChoices(routeAirfield.tabularDescription,routeAirfield.mapRunwayOrientation):[]
+    readonly property var selectedMapRunway: publishedRunways.find(r=>r.id===currentRunway.runwayId)||null
+    readonly property var selectedRunwayWind: {
+        const r=currentRunway
+        return Runway.windComponents(Runway.number(r.runway),Runway.number(r.windFrom),Runway.number(r.wind),Runway.number(r.gust))
+    }
+    readonly property var stationRunwayWind: {
+        const r=currentRunway,m=runwayWeather
+        return m&&!m.exact?Runway.windComponents(Runway.number(r.runway),m.windFrom,m.wind,m.gust):null
+    }
+    function windSummary(w) {
+        return qsTr("%1: %2 kt · Seitenwind: %3 kt")
+            .arg(w.head<0?qsTr("Rückenwind"):qsTr("Gegenwind")).arg(fmt(Math.abs(w.head),1)).arg(fmt(w.cross,1))
+    }
+    function runwayChoiceLabel(r) {
+        return r.id+(r.length?" · "+fmt(r.length,0)+" m":"")+(r.surface?" · "+r.surface:"")+(r.restricted?qsTr(" · eingeschränkt"):"")
+    }
     function applyRunwayData(){
         if(!initialized||restoring)return
         let a=Planning.copy(runwayInputs)
@@ -370,8 +386,11 @@ Page {
             const wp=airfieldForStage(stage)
             let r=Runway.syncAirfield(a[stage],airfieldIdentity(wp))
             if(wp){
-                const distances=Planning.runwayChoices(wp.tabularDescription)
-                if(!r.runwayId&&distances.length===1)
+                const distances=Planning.runwayChoices(wp.tabularDescription,wp.mapRunwayOrientation)
+                const selected=distances.find(row=>row.id===r.runwayId)
+                if(selected)r=Runway.selectAirfieldRunway(r,selected)
+                else if(r.runwayId&&distances.length>0)r=Runway.selectAirfieldRunway(r,null)
+                if(!r.runwayId&&distances.length===1&&!distances[0].restricted)
                     r=Runway.selectAirfieldRunway(r,distances[0])
                 r=Runway.syncWeather(r,weatherAt(wp))
             }
@@ -384,7 +403,7 @@ Page {
     function chooseDeclaredRunway(index) {
         const stage=runwayStage,wp=airfieldForStage(stage)
         if(!wp)return
-        const rows=Planning.runwayChoices(wp.tabularDescription)
+        const rows=Planning.runwayChoices(wp.tabularDescription,wp.mapRunwayOrientation)
         let a=Planning.copy(runwayInputs)
         a[stage]=Runway.selectAirfieldRunway(Runway.syncAirfield(a[stage],airfieldIdentity(wp)),rows[index]||null)
         runwayInputs=a
@@ -1335,12 +1354,38 @@ Page {
                     ComboBox {
                         id:declaredRunwayChoice
                         Layout.fillWidth:true; visible:page.publishedRunways.length>0
-                        model:[qsTr("Pistenrichtung auswählen")].concat(page.publishedRunways.map(r=>r.id))
+                        model:[qsTr("Pistenrichtung auswählen")].concat(page.publishedRunways.map(r=>page.runwayChoiceLabel(r)))
                         currentIndex:Math.max(0,page.publishedRunways.findIndex(r=>r.id===page.currentRunway.runwayId)+1)
                         onActivated:index=>page.chooseDeclaredRunway(index-1)
                     }
-                    Label { Layout.fillWidth:true; wrapMode:Text.Wrap; visible:!!page.routeAirfield
-                        text:page.publishedRunways.some(r=>r.tora||r.toda||r.lda)?qsTr("Veröffentlichte Strecken aus Kartendatensatz; AIP/NOTAM prüfen."):qsTr("Pistenstrecken TORA/TODA/LDA fehlen im lokalen Datensatz. Veröffentlichte Werte manuell ergänzen.") }
+                    Label {
+                        Layout.fillWidth:true; wrapMode:Text.Wrap; visible:!!page.selectedMapRunway
+                        text:{
+                            const r=page.selectedMapRunway
+                            if(!r)return ""
+                            return qsTr("Kartendaten: %1 × %2 m · %3").arg(page.fmt(r.length,0)).arg(page.fmt(r.width,0)).arg(r.surface||qsTr("Belag unbekannt"))
+                                +(Number.isFinite(r.heading)?qsTr(" · %1° wahr").arg(page.fmt(r.heading,0)):qsTr(" · Wahre Richtung ergänzen"))
+                        }
+                    }
+                    InfoPanel {
+                        visible:!!page.selectedMapRunway&&page.selectedMapRunway.restricted===true
+                        message:qsTr("Piste laut Karte gesperrt oder eingeschränkt. Aktuelle Angaben prüfen; kein Streckenvergleich.")
+                    }
+                    Label {
+                        Layout.fillWidth:true; wrapMode:Text.Wrap; visible:!!page.routeAirfield
+                        text:{
+                            const r=page.selectedMapRunway
+                            if(!r)return page.publishedRunways.length?qsTr("Pistenrichtung auswählen."):qsTr("Keine Pistendaten in der lokalen Karte.")
+                            const fields=page.runwayStage===0?["tora","toda"]:["lda"]
+                            const missing=fields.filter(k=>!Number.isFinite(r[k])).map(k=>k.toUpperCase())
+                            return missing.length?qsTr("Nicht in Kartendaten: %1. Aus AIP ergänzen. Pistenlänge ist keine veröffentlichte Strecke.").arg(missing.join(", ")):qsTr("Veröffentlichte Strecken aus Kartendaten übernommen; AIP/NOTAM prüfen.")
+                        }
+                    }
+                    Button {
+                        Layout.fillWidth:true
+                        text:qsTr("AIP Deutschland öffnen")
+                        onClicked:Qt.openUrlExternally("https://aip.dfs.de/basicAIP/")
+                    }
                     Button {
                         Layout.fillWidth:true; text:WeatherDataProvider.downloading?qsTr("Wetter wird geladen…"):qsTr("Flugplatzwetter aktualisieren")
                         enabled:!!page.routeAirfield&&!WeatherDataProvider.downloading
@@ -1355,6 +1400,16 @@ Page {
                     Label {
                         visible:!!page.runwayWeather; Layout.fillWidth:true; wrapMode:Text.Wrap
                         text:page.runwayWeather?qsTr("Stationswetter: %1 °C · Wind %2° / %3 kt (Böen %4 kt)").arg(page.fmt(page.runwayWeather.temp,0)).arg(page.fmt(page.runwayWeather.windFrom,0)).arg(page.fmt(page.runwayWeather.wind,0)).arg(page.fmt(page.runwayWeather.gust,0)):""
+                    }
+                    Label {
+                        Layout.fillWidth:true; wrapMode:Text.Wrap; font.bold:true
+                        visible:!!page.selectedRunwayWind
+                        text:page.selectedRunwayWind?page.windSummary(page.selectedRunwayWind):""
+                    }
+                    Label {
+                        Layout.fillWidth:true; wrapMode:Text.Wrap
+                        visible:!!page.stationRunwayWind&&!page.selectedRunwayWind
+                        text:page.stationRunwayWind?qsTr("Fremdstation, nur Orientierung: %1. Lokalen Wind eingeben.").arg(page.windSummary(page.stationRunwayWind)):""
                     }
                     TextField {
                         visible:!!page.routeAirfield&&page.publishedRunways.length===0
@@ -1765,3 +1820,4 @@ Page {
         }
     }
 }
+

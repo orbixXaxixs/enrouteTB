@@ -20,6 +20,7 @@
 
 #include <QJsonArray>
 #include <cmath>
+#include <limits>
 
 #include "GlobalObject.h"
 #include "Waypoint.h"
@@ -485,4 +486,14 @@ size_t GeoMaps::qHash(const GeoMaps::Waypoint& waypoint)
         result += qHash(i.value().toString());
     }
     return result;
+}
+
+
+
+double GeoMaps::Waypoint::mapRunwayOrientation() const
+{
+    bool ok = false;
+    const auto value = m_properties.value(QStringLiteral("ORI")).toDouble(&ok);
+    return ok && std::isfinite(value) && value >= 0.0 && value <= 360.0
+        ? value : std::numeric_limits<double>::quiet_NaN();
 }

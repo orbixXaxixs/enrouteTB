@@ -11,7 +11,7 @@ function number(v) {
     return Number(v.trim().replace(",","."))
 }
 function positive(v){return Number.isFinite(v)&&v>0}
-function blank(){return {airport:"",airfieldKey:"",runwayId:"",weatherToken:"",manualMass:"",elevation:"",qnh:"",height:"",temp:"",runway:"",windFrom:"",wind:"",gust:"",
+function blank(){return {airport:"",airfieldKey:"",runwayId:"",runwayMapToken:"",runwayRestricted:false,weatherToken:"",manualMass:"",elevation:"",qnh:"",height:"",temp:"",runway:"",windFrom:"",wind:"",gust:"",
     surface:0,slope:"",grassPct:"",safety:"",tora:"",toda:"",lda:"",roll:"",total:"",source:"",
     manual:false,confirmed:false}}
 function windComponents(heading,from,speed,gust) {
@@ -63,6 +63,7 @@ function calculate(model,stage,input,autoMass,profileLimit,profileName) {
     if(input.confirmed!==true)return fail("Anwendbarkeit der Daten und Bedingungen für diesen Start / diese Landung bestätigen.")
     if(typeof input.airport!=="string"||!input.airport.trim())return fail("Flugplatz und Piste eingeben.")
     if(input.airfieldKey&&!input.runwayId)return fail("Pistenrichtung auswählen oder eingeben.")
+    if(input.runwayRestricted)return fail("Piste laut Kartendatensatz gesperrt oder Zustand eingeschränkt. Aktuelle AIP/NOTAM prüfen.")
     var safety=v("safety")
     if(!Number.isFinite(safety)||safety<0||safety>1000)return fail("Sicherheitszuschlag ausdrücklich eingeben (0 nur als ungeprüfter Entwurf).")
     if(safety===0)r.notes.push("Kein zusätzlicher Sicherheitszuschlag eingegeben.")
@@ -142,13 +143,17 @@ function syncAirfield(input, airfield) {
 function selectAirfieldRunway(input, runway) {
     var next=Object.assign({},input)
     var id=runway?runway.id:""
-    if(next.runwayId===id)return next
+    var token=runway?JSON.stringify(runway):""
+    if(next.runwayId===id&&next.runwayMapToken===token)return next
+    next.runwayMapToken=token
+    next.runwayRestricted=!!(runway&&runway.restricted)
     next.runwayId=id
     next.tora=runway&&positive(runway.tora)?runway.tora:""
     next.toda=runway&&positive(runway.toda)?runway.toda:""
     next.lda=runway&&positive(runway.lda)?runway.lda:""
-    // A runway designator is magnetic, not a verified true heading.
-    next.runway="";next.surface=0;next.slope="";next.grassPct=""
+    // Map heading is supplied only when the direction is unambiguous.
+    // Material alone does not establish a dry, firm runway.
+    next.runway=runway&&Number.isFinite(runway.heading)?runway.heading:"";next.surface=0;next.slope="";next.grassPct=""
     next.roll="";next.total="";next.source="";next.confirmed=false
     return next
 }
@@ -167,3 +172,4 @@ function syncWeather(input, report) {
     next.roll="";next.total="";next.source=""
     return next
 }
+
