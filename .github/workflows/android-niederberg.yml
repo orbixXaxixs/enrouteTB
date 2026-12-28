@@ -1,0 +1,249 @@
+name: Android NBG APK
+# Keep the existing workflow filename to preserve GitHub run numbering and update version codes.
+
+on:
+  push:
+    branches: [ nbg ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+# A newer push supersedes the builds of an older one
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit-history:
+    if: github.ref == 'refs/heads/nbg'
+    runs-on: ubuntu-24.04
+    steps:
+    - uses: actions/checkout@v7
+    - name: Test update rules
+      run: python3 -m unittest discover -s tests -p test_android_update.py -v
+    - name: Inspect historical APK artifacts
+      env:
+        GH_TOKEN: ${{ github.token }}
+      run: |
+        set -euo pipefail
+        SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+        if [ ! -x "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" ]; then
+          "$SDKMANAGER" "build-tools;36.0.0"
+        fi
+        mkdir -p audit
+        printf '| Run | Package | versionCode | SHA-256 certificate |\n|---|---|---:|---|\n' > audit/history.md
+        for id in 52049748694 52075066439 52082007487; do
+          if gh run download "$id" --name Enroute-Niederberg-Android-arm64-debug --dir "$RUNNER_TEMP/history-$id" &&
+            python3 .github/scripts/android_update.py inspect "$RUNNER_TEMP/history-$id/android-build-debug.apk" > "audit/$id.json"; then
+            jq -r --arg id "$id" '"| " + $id + " | " + .package + " | " + (.versionCode|tostring) + " | " + .signerSha256 + " |"' "audit/$id.json" >> audit/history.md
+            # Public certificate digests are not private keys; expose the audit in job annotations.
+            jq -r --arg id "$id" '"::notice title=Historical APK " + $id + "::versionCode=" + (.versionCode|tostring) + ", certificate SHA-256=" + .signerSha256 + ", package=" + .package' "audit/$id.json"
+          else
+            rm -f "audit/$id.json"
+            echo "| $id | unavailable | - | - |" >> audit/history.md
+          fi
+        done
+        cat audit/history.md >> "$GITHUB_STEP_SUMMARY"
+    - uses: actions/upload-artifact@v6
+      with:
+        name: Android-signature-audit
+        path: audit/
+        overwrite: true
+
+  build:
+    if: github.ref == 'refs/heads/nbg'
+    needs: audit-history
+    runs-on: ubuntu-24.04
+
+    steps:
+    - name: Checkout enroute
+      uses: actions/checkout@v7
+      with:
+        path: enroute
+        fetch-depth: 0
+    - name: Configure persistent signing and update version
+      env:
+        SIGNING_CERT: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+        SIGNING_KEY_PRESENT: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' && secrets.ANDROID_KEYSTORE_PASSWORD != '' && secrets.ANDROID_KEY_ALIAS != '' && secrets.ANDROID_KEY_PASSWORD != '' }}
+      run: |
+        set -euo pipefail
+        if [ "$SIGNING_KEY_PRESENT" != true ] || ! [[ "$SIGNING_CERT" =~ ^[0-9a-fA-F]{64}$ ]]; then
+          echo "::error::Persistent Android signing not configured. See docs/android-updates.md. No installable APK will be uploaded."
+          exit 1
+        fi
+        code=$(python3 enroute/.github/scripts/android_update.py version "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_ATTEMPT")
+        echo "ENROUTE_ANDROID_VERSION_CODE=$code" >> "$GITHUB_ENV"
+    # Not left to the checkout action, which would fetch the submodules with their
+    # history as well. That of MapLibre Native alone has more than 6 GB.
+    - name: Checkout submodules
+      run: |
+        git -C enroute submodule update --init --recursive --depth 1 --jobs 8
+    - name: Test planning, wind and OPERA projection on host
+      run: |
+        node --test enroute/tests/*.test.cjs
+        node enroute/tests/tst_WindForecastMath.js
+        g++ -std=c++20 -Wall -Wextra -pedantic -Ienroute/src enroute/tests/tst_OperaProjection.cpp -o "${RUNNER_TEMP}/opera-projection-test"
+        "${RUNNER_TEMP}/opera-projection-test"
+    - name: Read Qt version
+      run: echo "QT_VERSION=$(cat enroute/.github/qt-version)" >> "$GITHUB_ENV"
+    - name: Install Qt for Android arm64
+      uses: jurplel/install-qt-action@v4
+      with:
+        aqtversion: ==3.3.*
+        cache: 'true'
+        cache-key-prefix: 'install-qt-action-android'
+        # Qt >= 6.8 ships its Android packages under the 'all_os' host, not 'linux'.
+        # install-qt-action >= 4.4.0 queries 'aqt list-qt <host> android' before
+        # installing, and that query only finds 6.8+ under 'all_os'.
+        host: 'all_os'
+        modules: 'qtconnectivity qthttpserver qtimageformats qtmultimedia qtpositioning qtsensors qtserialport qtshadertools qtspeech qttasktree qtwebsockets qtwebview'
+        target: 'android'
+        version: ${{ env.QT_VERSION }}
+        arch: 'android_arm64_v8a'
+    - name: Install Qt Location
+      run: |
+        python3 enroute/.github/install_qtlocation.py android_arm64_v8a "$QT_ROOT_DIR"
+    - name: Set up OpenJDK 21
+      uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: 21
+    - name: Install Additional Software
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ninja-build
+        echo "y" | ${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" "platform-tools" "build-tools;36.0.0"
+        echo "y" | ${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager "ndk;30.0.16248370"
+        echo ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/30.0.16248370 >> $GITHUB_ENV
+    - name: Remove Unwanted Software
+      run: |
+        # Remove whatever SDK extension and preview platforms the runner image ships,
+        # without depending on their exact names. Qt builds against the latest platform,
+        # and Gradle does not accept names such as android-37.2-beta3.
+        SDKMANAGER=${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager
+        UNWANTED=$($SDKMANAGER --list_installed | awk '$1 ~ /^platforms;/ && $1 !~ /^platforms;android-[0-9.]+$/ {print $1}')
+        if [ -n "$UNWANTED" ]; then
+          echo "y" | $SDKMANAGER --uninstall $UNWANTED
+        fi
+    - name: ccache
+      uses: hendrikmuhs/ccache-action@v1.2.26
+      with:
+        key: android
+        max-size: "500M"  # Limit cache size (default is 2G)
+    - name: Cache Gradle distribution
+      # The Gradle wrapper downloads its distribution from services.gradle.org,
+      # which occasionally fails (HTTP 504)
+      uses: actions/cache@v6
+      with:
+        path: ~/.gradle/wrapper/dists
+        key: gradle-wrapper-${{ hashFiles('enroute/src/android/gradle/wrapper/gradle-wrapper.properties') }}
+    - name: Cache Gradle dependencies
+      # Gradle downloads its plugins and libraries from Maven Central, which
+      # rate-limits the shared runner IPs (HTTP 429). The versions come from
+      # our build.gradle and from Qt's Gradle templates, hence the key.
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.gradle/caches/modules-2
+          !~/.gradle/caches/modules-2/*.lock
+        key: gradle-deps-${{ env.QT_VERSION }}-${{ hashFiles('enroute/src/android/build.gradle', 'enroute/src/android/gradle/wrapper/gradle-wrapper.properties') }}
+        restore-keys: |
+          gradle-deps-${{ env.QT_VERSION }}-
+          gradle-deps-
+    - name: Compile Enroute
+      run: |
+        export QT_HOST_PATH="$(readlink -f "$QT_ROOT_DIR/../gcc_64")"
+        $QT_ROOT_DIR/bin/qt-cmake \
+          -S enroute \
+          -B build-enroute\
+          -G Ninja\
+          -DCMAKE_BUILD_TYPE:STRING=Debug \
+          -DFLIGHTLOG=ON \
+          -DENROUTE_DIRECT_OPERA=ON \
+          -DCMAKE_C_COMPILER_LAUNCHER="ccache" \
+          -DCMAKE_CXX_COMPILER_LAUNCHER="ccache"
+        cmake --build build-enroute
+
+    - name: Select previous update baseline
+      env:
+        GH_TOKEN: ${{ github.token }}
+        LEGACY_RUN_ID: ${{ vars.ANDROID_UPDATE_BASELINE_RUN_ID }}
+        ACK_NEW_IDENTITY: ${{ vars.ANDROID_SIGNING_MIGRATION }}
+      working-directory: enroute
+      run: |
+        set -euo pipefail
+        latest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/android-niederberg.yml/runs?branch=nbg&per_page=1" --jq '.workflow_runs[0].id')
+        if [[ "$latest" != "$GITHUB_RUN_ID" ]]; then
+          echo "::error::Superseded workflow run. Start a new build, not an old rerun."
+          exit 1
+        fi
+        mkdir -p "$RUNNER_TEMP/previous-apk"
+        # Compare both artifact names so a branding change never bypasses update compatibility.
+        current_artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=Enroute-NBG-Android-arm64-update&per_page=100" --jq '.artifacts')
+        legacy_artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=Enroute-Niederberg-Android-arm64-update&per_page=100" --jq '.artifacts')
+        previous=$(printf '%s\n%s\n' "$current_artifacts" "$legacy_artifacts" | jq -sc 'add | sort_by(.created_at) | last // empty')
+        if [[ -n "$previous" ]]; then
+          previous_run=$(jq -er '.workflow_run.id' <<< "$previous")
+          previous_name=$(jq -er '.name' <<< "$previous")
+          gh run download "$previous_run" --name "$previous_name" --dir "$RUNNER_TEMP/previous-apk"
+          previous_apk=Enroute-NBG.apk
+          if [[ "$previous_name" == "Enroute-Niederberg-Android-arm64-update" ]]; then
+            previous_apk=Enroute-Niederberg.apk
+          fi
+          echo "PREVIOUS_APK=$RUNNER_TEMP/previous-apk/$previous_apk" >> "$GITHUB_ENV"
+        else
+          if ! [[ "$LEGACY_RUN_ID" =~ ^[0-9]+$ ]]; then
+            echo "::error::Set ANDROID_UPDATE_BASELINE_RUN_ID to the build installed by the user. No baseline means no verified update."
+            exit 1
+          fi
+          gh run download "$LEGACY_RUN_ID" --name Enroute-Niederberg-Android-arm64-debug --dir "$RUNNER_TEMP/previous-apk"
+          echo "PREVIOUS_APK=$RUNNER_TEMP/previous-apk/android-build-debug.apk" >> "$GITHUB_ENV"
+          if [[ "$ACK_NEW_IDENTITY" == acknowledged ]]; then
+            echo "ALLOW_NEW_IDENTITY=1" >> "$GITHUB_ENV"
+            echo "::warning::First signed build may require migration. Do not uninstall the existing app without a verified backup."
+          fi
+        fi
+
+    - name: Sign APK with persistent private key
+      env:
+        KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        KS_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+      run: |
+        set -euo pipefail
+        umask 077
+        ks=$(mktemp "$RUNNER_TEMP/enroute-XXXXXX")
+        trap 'rm -f "$ks"' EXIT
+        printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$ks"
+        unset KEYSTORE_BASE64
+        mkdir -p signed
+        "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" sign \
+          --ks "$ks" --ks-key-alias "$KEY_ALIAS" \
+          --ks-pass env:KS_PASSWORD --key-pass env:KEY_PASSWORD \
+          --out signed/Enroute-NBG.apk \
+          build-enroute/src/android-build/build/outputs/apk/debug/android-build-debug.apk
+
+    - name: Verify signed APK and update compatibility
+      env:
+        SIGNING_CERT: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+      run: |
+        set -euo pipefail
+        extra=()
+        if [[ "${ALLOW_NEW_IDENTITY:-}" == 1 ]]; then extra+=(--allow-new-identity); fi
+        python3 enroute/.github/scripts/android_update.py check signed/Enroute-NBG.apk \
+          --previous "$PREVIOUS_APK" --cert "$SIGNING_CERT" \
+          --code "$ENROUTE_ANDROID_VERSION_CODE" "${extra[@]}" > signed/android-update.json
+        cat signed/android-update.json >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload verified installable APK
+      uses: actions/upload-artifact@v6
+      with:
+        name: Enroute-NBG-Android-arm64-update
+        path: |
+          signed/Enroute-NBG.apk
+          signed/android-update.json
+        overwrite: true
+        if-no-files-found: error

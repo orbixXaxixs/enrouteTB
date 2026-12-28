@@ -101,6 +101,11 @@ class FlightEditor : public QObject
 
     /*! \brief Number of landings, from 1 to 99. An empty text means one. */
     Q_PROPERTY(QString landings READ landings WRITE setLandings NOTIFY landingsChanged)
+    Q_PROPERTY(QString engineDuration READ engineDuration WRITE setEngineDuration NOTIFY engineDurationChanged)
+    Q_PROPERTY(QString engineStart READ engineStart WRITE setEngineStart NOTIFY engineStartChanged)
+    Q_PROPERTY(QString engineEnd READ engineEnd WRITE setEngineEnd NOTIFY engineEndChanged)
+    Q_PROPERTY(QString launchMethod READ launchMethod WRITE setLaunchMethod NOTIFY launchMethodChanged)
+    Q_PROPERTY(bool engineTimeAcceptable READ engineTimeAcceptable NOTIFY resultChanged)
 
     /*! \brief The flight as it will be saved
      *
@@ -230,6 +235,11 @@ public:
      *  @returns Property landings
      */
     [[nodiscard]] auto landings() const -> QString { return m_edit.text(FlightEdit::Landings); }
+    [[nodiscard]] auto engineDuration() const -> QString { return m_edit.text(FlightEdit::EngineDuration); }
+    [[nodiscard]] auto engineStart() const -> QString { return m_edit.text(FlightEdit::EngineStart); }
+    [[nodiscard]] auto engineEnd() const -> QString { return m_edit.text(FlightEdit::EngineEnd); }
+    [[nodiscard]] auto launchMethod() const -> QString { return m_edit.text(FlightEdit::LaunchMethod); }
+    [[nodiscard]] auto engineTimeAcceptable() const -> bool { return m_result.engineTimeAcceptable; }
 
     /*! \brief Getter function for property of the same name
      *
@@ -357,6 +367,10 @@ public:
      *  @param text Property landings
      */
     void setLandings(const QString& text) { setText(FlightEdit::Landings, text); }
+    void setEngineDuration(const QString& text) { setText(FlightEdit::EngineDuration, text); }
+    void setEngineStart(const QString& text) { setText(FlightEdit::EngineStart, text); }
+    void setEngineEnd(const QString& text) { setText(FlightEdit::EngineEnd, text); }
+    void setLaunchMethod(const QString& text) { setText(FlightEdit::LaunchMethod, text); }
 
 
     //
@@ -447,6 +461,10 @@ signals:
 
     /*! \brief Notifier signal */
     void landingsChanged();
+    void engineDurationChanged();
+    void engineStartChanged();
+    void engineEndChanged();
+    void launchMethodChanged();
 
     /*! \brief Notifier signal
      *

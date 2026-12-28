@@ -104,6 +104,14 @@ endif()
 
 
 #
+# Optional native HDF5 decoder for OPERA radar. All computation is on-device;
+# use the existing zlib target for ODIM DEFLATE data, no additional runtime server.
+#
+if(ENROUTE_DIRECT_OPERA)
+    add_subdirectory(operaHdf5 EXCLUDE_FROM_ALL)
+endif()
+
+#
 # libzip
 #
 
