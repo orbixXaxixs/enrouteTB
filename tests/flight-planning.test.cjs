@@ -203,6 +203,71 @@ test('piste entry reuses the active flight-planning instance or opens its runway
     assert.ok(aircraft.includes('Global.stackView.pop(existing)'));
     assert.ok(aircraft.includes('Global.stackView.push("FlightPlanningPage.qml", {initialTab:2})'));
     assert.ok(planning.includes('objectName: "nbgFlightPlanning"'));
-    assert.ok(planning.includes('function showRunwayTab() { tabs.currentIndex = 2 }'));
-    assert.ok(planning.includes('tabs.currentIndex = Math.max(0, Math.min(3, initialTab))'));
+    assert.ok(planning.includes('function showRunwayTab() { openSection(2) }'));
+    assert.ok(planning.includes('section = Math.max(0, Math.min(3, initialTab))'));
+});
+
+test('remember only explicit defaults, never current weather or approval',()=>{
+    const plan=Object.assign(P.emptyPlanningInputs(),{front:87,rear:20,bag:4,fuel1:42,fuel2:0,
+        alternateMin:16,reserveMin:31,extraPct:9,burnOrder:1,windFrom:235,windSpeed:19,climbMin:9,descMin:7,confirmed:true});
+    const saved=P.rememberPlan(P.blankRemembered(),'synthetic-aircraft-A',plan,3500,[10,20,30]);
+    const encoded=JSON.stringify(saved);
+    assert.ok(!encoded.includes('windFrom'));assert.ok(!encoded.includes('confirmed'));
+    const restored=P.restorePlan(P.parseRemembered(encoded),'synthetic-aircraft-A');
+    assert.equal(restored.plan.front,87);assert.equal(restored.plan.bag,4);assert.equal(restored.plan.fuel1,42);
+    assert.equal(restored.plan.reserveMin,31);assert.equal(restored.plan.extraPct,9);
+    assert.equal(restored.plan.burnOrder,1);assert.equal(restored.cruiseHeight,3500);
+    assert.deepEqual(Array.from(restored.safety),[10,20,30]);assert.equal(restored.confirmed,false);
+    for(const k of ['windFrom','windSpeed','climbMin','descMin'])assert.equal(restored.plan[k],'');
+});
+
+test('aircraft change retains pilot and reserves but not other aircraft loads',()=>{
+    const a=Object.assign(P.emptyPlanningInputs(),{front:83,rear:15,bag:7,fuel1:35,fuel2:12,burnOrder:2,reserveMin:33});
+    let store=P.rememberPlan(P.blankRemembered(),'synthetic A',a,2500,[10,15,20]);
+    const b=P.restorePlan(store,'synthetic B');
+    assert.equal(b.plan.front,83);assert.equal(b.plan.reserveMin,33);assert.equal(b.plan.fuel1,'');
+    assert.equal(b.plan.bag,'');assert.equal(b.plan.rear,'');assert.equal(b.plan.burnOrder,0);
+    assert.deepEqual(Array.from(b.safety),['','','']);
+    b.plan.fuel1=65;b.plan.front=90;b.plan.burnOrder=1;
+    store=P.rememberPlan(store,'synthetic B',b.plan,4000,[5,6,7]);
+    const again=P.restorePlan(store,'synthetic A');
+    assert.equal(again.plan.front,90);assert.equal(again.plan.fuel1,35);assert.equal(again.plan.burnOrder,2);
+    assert.equal(again.cruiseHeight,4000);
+});
+
+test('reset current load or route independently, and all stored planning defaults',()=>{
+    const plan=Object.assign(P.emptyPlanningInputs(),{front:80,bag:10,fuel1:42,reserveMin:30,windFrom:120,windSpeed:8});
+    const route=P.resetPlanningSection(plan,'route');
+    assert.equal(route.windFrom,'');assert.equal(route.front,80);assert.equal(route.reserveMin,30);
+    const load=P.resetPlanningSection(plan,'load');
+    assert.equal(load.windFrom,120);assert.equal(load.front,'');assert.equal(load.reserveMin,'');assert.equal(load.bag,'');
+    const reset=P.restorePlan(P.blankRemembered(),'synthetic A');
+    for(const key of P.planLoadKeys.filter(k=>k!=='burnOrder'))assert.equal(reset.plan[key],'');
+    assert.equal(reset.plan.burnOrder,0);assert.equal(reset.cruiseHeight,'');assert.equal(reset.confirmed,false);
+    assert.equal(plan.fuel1,42);
+});
+
+test('old settings migrate safely, invalid or unexpected saved fields are ignored',()=>{
+    const old=JSON.stringify({front:'82,5',fuel1:44,bag:5,windFrom:180,windSpeed:25,reserveMin:35,confirmed:true,burnOrder:1});
+    const migrated=P.migrateRemembered(old,'synthetic A','synthetic B');
+    assert.equal(P.restorePlan(migrated,'synthetic A').plan.fuel1,44);
+    const b=P.restorePlan(migrated,'synthetic B');
+    assert.equal(b.plan.front,82.5);assert.equal(b.plan.reserveMin,35);assert.equal(b.plan.fuel1,'');assert.equal(b.plan.windSpeed,'');
+    assert.equal(P.parseRemembered('{'),null);
+    const corrupt=P.parseRemembered(JSON.stringify({version:1,general:{front:-9,reserveMin:true,extraPct:'junk',windSpeed:99},aircraft:[{key:'synthetic A',load:{fuel1:'Infinity',burnOrder:99},safety:[null,true,-1]}]}));
+    const r=P.restorePlan(corrupt,'synthetic A');
+    assert.equal(r.plan.front,'');assert.equal(r.plan.reserveMin,'');assert.equal(r.plan.fuel1,'');assert.equal(r.plan.burnOrder,0);
+    assert.deepEqual(Array.from(r.safety),['','','']);assert.equal(r.plan.windSpeed,'');
+});
+
+test('overview separates the full planner without dropping important workflows',()=>{
+    const page=fs.readFileSync(path.join(__dirname,'../src/qml/pages/FlightPlanningPage.qml'),'utf8');
+    for(let i=1;i<=10;i++) assert.ok(page.includes('page.openSection('+i+')') || page.includes('openSection('+i+')'),'missing section '+i);
+    for(const name of ['loadWind','runwayMetar','publishMarkers','savePlanPdf','cgChart','RouteProfileView','resetSection','persistPreferences','applyRemembered'])
+        assert.ok(page.includes(name),name);
+    assert.ok(page.includes('property string rememberedJson'));
+    assert.ok(page.includes('loadConfirmed=false'));
+    assert.ok(page.includes('if(!loadConfirmed)c.issues'));
+    assert.ok(page.includes('page.loadConfirmed=checked&&page.loadValuesComplete'));
+    assert.ok(page.includes('saved.planJson=""'));
 });

@@ -314,3 +314,75 @@ function calculate(p, i, route, vertical) {
     if(out)issue("Masse/Schwerpunkt entlang der gesamten Tankentleerung außerhalb eingegebener Grenzen.")
     return r
 }
+
+// Local planning preferences, not aircraft documents, route data or approvals.
+// Each new plan starts with fresh weather, and all reused load values are drafts.
+var generalPlanKeys = ["front","alternateMin","reserveMin","extraPct"]
+var aircraftLoadKeys = ["rear","bag","fuel1","fuel2","burnOrder"]
+var planLoadKeys = generalPlanKeys.concat(aircraftLoadKeys)
+function emptyPlanningInputs() {
+    var p=blankPlan()
+    Object.keys(p).forEach(function(k){p[k]=k==="burnOrder"?0:""})
+    return p
+}
+function blankRemembered() { return {version:1, general:{}, aircraft:[]} }
+function rememberedValue(value, key) {
+    if(key==="burnOrder") { var order=number(value); return [0,1,2].includes(order)?order:0 }
+    var n=number(value)
+    if(!Number.isFinite(n) || (key!=="cruiseHeight" && n<0)) return ""
+    return n
+}
+function parseRemembered(raw) {
+    if(typeof raw!=="string" || raw.length>262144) return null
+    if(!raw) return blankRemembered()
+    try {
+        var input=JSON.parse(raw)
+        if(!input || input.version!==1 || !input.general || !Array.isArray(input.aircraft)) return null
+        var result=blankRemembered()
+        generalPlanKeys.concat(["cruiseHeight"]).forEach(function(k){result.general[k]=rememberedValue(input.general[k],k)})
+        for(var item of input.aircraft.slice(0,20)) {
+            if(!item || typeof item.key!=="string" || item.key.length>8192 || !item.key || !item.load) continue
+            if(result.aircraft.some(function(a){return a.key===item.key})) continue
+            var clean={key:item.key,load:{},safety:["","",""]}
+            aircraftLoadKeys.forEach(function(k){clean.load[k]=rememberedValue(item.load[k],k)})
+            for(var i=0;i<3;i++) clean.safety[i]=rememberedValue(Array.isArray(item.safety)?item.safety[i]:"","safety")
+            result.aircraft.push(clean)
+        }
+        return result
+    } catch(e) { return null }
+}
+function rememberPlan(previous,key,plan,cruiseHeight,safety) {
+    var result=copy(previous || blankRemembered())
+    generalPlanKeys.forEach(function(k){result.general[k]=rememberedValue(plan[k],k)})
+    result.general.cruiseHeight=rememberedValue(cruiseHeight,"cruiseHeight")
+    if(typeof key!=="string" || !key || key.length>8192) return result
+    var record={key:key,load:{},safety:["","",""]}
+    aircraftLoadKeys.forEach(function(k){record.load[k]=rememberedValue(plan[k],k)})
+    for(var i=0;i<3;i++) record.safety[i]=rememberedValue(safety && safety[i],"safety")
+    result.aircraft=[record].concat(result.aircraft.filter(function(a){return a.key!==key})).slice(0,20)
+    return result
+}
+function restorePlan(remembered,key) {
+    var source=remembered || blankRemembered(), plan=emptyPlanningInputs()
+    generalPlanKeys.forEach(function(k){plan[k]=rememberedValue(source.general[k],k)})
+    var record=source.aircraft.find(function(a){return a.key===key})
+    if(record) aircraftLoadKeys.forEach(function(k){plan[k]=rememberedValue(record.load[k],k)})
+    return {plan:plan, cruiseHeight:rememberedValue(source.general.cruiseHeight,"cruiseHeight"),
+        safety:record?record.safety.slice():["","",""], confirmed:false}
+}
+function migrateRemembered(raw,oldKey,currentKey) {
+    var source=blankRemembered()
+    if(!raw || typeof raw!=="string" || raw.length>262144) return source
+    try {
+        var old=JSON.parse(raw)
+        if(!old || typeof old!=="object" || Array.isArray(old)) return source
+        // Aircraft-specific fuel/bag/passenger values must not cross aircraft.
+        return rememberPlan(source,typeof oldKey==="string"&&oldKey?oldKey:"",old,"",[])
+    } catch(e){ return source }
+}
+function resetPlanningSection(plan,section) {
+    var result=copy(plan), empty=emptyPlanningInputs()
+    var keys=section==="load"?planLoadKeys:section==="route"?["windFrom","windSpeed","climbMin","descMin"]:[]
+    keys.forEach(function(k){result[k]=empty[k]})
+    return result
+}
