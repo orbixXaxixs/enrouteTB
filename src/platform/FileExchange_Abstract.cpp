@@ -19,6 +19,9 @@
  ***************************************************************************/
 
 #include <QImage>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonValue>
 #include <QMimeDatabase>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -65,6 +68,48 @@ void Platform::FileExchange_Abstract::saveContent(const QByteArray& content, con
 }
 
 
+void Platform::FileExchange_Abstract::exportAircraftProfiles(const QString& document)
+{
+    const QByteArray content = document.toUtf8();
+    if (content.isEmpty() || content.size() > 256 * 1024)
+    {
+        emit saveContentResult(tr("Aircraft profile document exceeds the maximum size."));
+        return;
+    }
+    const auto mime = u"application/json"_s;
+    const auto suffix = u"json"_s;
+    const auto name = u"Enroute-Flugzeugprofile.enroute-aircraft"_s;
+#if defined(Q_OS_ANDROID)
+    saveContent(content, mime, suffix, name);
+#else
+    const auto result = shareContent(content, mime, suffix, name);
+#if defined(Q_OS_IOS)
+    if (!result.isEmpty())
+        emit saveContentResult(result);
+#else
+    emit saveContentResult(result);
+#endif
+#endif
+}
+
+
+void Platform::FileExchange_Abstract::processAircraftProfileFile(const QString& path)
+{
+    const auto content = FileFormats::DataFileAbstract::readFileURLBounded(path, 256 * 1024);
+    const auto json = QJsonDocument::fromJson(content);
+    const auto object=json.object();
+    const auto format=object.value(u"format"_s).toString();
+    if (!json.isObject() || (format!=u"enroute-aircraft-profiles"_s && format!=u"enroute-aircraft-library"_s
+                             && object.value(u"content"_s).toString()!=u"aircraft"_s))
+    {
+        emit importError(tr("Invalid, unreadable or oversized aircraft profile document."));
+        return;
+    }
+    // The QML validator checks the complete schema and previews before storage.
+    emit aircraftProfilesReceived(QString::fromUtf8(content));
+}
+
+
 void Platform::FileExchange_Abstract::processFileOpenRequest(const QByteArray& path)
 {
     if (path.isEmpty())
@@ -96,6 +141,30 @@ void Platform::FileExchange_Abstract::processFileOpenRequest(const QString& path
         return;
     }
 
+
+    // Recognize the dedicated file suffix before the generic importer (which
+    // also reads routes, maps and flight logs). The Android profile picker uses
+    // processAircraftProfileFile directly, even for renamed JSON documents.
+    if (path.endsWith(u".enroute-aircraft.json"_s, Qt::CaseInsensitive)
+        || unmingledFilename.endsWith(u".enroute-aircraft.json"_s, Qt::CaseInsensitive))
+    {
+        processAircraftProfileFile(path);
+        return;
+    }
+
+    if (path.endsWith(u".json"_s,Qt::CaseInsensitive) || unmingledFilename.endsWith(u".json"_s,Qt::CaseInsensitive))
+    {
+        const auto content=FileFormats::DataFileAbstract::readFileURLBounded(path,256*1024);
+        const auto json=QJsonDocument::fromJson(content);
+        const auto object=json.object();
+        const auto format=object.value(u"format"_s).toString();
+        if (json.isObject() && (format==u"enroute-aircraft-profiles"_s || format==u"enroute-aircraft-library"_s
+                               || object.value(u"content"_s).toString()==u"aircraft"_s))
+        {
+            emit aircraftProfilesReceived(QString::fromUtf8(content));
+            return;
+        }
+    }
 
     auto file = FileFormats::DataFileAbstract::openFileURL(path);
     const QString myPath = file->fileName();

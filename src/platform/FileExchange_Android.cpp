@@ -229,6 +229,16 @@ void Platform::FileExchange::openRouteFilePicker()
 }
 
 
+void Platform::FileExchange::openAircraftProfilePicker()
+{
+    const QJniObject activity = QNativeInterface::QAndroidApplication::context();
+    if (activity.isValid())
+        activity.callMethod<void>("openAircraftProfilePicker", "()V");
+    else
+        emit importError(tr("Unable to open the system file dialog."));
+}
+
+
 //
 // Private Methods
 //
@@ -301,6 +311,15 @@ JNIEXPORT void JNICALL Java_de_akaflieg_1freiburg_enroute_MobileAdaptor_setRoute
         emit GlobalObject::fileExchange()->importRouteToLibraryRequest(fname, unmingled);
     });
 }
+
+JNIEXPORT void JNICALL Java_de_akaflieg_1freiburg_enroute_MobileAdaptor_setAircraftProfileReceived(JNIEnv* /*unused*/, jobject /*unused*/, jstring jfname)
+{
+    const QString path = QJniObject(jfname).toString();
+    GlobalObject::runOnMainThread([path]() {
+        GlobalObject::fileExchange()->processAircraftProfileFile(path);
+    });
+}
+
 
 JNIEXPORT void JNICALL Java_de_akaflieg_1freiburg_enroute_MobileAdaptor_onCreateFileResult(JNIEnv* /*unused*/, jobject /*unused*/, jstring juri)
 {

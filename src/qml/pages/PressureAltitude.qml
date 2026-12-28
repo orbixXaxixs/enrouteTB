@@ -107,6 +107,16 @@ Page {
                 }
             }
 
+            Label { text: qsTr("Druckhöhenquelle") }
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: PositionProvider.pressureAltitudeSource === "receiver" ? qsTr("Externer Empfänger") :
+                      PositionProvider.pressureAltitudeSource === "device" ? qsTr("Smartphone (Kabinenluftdruck)") :
+                      qsTr("Keine gültige Druckhöhe")
+            }
+            Item {}
+
             Label { text: qsTr("Cabin Pressure") }
             Label {
                 Layout.fillWidth: true
@@ -122,7 +132,7 @@ Page {
                     if (!Sensors.pressureAltitude.isFinite())
                         return "-"
                     if (Sensors.pressureAltitude.isNegative())
-                        return "-"
+                        return Math.round(Sensors.pressureAltitude.toFeet()) + " ft"
                     return "FL" + ("000" + Math.round(Sensors.pressureAltitude.toFeet()/100.0)).slice(-3)
                 }
                 wrapMode: Text.Wrap

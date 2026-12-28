@@ -206,54 +206,19 @@ void Flightlog::FlightDetector::process(const Input& input)
         // Near airport and low altitude → enter landing phase
         m_landingPhaseEntryTime = input.timestamp;
         m_lowSpeedEntryTime = {};
-        m_slowInLandingPhase = false;
+        // A sparse track may contain its only runway-level fix at entry.
+        m_slowInLandingPhase = groundSpeed.isFinite() && groundSpeed < touchdownSpeed &&
+            (altitudeAMSL - airfieldElevation) <= Units::Distance::fromFT(touchdownAltitudeFT) &&
+            (!altAGL.isFinite() || altAGL <= Units::Distance::fromFT(touchdownAltitudeFT));
         m_detectionState = LandingPhase;
         emit detectionStateChanged();
         break;
     }
 
     case LandingPhase: {
-        // A full stop ends the flight: the aircraft has not been faster than
-        // the moving speed for landingConfirmTimeoutS. A single slow fix is
-        // not enough. In a touch-and-go the aircraft is slow during the roll
-        // and takes off again, and that is one more landing of the same
-        // flight, see below. A fix without ground speed counts as slow, so
-        // that a flight without speed data still ends.
-        const bool fast = groundSpeed.isFinite() && !(groundSpeed < movingSpeed);
-        if (groundSpeed.isFinite() && groundSpeed < touchdownSpeed) {
-            m_slowInLandingPhase = true;
-        }
-        if (fast) {
-            m_lowSpeedEntryTime = {};
-        } else if (!m_lowSpeedEntryTime.isValid()) {
-            m_lowSpeedEntryTime = input.timestamp;
-        }
-        if (m_lowSpeedEntryTime.isValid()
-            && m_lowSpeedEntryTime.secsTo(input.timestamp) >= landingConfirmTimeoutS) {
-            // Use the time we first went low as the landing time
-            auto landingTime = m_landingPhaseEntryTime.isValid() ? m_landingPhaseEntryTime : input.timestamp;
-            // Arrival coordinate is the real GPS fix, not the airfield's
-            // charted position; the ICAO code is only a label, when found.
-            QString arrivalICAO;
-            const auto closestAD = airfieldNear(input.coordinate);
-            if (closestAD.has_value()) {
-                arrivalICAO = closestAD->name;
-            }
-            auto arrivalCoordinate = input.coordinate;
-            m_landingCount++;
-            auto landingCount = m_landingCount;
-
-            // Reset state before emitting signals. Report the landing
-            // before the state change, see the takeoff.
-            m_detectionState = Idle;
-            clearPendingState();
-            emit landingDetected(arrivalICAO, arrivalCoordinate, landingTime, landingCount);
-            emit detectionStateChanged();
-            break;
-        }
-
-        // No full stop (yet). The flight goes on if the aircraft has climbed
-        // back above the airfield, or has left its vicinity.
+        // A climb or departure from the airfield takes precedence over a
+        // slow-speed timeout. A delayed GPS fix already airborne must never
+        // finalize the flight, or be counted as touchdown evidence.
         bool flightGoesOn = false;
         const auto closestAD = airfieldNear(input.coordinate);
         if (!closestAD.has_value()) {
@@ -278,7 +243,56 @@ void Flightlog::FlightDetector::process(const Input& input)
             m_slowInLandingPhase = false;
             m_detectionState = InFlight;
             emit detectionStateChanged();
+            break;
         }
+        // A full stop ends the flight: the aircraft has not been faster than
+        // the moving speed for landingConfirmTimeoutS. A single slow fix is
+        // not enough. In a touch-and-go the aircraft is slow during the roll
+        // and takes off again, and that is one more landing of the same
+        // flight, see below. A fix without ground speed counts as slow, so
+        // that a flight without speed data still ends.
+        const auto elevation = Units::Distance::fromM(closestAD->coordinate.altitude());
+        const auto lowAboveField = altitudeAMSL.isFinite() &&
+            altitudeAMSL - elevation <= Units::Distance::fromFT(landingAltitudeAGLFT);
+        const auto nearGround = !input.altitudeAGL.isFinite() ||
+            input.altitudeAGL <= Units::Distance::fromFT(landingAltitudeAGLFT);
+        // Slowing down during an approach or go-around is not sufficient
+        // evidence of runway contact. Require a fix close to runway level.
+        const auto closeToRunway = altitudeAMSL.isFinite() &&
+            altitudeAMSL - elevation <= Units::Distance::fromFT(touchdownAltitudeFT) &&
+            (!input.altitudeAGL.isFinite() || input.altitudeAGL <= Units::Distance::fromFT(touchdownAltitudeFT));
+        const bool fast = groundSpeed.isFinite() && !(groundSpeed < movingSpeed);
+        if (closeToRunway && groundSpeed.isFinite() && groundSpeed < touchdownSpeed) {
+            m_slowInLandingPhase = true;
+        }
+        if (fast || !lowAboveField || !nearGround) {
+            m_lowSpeedEntryTime = {};
+        } else if (!m_lowSpeedEntryTime.isValid()) {
+            m_lowSpeedEntryTime = input.timestamp;
+        }
+        if (m_lowSpeedEntryTime.isValid()
+            && m_lowSpeedEntryTime.secsTo(input.timestamp) >= landingConfirmTimeoutS) {
+            // Use the time we first went low as the landing time
+            auto landingTime = m_landingPhaseEntryTime.isValid() ? m_landingPhaseEntryTime : input.timestamp;
+            // Arrival coordinate is the real GPS fix, not the airfield's
+            // charted position; the ICAO code is only a label, when found.
+            QString arrivalICAO;
+            if (closestAD.has_value()) {
+                arrivalICAO = closestAD->name;
+            }
+            auto arrivalCoordinate = input.coordinate;
+            m_landingCount++;
+            auto landingCount = m_landingCount;
+
+            // Reset state before emitting signals. Report the landing
+            // before the state change, see the takeoff.
+            m_detectionState = Idle;
+            clearPendingState();
+            emit landingDetected(arrivalICAO, arrivalCoordinate, landingTime, landingCount);
+            emit detectionStateChanged();
+            break;
+        }
+
         break;
     }
 

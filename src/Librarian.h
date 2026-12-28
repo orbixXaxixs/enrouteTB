@@ -114,6 +114,9 @@ public:
      *  @returns True if the aircraft exists in the library.
      */
     [[nodiscard]] Q_INVOKABLE static bool contains(const Navigation::Aircraft& acft);
+    // Import/migration never overwrites a different library entry.
+    Q_INVOKABLE QString saveAircraftCopy(const Navigation::Aircraft& aircraft, const QString& suggestedName);
+    Q_INVOKABLE QString aircraftLibraryDocument() const;
 
     /*! \brief Check if a flight route exists in the library
      *

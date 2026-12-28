@@ -1,0 +1,40 @@
+name: NBG radar and motor-flight host tests
+on:
+  push:
+    branches: [nbg]
+  pull_request:
+    branches: [nbg]
+    paths:
+      - "src/weather/**"
+      - "src/flightlog/**"
+      - "src/fileFormats/DataFileAbstract.*"
+      - "src/qml/pages/FlightPlanning.js"
+      - "tests/**"
+      - ".github/workflows/nbg-radar-flight-tests.yml"
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Read Qt version
+        id: qt
+        run: echo "version=$(cat .github/qt-version)" >> "$GITHUB_OUTPUT"
+      - uses: jurplel/install-qt-action@v4
+        with:
+          arch: linux_gcc_64
+          version: ${{ steps.qt.outputs.version }}
+          aqtversion: "==3.3.*"
+          modules: qtpositioning
+          cache: true
+      - name: Configure independent radar and flight tests
+        run: cmake -S tests/nbg -B build-nbg-host -DCMAKE_BUILD_TYPE=Debug
+      - name: Build and execute
+        run: |
+          cmake --build build-nbg-host --parallel 2
+          ctest --test-dir build-nbg-host --output-on-failure --no-tests=error
+
+      - name: Aircraft profile and flight planning regression tests
+        run: node --test tests/flight-planning.test.cjs

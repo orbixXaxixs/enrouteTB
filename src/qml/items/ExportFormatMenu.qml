@@ -39,6 +39,7 @@ AutoSizingMenu {
 
     // Set to false to disable "… to IGC file", for a flight without a track
     property bool igcEnabled: true
+    property bool gpxEnabled: true
 
     signal chosen(string format)
 
@@ -52,6 +53,8 @@ AutoSizingMenu {
             return qsTranslate("FlightLogPage", "… to Flight Log JSON file")
         case "igc":
             return qsTranslate("FlightLogPage", "… to IGC file")
+        case "gpx":
+            return qsTr("… als GPX-Datei")
         }
         return ""
     }
@@ -63,7 +66,8 @@ AutoSizingMenu {
             required property string modelData
 
             text: formatMenu.formatText(modelData)
-            enabled: (modelData !== "igc") || formatMenu.igcEnabled
+            enabled: (modelData !== "igc" || formatMenu.igcEnabled)
+                     && (modelData !== "gpx" || formatMenu.gpxEnabled)
 
             onTriggered: {
                 PlatformAdaptor.vibrateBrief()

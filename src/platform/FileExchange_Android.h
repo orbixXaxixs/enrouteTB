@@ -118,6 +118,7 @@ public:
 
     /*! \brief Implements virtual method from FileExchange_Abstract */
     void openRouteFilePicker() override;
+    void openAircraftProfilePicker() override;
 
 public slots:
     /*! \brief Implements pure virtual method from FileExchange_Abstract */

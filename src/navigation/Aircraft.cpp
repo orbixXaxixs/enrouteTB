@@ -20,12 +20,14 @@
 
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
+#include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonValue>
+#include <cmath>
 #include <QJsonParseError>
 
 #include "Aircraft.h"
-#include "GlobalObject.h"
-#include "Librarian.h"
 #include "fileFormats/DataFileAbstract.h"
 
 using namespace Qt::Literals::StringLiterals;
@@ -36,11 +38,80 @@ using namespace Qt::Literals::StringLiterals;
 // Setter Methods
 //
 
+namespace {
+// The extension has a fixed schema. Unknown or invalid values are rejected
+// rather than silently interpreted as aircraft limits.
+bool normalizePlanningData(const QVariantMap& input, QVariantMap& output)
+{
+    static const QStringList numericKeys = {
+        u"empty"_s,u"moment"_s,u"maxTakeoff"_s,u"maxLanding"_s,u"minMass"_s,u"knee"_s,
+        u"frontLow"_s,u"frontHigh"_s,u"aftLow"_s,u"aftHigh"_s,u"frontArm"_s,u"rearArm"_s,
+        u"bagArm"_s,u"bagMax"_s,u"frontMax"_s,u"rearMax"_s,u"frontMin"_s,u"density"_s,
+        u"tank1Capacity"_s,u"tank1Arm"_s,u"tank2Capacity"_s,u"tank2Arm"_s,
+        u"climb"_s,u"descent"_s,u"taxi"_s
+    };
+    for (auto it=input.cbegin(); it!=input.cend(); ++it)
+    {
+        const auto key=it.key();
+        const auto value=QJsonValue::fromVariant(it.value());
+        if (key==u"model"_s || key==u"source"_s)
+        {
+            if (!value.isString() || value.toString().size()>(key==u"model"_s?120:1000))
+                return false;
+            output.insert(key,value.toString());
+        }
+        else if (key==u"confirmed"_s)
+        {
+            if (!value.isBool()) return false;
+            output.insert(key,value.toBool());
+        }
+        else if (numericKeys.contains(key))
+        {
+            if (value.isString() && value.toString().isEmpty()) continue;
+            if (!value.isDouble() || !std::isfinite(value.toDouble())) return false;
+            output.insert(key,value.toDouble());
+        }
+        else return false;
+    }
+    return true;
+}
+}
+
+void Navigation::Aircraft::setPlanningData(const QVariantMap& data)
+{
+    QVariantMap checked;
+    if (normalizePlanningData(data,checked))
+        m_planningData=checked;
+}
+
+Navigation::Aircraft Navigation::Aircraft::fromLegacyPlanningProfile(const QVariantMap& profile) const
+{
+    Navigation::Aircraft result;
+    const auto fullName=profile.value(u"name"_s).toString().trimmed();
+    const auto index=fullName.indexOf(u" · "_s);
+    result.setName(index<0?fullName:fullName.left(index));
+    auto data=profile;
+    data.remove(u"name"_s);
+    const auto tas=data.take(u"tas"_s);
+    const auto cruise=data.take(u"cruise"_s);
+    bool ok=false;
+    const auto speed=tas.toDouble(&ok);
+    if (ok) result.setCruiseSpeed(Units::Speed::fromKN(speed));
+    const auto consumption=cruise.toDouble(&ok);
+    if (ok) result.setFuelConsumption(Units::VolumeFlow::fromLPH(consumption));
+    if (index>=0) data.insert(u"model"_s,fullName.mid(index+3));
+    data.insert(u"confirmed"_s,false);
+    result.setPlanningData(data);
+    return result;
+}
+
+
 void Navigation::Aircraft::setCruiseSpeed(Units::Speed newSpeed)
 {
     if ((newSpeed < minValidSpeed) || (newSpeed > maxValidSpeed)) {
         newSpeed = Units::Speed();
     }
+    if (m_cruiseSpeed != newSpeed && m_planningData.contains(u"confirmed"_s)) m_planningData[u"confirmed"_s]=false;
     m_cruiseSpeed = newSpeed;
 }
 
@@ -60,6 +131,7 @@ void Navigation::Aircraft::setFuelConsumption(Units::VolumeFlow newFuelConsumpti
     }
 
     if (!qFuzzyCompare(newFuelConsumption.toLPH(), m_fuelConsumption.toLPH())) {
+        if (m_planningData.contains(u"confirmed"_s)) m_planningData[u"confirmed"_s]=false;
         m_fuelConsumption = newFuelConsumption;
     }
 }
@@ -88,6 +160,7 @@ void Navigation::Aircraft::setMinimumSpeed(Units::Speed newSpeed)
 
 void Navigation::Aircraft::setName(const QString& newName)
 {
+    if (m_name != newName && m_planningData.contains(u"confirmed"_s)) m_planningData[u"confirmed"_s]=false;
     m_name = newName;
 }
 
@@ -233,6 +306,16 @@ QString Navigation::Aircraft::loadFromJSON(const QByteArray &JSON)
         return QObject::tr("JSON document does not describe an aircraft.");
     }
 
+    QVariantMap checkedPlanning;
+    if (content.contains(u"planning"_s))
+    {
+        const auto planning=content.value(u"planning"_s);
+        if (!planning.isObject() || planning.toObject().value(u"version"_s).toInt()!=1
+            || !planning.toObject().value(u"data"_s).isObject()
+            || !normalizePlanningData(planning.toObject().value(u"data"_s).toObject().toVariantMap(),checkedPlanning))
+            return QObject::tr("Unsupported or invalid aircraft planning data.");
+    }
+
     setCabinPressureEqualsStaticPressure( content[QStringLiteral("cabinPressureEqualsStaticPressure")].toBool(false) );
     setCruiseSpeed( Units::Speed::fromMPS( content[QStringLiteral("cruiseSpeed_mps")].toDouble(NAN) ));
     setDescentSpeed( Units::Speed::fromMPS( content[QStringLiteral("descentSpeed_mps")].toDouble(NAN) ));
@@ -244,15 +327,15 @@ QString Navigation::Aircraft::loadFromJSON(const QByteArray &JSON)
     setTransponderCode( content[QStringLiteral("transponderCode")].toString() );
     setVerticalDistanceUnit( static_cast<VerticalDistanceUnit>(content[QStringLiteral("verticalDistanceUnit")].toInt(Feet)) );
 
+    m_planningData=checkedPlanning;
     return {};
 }
 
 
 QString Navigation::Aircraft::save(const QString& fileName) const
 {
-    // Make directory, if it does not yet exist.
-    QDir const dir;
-    dir.mkpath(Librarian::directory(Librarian::Aircraft));
+    // The caller supplies the library or other local destination.
+    QDir().mkpath(QFileInfo(fileName).absolutePath());
 
     QString error;
     if (!FileFormats::DataFileAbstract::saveFileAtomically(fileName, toJSON(), &error)) {
@@ -278,6 +361,8 @@ QByteArray Navigation::Aircraft::toJSON() const
     jsonObj.insert(QStringLiteral("transponderCode"), m_transponderCode);
     jsonObj.insert(QStringLiteral("verticalDistanceUnit"), m_verticalDistanceUnit);
 
+    if (!m_planningData.isEmpty())
+        jsonObj.insert(u"planning"_s,QJsonObject{{u"version"_s,1},{u"data"_s,QJsonObject::fromVariantMap(m_planningData)}});
     QJsonDocument doc;
     doc.setObject(jsonObj);
     return doc.toJson();

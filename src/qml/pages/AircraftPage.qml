@@ -19,6 +19,7 @@
  ***************************************************************************/
 
 import QtQml
+import QtCore
 import QtQuick
 import QtQuick.Controls.Material
 import QtQuick.Templates as T
@@ -27,6 +28,7 @@ import QtQuick.Layouts
 import akaflieg_freiburg.enroute
 import "../dialogs"
 import "../items"
+import "FlightPlanning.js" as Planning
 
 Page {
     id: aircraftPage
@@ -38,6 +40,105 @@ Page {
     property speed staticSpeed
     property volumeFlow staticVolumeFlow
 
+    property string initialProfileDocument: ""
+    property string planningNotice: ""
+    property var pendingAircraft: []
+    readonly property var planningData: Navigator.aircraft.planningData
+    Settings {
+        id: legacySettings
+        category: "NiederbergFlightPlanningV1"
+        property string profileJson: ""
+        property bool migratedToAircraftLibrary: false
+    }
+    Component.onCompleted: {
+        if (!legacySettings.migratedToAircraftLibrary) {
+            let migration=Planning.migrateLegacyProfiles(legacySettings.profileJson,p =>
+                Librarian.saveAircraftCopy(Navigator.aircraft.fromLegacyPlanningProfile(p),p.name))
+            if (migration.ok) {
+                legacySettings.migratedToAircraftLibrary=true
+                if(migration.count) planningNotice=qsTr("Bisherige Profile in die Luftfahrzeugbibliothek kopiert. Aktives Luftfahrzeug unverändert.")
+            } else planningNotice=qsTr("Profilübernahme offen; alte Daten bleiben erhalten: %1").arg(migration.error)
+        }
+        if (initialProfileDocument.length) {
+            let document=initialProfileDocument
+            initialProfileDocument=""
+            receiveAircraftProfiles(document,false)
+        }
+    }
+    function setPlanningField(key,value) {
+        let data=Object.assign({},Navigator.aircraft.planningData)
+        if (data[key]===value) return
+        data[key]=value
+        if(key!=="confirmed") data.confirmed=false
+        Navigator.aircraft.planningData=data
+    }
+    function receiveAircraftProfiles(document,allowLegacy) {
+        let entries=Planning.importAircraftEntries(document,allowLegacy)
+        if (!entries) {
+            planningNotice=qsTr("Ungültige oder nicht unterstützte Luftfahrzeugdatei.")
+            return
+        }
+        let prepared=[]
+        for (let entry of entries) {
+            let aircraft=Navigator.aircraft.clone()
+            if (entry.legacy) aircraft=Navigator.aircraft.fromLegacyPlanningProfile(entry.legacy)
+            else {
+                let error=aircraft.loadFromJSONString(JSON.stringify(entry.aircraft))
+                if (error.length) {
+                    planningNotice=error
+                    return
+                }
+            }
+            let data=Object.assign({},aircraft.planningData)
+            data.confirmed=false
+            aircraft.planningData=data
+            prepared.push({name:entry.libraryName,aircraft:aircraft})
+        }
+        pendingAircraft=prepared
+        importAircraftDialog.open()
+    }
+    function storeImportedAircraft() {
+        let count=0
+        for(let entry of pendingAircraft) {
+            let error=Librarian.saveAircraftCopy(entry.aircraft,entry.name)
+            if(error.length) {
+                planningNotice=qsTr("Import nach %1 Einträgen unterbrochen: %2. Erneut importieren möglich.").arg(count).arg(error)
+                pendingAircraft=[]
+                return
+            }
+            count++
+        }
+        pendingAircraft=[]
+        planningNotice=qsTr("%1 Luftfahrzeuge in Bibliothek übernommen. Gleichnamige vorhandene Daten bleiben erhalten; bitte das gewünschte Flugzeug laden.").arg(count)
+    }
+    function exportLibrary() {
+        let document=Librarian.aircraftLibraryDocument()
+        if(document.length) FileExchange.exportAircraftProfiles(document)
+        else planningNotice=qsTr("Bibliothek leer, zu groß oder enthält eine nicht lesbare Datei.")
+    }
+    function openSaveDialog() {
+        dlgLoader.active=false
+        dlgLoader.source="../dialogs/AircraftSaveDialog.qml"
+        dlgLoader.active=true
+    }
+    readonly property var planningGroups: [
+        {title:qsTr("Masse und Zuladung"),fields:[
+            ["empty",qsTr("Leermasse inkl. nicht ausfliegbarem Kraftstoff (kg)")],["moment",qsTr("Leermoment (kg·m)")],
+            ["maxTakeoff",qsTr("Max. Startmasse (kg)")],["maxLanding",qsTr("Max. Landemasse (kg)")],
+            ["frontArm",qsTr("Hebelarm vordere Sitzgruppe (m)")],["rearArm",qsTr("Hebelarm hintere Sitzgruppe (m)")],
+            ["bagArm",qsTr("Hebelarm Gepäck (m)")],["frontMax",qsTr("Max. vordere Sitzgruppe (kg)")],
+            ["rearMax",qsTr("Max. hintere Sitzgruppe (kg)")],["frontMin",qsTr("Min. vordere Sitzgruppe (kg)")],
+            ["bagMax",qsTr("Max. Gepäck (kg)")]]},
+        {title:qsTr("Kraftstoff und Verbrauch"),fields:[
+            ["density",qsTr("Kraftstoffdichte (kg/l)")],["tank1Capacity",qsTr("Tank 1 ausfliegbar (l)")],
+            ["tank1Arm",qsTr("Hebelarm Tank 1 (m)")],["tank2Capacity",qsTr("Tank 2 ausfliegbar (l; 0 wenn nicht vorhanden)")],
+            ["tank2Arm",qsTr("Hebelarm Tank 2 (m)")],["climb",qsTr("Steigflugverbrauch (l/h)")],
+            ["descent",qsTr("Sinkflugverbrauch (l/h)")],["taxi",qsTr("Anlassen und Rollen (l)")]]},
+        {title:qsTr("Schwerpunktgrenzen"),fields:[
+            ["minMass",qsTr("Untere Masse des CG-Diagramms (kg)")],["knee",qsTr("Knickpunkt CG-Grenzlinien (kg)")],
+            ["frontLow",qsTr("Vordere CG-Grenze bis Knickpunkt (m)")],["frontHigh",qsTr("Vordere CG-Grenze bei MTOM (m)")],
+            ["aftLow",qsTr("Hintere CG-Grenze bis Knickpunkt (m)")],["aftHigh",qsTr("Hintere CG-Grenze bei MTOM (m)")]]}
+    ]
     header: PageHeader {
 
         height: 60 + SafeInsets.top
@@ -139,6 +240,66 @@ Page {
 
             columns: 4
 
+            Button {
+                Layout.columnSpan: 2
+                Layout.fillWidth: true
+                text: qsTr("Bibliothek öffnen")
+                onClicked: Global.stackView.push("AircraftLibrary.qml")
+            }
+            Button {
+                Layout.columnSpan: 2
+                Layout.fillWidth: true
+                text: qsTr("Speichern")
+                onClicked: aircraftPage.openSaveDialog()
+            }
+            Button {
+                Layout.columnSpan: 4
+                Layout.fillWidth: true
+                text: qsTr("Neues Luftfahrzeug")
+                onClicked: newAircraftDialog.open()
+            }
+            Button {
+                Layout.columnSpan: 4
+                Layout.fillWidth: true
+                text: qsTr("Luftfahrzeug-Datei importieren")
+                onClicked: {
+                    if (Qt.platform.os==="ios") aircraftPage.planningNotice=qsTr("Dateien-App oder Zwischenablage verwenden.")
+                    else FileExchange.openAircraftProfilePicker()
+                }
+            }
+            Button {
+                Layout.columnSpan: 2
+                Layout.fillWidth: true
+                text: qsTr("Aktives exportieren")
+                onClicked: FileExchange.exportAircraftProfiles(Navigator.aircraft.toJSONString())
+            }
+            Button {
+                Layout.columnSpan: 2
+                Layout.fillWidth: true
+                text: qsTr("Bibliothek exportieren")
+                onClicked: aircraftPage.exportLibrary()
+            }
+            Button {
+                Layout.columnSpan: 2
+                Layout.fillWidth: true
+                text: qsTr("JSON kopieren")
+                onClicked: aircraftPage.planningNotice=PlatformAdaptor.setClipboardText(Navigator.aircraft.toJSONString())?qsTr("Kopiert."):qsTr("Zwischenablage nicht verfügbar.")
+            }
+            Button {
+                Layout.columnSpan: 2
+                Layout.fillWidth: true
+                text: qsTr("JSON einfügen")
+                onClicked: aircraftPage.receiveAircraftProfiles(PlatformAdaptor.clipboardText(),true)
+            }
+            Label {
+                Layout.columnSpan: 4
+                Layout.fillWidth: true
+                visible: aircraftPage.planningNotice.length>0
+                text: aircraftPage.planningNotice
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+            }
+
             // Aircraft
             Label {
                 text: qsTr("Aircraft")
@@ -218,7 +379,7 @@ Page {
                 Layout.columnSpan: 3
                 Layout.fillWidth: true
 
-                enabled: Sensors.pressureAltitude.isFinite()
+                enabled: checked || Sensors.pressureAltitude.isFinite()
                 onClicked: {
                     PlatformAdaptor.vibrateBrief()
                     if (checked)
@@ -227,7 +388,7 @@ Page {
                         Navigator.aircraft.cabinPressureEqualsStaticPressure = false
                 }
                 checked: Navigator.aircraft.cabinPressureEqualsStaticPressure
-                text: qsTr("Use cabin pressure instead of static pressure for pressure altitude calculation.")
+                text: qsTr("Use cabin pressure instead of static pressure for pressure altitude calculation.") + "\n" + qsTr("Smartphone-Barometer · nur wenn keine externe Druckhöhe verfügbar ist.")
                 Component.onCompleted: (contentItem as Text).wrapMode = Text.WordWrap
             }
             ToolButton {
@@ -681,12 +842,158 @@ Page {
             }
             Item { }
 
+            Label {
+                Layout.columnSpan: 4
+                Layout.fillWidth: true
+                font.bold: true
+                font.pixelSize: acftTab.font.pixelSize*1.2
+                text: qsTr("Flugplanungsdaten")
+            }
+            Label {
+                Layout.columnSpan: 4
+                Layout.fillWidth: true
+                text: qsTr("Reisegeschwindigkeit und Verbrauch oben gelten automatisch auch für die Flugplanung. Leere Felder bleiben unbekannt. Alle Hebelarme müssen denselben Bezugspunkt verwenden.")
+                wrapMode: Text.Wrap
+            }
+            TextField {
+                Layout.columnSpan: 4
+                Layout.fillWidth: true
+                placeholderText: qsTr("Flugzeugmuster")
+                maximumLength: 120
+                text: aircraftPage.planningData.model || ""
+                onEditingFinished: aircraftPage.setPlanningField("model",text.trim())
+            }
+            Repeater {
+                model: aircraftPage.planningGroups
+                delegate: ColumnLayout {
+                    required property var modelData
+                    Layout.columnSpan: 4
+                    Layout.fillWidth: true
+                    id: group
+                    property bool expanded: false
+                    Button {
+                        Layout.fillWidth: true
+                        text: (group.expanded?"▾ ":"▸ ")+group.modelData.title
+                        onClicked: group.expanded=!group.expanded
+                    }
+                    ColumnLayout {
+                        visible: group.expanded
+                        Layout.fillWidth: true
+                        Repeater {
+                            model: group.modelData.fields
+                            delegate: ColumnLayout {
+                                required property var modelData
+                                Layout.fillWidth: true
+                                id: field
+                                Label {
+                                    Layout.fillWidth: true
+                                    text: field.modelData[1]
+                                    wrapMode: Text.Wrap
+                                }
+                                TextField {
+                                    Layout.fillWidth: true
+                                    inputMethodHints: Qt.ImhFormattedNumbersOnly
+                                    placeholderText: qsTr("Nicht angegeben")
+                                    text: aircraftPage.planningData[field.modelData[0]]===undefined?"":String(aircraftPage.planningData[field.modelData[0]])
+                                    onEditingFinished: {
+                                        let value=Planning.number(text)
+                                        if(text.trim()==="") aircraftPage.setPlanningField(field.modelData[0],"")
+                                        else if(Number.isFinite(value)) aircraftPage.setPlanningField(field.modelData[0],value)
+                                        else {
+                                            aircraftPage.planningNotice=qsTr("Ungültiger Zahlenwert; bisheriger Wert bleibt erhalten.")
+                                            text=aircraftPage.planningData[field.modelData[0]]===undefined?"":String(aircraftPage.planningData[field.modelData[0]])
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Label {
+                Layout.columnSpan: 4
+                Layout.fillWidth: true
+                text: qsTr("Quelle / Wägung / Prüfhinweise")
+            }
+            TextArea {
+                Layout.columnSpan: 4
+                Layout.fillWidth: true
+                Layout.preferredHeight: 100
+                wrapMode: Text.Wrap
+                placeholderText: qsTr("Flughandbuch und Wägebericht")
+                text: aircraftPage.planningData.source || ""
+                onActiveFocusChanged: if(!activeFocus) {
+                    if(text.length<=1000) aircraftPage.setPlanningField("source",text)
+                    else aircraftPage.planningNotice=qsTr("Quelle darf maximal 1000 Zeichen umfassen.")
+                }
+            }
+            CheckBox {
+                Layout.columnSpan: 4
+                Layout.fillWidth: true
+                text: qsTr("Eingaben mit aktuellen Unterlagen abgeglichen")
+                checked: aircraftPage.planningData.confirmed===true
+                onClicked: aircraftPage.setPlanningField("confirmed",checked)
+            }
+            Button {
+                Layout.columnSpan: 4
+                Layout.fillWidth: true
+                text: qsTr("Luftfahrzeug in Bibliothek speichern")
+                onClicked: aircraftPage.openSaveDialog()
+            }
+
             Rectangle {
                 Layout.columnSpan: 4
                 Layout.preferredHeight: acftTab.font.pixelSize
             }
         }
 
+    }
+
+    Dialog {
+        id: newAircraftDialog
+        anchors.centerIn: parent
+        width: Math.min(aircraftPage.width-24,520)
+        modal: true
+        title: qsTr("Neues Luftfahrzeug anlegen?")
+        standardButtons: Dialog.Yes | Dialog.No
+        Label {
+            width: parent.width
+            wrapMode: Text.Wrap
+            text: qsTr("Das aktive Luftfahrzeug wird zurückgesetzt. Nicht in der Bibliothek gespeicherte Änderungen gehen verloren. Gespeicherte Einträge bleiben unverändert.")
+        }
+        onAccepted: Navigator.aircraft=Navigator.aircraft.fromLegacyPlanningProfile(Planning.blankProfile())
+    }
+
+    Dialog {
+        id: importAircraftDialog
+        anchors.centerIn: parent
+        width: Math.min(aircraftPage.width-24,520)
+        modal: true
+        title: qsTr("Luftfahrzeuge importieren?")
+        standardButtons: Dialog.Ok | Dialog.Cancel
+        contentItem: ColumnLayout {
+            Label {
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Die Daten werden in die Bibliothek kopiert. Vorhandene Einträge und das aktive Luftfahrzeug bleiben unverändert. Importierte Flugplanungsdaten sind ungeprüft.")
+            }
+            ScrollView {
+                id: previewScroll
+                Layout.fillWidth: true
+                Layout.preferredHeight: Math.min(180,preview.implicitHeight+12)
+                contentWidth: availableWidth
+                clip: true
+                Label {
+                    id: preview
+                    width: previewScroll.availableWidth
+                    wrapMode: Text.Wrap
+                    textFormat: Text.PlainText
+                    text: aircraftPage.pendingAircraft.map(p=>p.name).join("\n")
+                }
+            }
+        }
+        onAccepted: aircraftPage.storeImportedAircraft()
+        onRejected: aircraftPage.pendingAircraft=[]
     }
 
     Loader {

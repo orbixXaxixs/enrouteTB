@@ -235,6 +235,13 @@ void GlobalSettings::setNightMode(bool newNightMode)
 }
 
 
+void GlobalSettings::setVereinsfliegerDraftEnabled(bool enabled)
+{
+    if (enabled == vereinsfliegerDraftEnabled()) return;
+    m_settings.setValue(QStringLiteral("FlightLog/vereinsfliegerDraftEnabled"), enabled);
+    emit vereinsfliegerDraftEnabledChanged();
+}
+
 void GlobalSettings::setAutoFlightDetection(bool newAutoFlightDetection)
 {
     // Without the flight log, the setting is read-only false. The stored value

@@ -96,7 +96,7 @@ namespace Flightlog {
  *    airfield, continues the same flight. Pattern work therefore gives one
  *    flight with several landings. A short slow stretch during the roll does
  *    not end the flight. The landing count goes up by one only if the ground
- *    speed was below the touchdown speed at some fix of the landing phase,
+ *    speed was below the touchdown speed at a fix close to runway level,
  *    which is taken as evidence of a touchdown. A go-around or a low pass is
  *    not counted. A touch-and-go whose roll stays above the touchdown speed
  *    is not counted either, because it cannot be told from a go-around.
@@ -310,8 +310,8 @@ private:
     QDateTime m_landingPhaseEntryTime;
     int m_landingCount {0};
 
-    // True if a fix of the current landing phase had a ground speed below
-    // the touchdown speed: evidence of a touchdown
+    // True if a runway-level fix of the current landing phase had a ground
+    // speed below the touchdown speed: possible evidence of a touchdown
     bool m_slowInLandingPhase {false};
 
     // When sustained low ground speed was first observed. During InFlight,
@@ -325,6 +325,7 @@ private:
     static constexpr double airfieldProximityM = 5000.0;        ///< Maximum distance to an airfield for detection
     static constexpr double altitudeGainFT = 200.0;             ///< Minimum altitude above airfield elevation (and above the terrain, where known) to confirm takeoff
     static constexpr double landingAltitudeAGLFT = 100.0;       ///< Maximum altitude above airfield elevation (or terrain, for the airfield-independent outlanding check) to detect landing
+    static constexpr double touchdownAltitudeFT = 50.0;       ///< Maximum height for a plausible touchdown fix, not proof of contact
     static constexpr double maxTakeoffAltitudeAGLFT = 500.0;    ///< Maximum altitude above airfield to consider a takeoff
     static constexpr double movingSpeedFactor = 0.5;            ///< Moving speed, as a fraction of the minimum speed of the aircraft
     static constexpr double defaultSpeedKMH = 50.0;             ///< Moving speed and touchdown speed for an aircraft without minimum speed

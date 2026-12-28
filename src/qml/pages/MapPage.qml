@@ -20,6 +20,7 @@
 
 import QtQuick
 import QtQuick.Controls.Material
+import QtQuick.Layouts
 
 import akaflieg_freiburg.enroute
 import "../items"
@@ -70,7 +71,13 @@ Page {
     Loader {
         id: mapLoader
 
+        objectName: "movingMapLoader"
         anchors.fill: parent
+
+        onStatusChanged: {
+            if (status === Loader.Error)
+                console.error("Moving map failed to load; check QML engine diagnostics")
+        }
 
         function reload() {
             rateLimitingTimer.start()
@@ -85,6 +92,51 @@ Page {
                 mapLoader.source = "../items/MFM.qml"
                 mapLoader.active = true
             }
+        }
+    }
+
+    // The map is loaded dynamically. A component error must not strand the
+    // user on an empty page or make map management/settings inaccessible.
+    ColumnLayout {
+        anchors.centerIn: parent
+        width: Math.min(parent.width - 32, 480)
+        spacing: 12
+        visible: mapLoader.status === Loader.Error || mapLoader.status === Loader.Loading
+
+        BusyIndicator {
+            Layout.alignment: Qt.AlignHCenter
+            running: mapLoader.status === Loader.Loading
+            visible: running
+        }
+
+        Label {
+            Layout.fillWidth: true
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.WordWrap
+            text: mapLoader.status === Loader.Error
+                  ? qsTr("The moving map could not be loaded. Navigation is unavailable.")
+                  : qsTr("Loading moving map…")
+        }
+
+        Button {
+            Layout.fillWidth: true
+            text: qsTr("Retry")
+            visible: mapLoader.status === Loader.Error
+            onClicked: mapLoader.reload()
+        }
+
+        Button {
+            Layout.fillWidth: true
+            text: qsTr("Maps and Data")
+            visible: mapLoader.status === Loader.Error
+            onClicked: Global.stackView.push(Qt.resolvedUrl("DataManagerPage.qml"))
+        }
+
+        Button {
+            Layout.fillWidth: true
+            text: qsTr("Main Menu")
+            visible: mapLoader.status === Loader.Error
+            onClicked: Global.drawer.open()
         }
     }
 

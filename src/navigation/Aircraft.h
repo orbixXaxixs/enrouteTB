@@ -26,6 +26,7 @@
 #include "units/VolumeFlow.h"
 
 #include <QGeoCoordinate>
+#include <QVariantMap>
 #include <QQmlEngine>
 
 namespace Navigation {
@@ -143,6 +144,8 @@ public:
     Q_PROPERTY(VerticalDistanceUnit verticalDistanceUnit READ verticalDistanceUnit WRITE setVerticalDistanceUnit)
 
 
+    Q_PROPERTY(QVariantMap planningData READ planningData WRITE setPlanningData)
+
     //
     // Getter Methods
     //
@@ -151,6 +154,12 @@ public:
      *
      * @returns Property cabinPressureEqualsStaticPressure
      */
+    [[nodiscard]] QVariantMap planningData() const { return m_planningData; }
+    void setPlanningData(const QVariantMap& data);
+    Q_INVOKABLE Navigation::Aircraft fromLegacyPlanningProfile(const QVariantMap& profile) const;
+    Q_INVOKABLE QString loadFromJSONString(const QString& document) { return loadFromJSON(document.toUtf8()); }
+    Q_INVOKABLE QString toJSONString() const { return QString::fromUtf8(toJSON()); }
+
     [[nodiscard]] bool cabinPressureEqualsStaticPressure() const { return m_cabinPressureEqualsStaticPressure; }
 
     /*! \brief Getter function for property of the same name
@@ -414,6 +423,7 @@ private:
     static constexpr Units::VolumeFlow minValidFuelConsumption = Units::VolumeFlow::fromLPH(0.0);
     static constexpr Units::VolumeFlow maxValidFuelConsumption = Units::VolumeFlow::fromLPH(300.0);
 
+    QVariantMap m_planningData;
     bool m_cabinPressureEqualsStaticPressure {false};
     Units::Speed m_cruiseSpeed {};
     Units::Speed m_descentSpeed {};

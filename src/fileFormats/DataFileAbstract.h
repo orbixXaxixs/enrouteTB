@@ -20,6 +20,7 @@
 
 #pragma once
 
+#include <QByteArray>
 #include <QFileDevice>
 #include <QFile>
 #include <QObject>
@@ -101,6 +102,10 @@ public:
      *  The file might have an error condition set.
      */
     [[nodiscard]] static QSharedPointer<QFile> openFileURL(const QString& fileName);
+
+    // Read a local file or Android document with a hard memory limit. Returns
+    // an empty byte array for oversized, unreadable or empty content.
+    [[nodiscard]] static QByteArray readFileURLBounded(const QString& fileName, qint64 maxBytes);
 
     /*! \brief Write data to a file atomically
      *

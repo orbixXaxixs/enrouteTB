@@ -19,6 +19,7 @@
  ***************************************************************************/
 
 #include <QDebug>
+#include <QFileInfo>
 #include <QSaveFile>
 #include <QTemporaryFile>
 #include <QUrl>
@@ -90,6 +91,39 @@ QSharedPointer<QFile> FileFormats::DataFileAbstract::openFileURL(const QString& 
 
     auto *file = new QFile(fileName);
     return QSharedPointer<QFile>(file);
+}
+
+
+QByteArray FileFormats::DataFileAbstract::readFileURLBounded(const QString& fileName, qint64 maxBytes)
+{
+    if (maxBytes <= 0 || maxBytes > 16 * 1024 * 1024)
+        return {};
+    QFile file;
+    if (fileName.startsWith(u"content://"_s))
+    {
+        if (!openContentURL(file, fileName))
+            return {};
+    }
+    else
+    {
+        const QUrl url(fileName);
+        if (!url.scheme().isEmpty() && !url.isLocalFile() && !QFileInfo(fileName).isAbsolute())
+            return {};
+        file.setFileName(url.isLocalFile() ? url.toLocalFile() : fileName);
+        if (!file.open(QIODevice::ReadOnly))
+            return {};
+    }
+    QByteArray bytes;
+    while (bytes.size() <= maxBytes)
+    {
+        const auto chunk = file.read(qMin<qint64>(64 * 1024, maxBytes + 1 - bytes.size()));
+        if (file.error() != QFileDevice::NoError)
+            return {};
+        if (chunk.isEmpty())
+            return bytes;
+        bytes += chunk;
+    }
+    return {};
 }
 
 

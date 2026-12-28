@@ -57,6 +57,17 @@ Item {
         // type and through relative 'import "../items"' directory imports.
         target: FileExchange // qmllint disable incompatible-type
 
+        function onAircraftProfilesReceived(document) {
+            Global.appWindow.raise()
+            Global.appWindow.requestActivate()
+            let current = Global.stackView.currentItem
+            if (current instanceof AircraftPage) {
+                current.receiveAircraftProfiles(document, false)
+            } else {
+                Global.stackView.push("../pages/AircraftPage.qml", {initialProfileDocument: document})
+            }
+        }
+
         function onImportError(text) {
             errLbl.text = text
             errorDialog.open()

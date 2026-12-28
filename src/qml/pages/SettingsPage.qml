@@ -103,6 +103,14 @@ Page {
                 Layout.preferredHeight: 0.5*settingsPage.font.pixelSize
             }
 
+            WordWrappingItemDelegate {
+                Layout.columnSpan: 2
+                Layout.fillWidth: true
+                text: qsTr("Vereinsflieger") + " · " + (Global.vfClient.configured
+                    ? qsTr("Eingerichtet") : qsTr("Einrichten"))
+                onClicked: Global.stackView.push(Qt.resolvedUrl("VereinsfliegerSettingsPage.qml"))
+            }
+
             Label {
                 Layout.leftMargin: settingsPage.font.pixelSize
                 Layout.fillWidth: true

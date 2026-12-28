@@ -104,6 +104,10 @@ public:
      */
     Q_INVOKABLE virtual void openRouteFilePicker() {}
 
+    // Android overrides this with a purpose-specific document picker.
+    Q_INVOKABLE virtual void openAircraftProfilePicker() { importContent(); }
+    void processAircraftProfileFile(const QString& path);
+
     /*! \brief Share content
      *
      * On desktop systems, this method is supposed to show a file dialog to save
@@ -149,6 +153,9 @@ public:
      * suffix or path, used to suggest a file name in the file dialog.
      */
     Q_INVOKABLE virtual void saveContent(const QByteArray& content, const QString& mimeType, const QString& fileNameSuffix, const QString& fileNameTemplate);
+
+    // Export only through the platform's user-selected file destination.
+    Q_INVOKABLE void exportAircraftProfiles(const QString& document);
 
     /*! \brief View content
      *
@@ -222,6 +229,9 @@ public slots:
     void processText(const QString& text);
 
 signals:
+    // Recognized versioned aircraft-profile document, read locally and bounded.
+    void aircraftProfilesReceived(QString document);
+
     /*! \brief Emitted when platform asks this app to open a file
      *
      * This signal is emitted whenever the platform-dependent code receives

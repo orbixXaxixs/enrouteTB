@@ -19,6 +19,10 @@
  ***************************************************************************/
 
 #include <QCoreApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QRegularExpression>
 #include <QNetworkAccessManager>
 #include <QStandardPaths>
 #include <QSysInfo>
@@ -399,6 +403,52 @@ Units::ByteSize Librarian::getStringHashFromRessource(const QString &name)
     return qHash(getStringFromRessource(name), (size_t)0);
 }
 
+
+QString Librarian::saveAircraftCopy(const Navigation::Aircraft& aircraft, const QString& suggestedName)
+{
+    QString base=suggestedName.trimmed();
+    base.replace(QRegularExpression(QStringLiteral("[^\\p{L}\\p{N} ._()·-]")),QStringLiteral("_"));
+    base=base.left(100).trimmed();
+    if (base.isEmpty() || base==u"."_s || base==u".."_s) base=u"Luftfahrzeug"_s;
+    const QDir dir(directory(Aircraft));
+    // Check the suggested name and its conflict copies so migration is retryable;
+    // separately named aliases in a library backup are preserved.
+    for (const auto& file:dir.entryInfoList(QStringList{u"*.json"_s},QDir::Files))
+    {
+        const auto candidate=file.completeBaseName();
+        if (candidate!=base && !candidate.startsWith(base+u" ("_s)) continue;
+        Navigation::Aircraft existing;
+        if (existing.loadFromJSON(file.absoluteFilePath()).isEmpty() && existing.toJSON()==aircraft.toJSON())
+            return {};
+    }
+    for (int i=1;i<=10000;++i)
+    {
+        const auto name=i==1?base:u"%1 (%2)"_s.arg(base).arg(i);
+        const auto path=fullPath(Aircraft,name);
+        if (QFileInfo::exists(path)) continue;
+        const auto error=aircraft.save(path);
+        if (error.isEmpty()) m_aircraftModel->refresh();
+        return error;
+    }
+    return tr("No unique aircraft filename available.");
+}
+
+QString Librarian::aircraftLibraryDocument() const
+{
+    QJsonArray entries;
+    const QDir dir(directory(Aircraft));
+    for (const auto& file:dir.entryInfoList(QStringList{u"*.json"_s},QDir::Files))
+    {
+        Navigation::Aircraft aircraft;
+        if (!aircraft.loadFromJSON(file.absoluteFilePath()).isEmpty()) return {};
+        entries.append(QJsonObject{{u"libraryName"_s,file.completeBaseName()},
+            {u"aircraft"_s,QJsonDocument::fromJson(aircraft.toJSON()).object()}});
+        if (entries.size()>100) return {};
+    }
+    if (entries.isEmpty()) return {};
+    return QString::fromUtf8(QJsonDocument(QJsonObject{{u"format"_s,u"enroute-aircraft-library"_s},
+        {u"version"_s,1},{u"aircraft"_s,entries}}).toJson());
+}
 
 bool Librarian::contains(const Navigation::Aircraft& acft)
 {

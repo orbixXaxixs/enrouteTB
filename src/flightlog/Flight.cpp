@@ -82,6 +82,9 @@ auto Flightlog::Flight::calculatedValues(const Navigation::Aircraft& aircraft) c
     if (!block.isEmpty()) {
         result << QCoreApplication::translate("Flightlog::Flight", "Block: %1").arg(block);
     }
+    if (engineMinutes() >= 0) {
+        result << QCoreApplication::translate("Flightlog::Flight", "Engine time: %1").arg(formatEngineMinutes(engineMinutes()));
+    }
     const auto dist = distance();
     if (dist.isFinite() && (dist.toNM() >= 0.1)) {
         result << QCoreApplication::translate("Flightlog::Flight", "Distance: %1").arg(aircraft.horizontalDistanceToString(dist));
@@ -130,6 +133,8 @@ auto Flightlog::Flight::operator==(const Flightlog::Flight& other) const -> bool
         && m_aircraftCallsign == other.m_aircraftCallsign
         && m_comments == other.m_comments
         && m_landingCount == other.m_landingCount
+        && m_engineTime == other.m_engineTime
+        && m_launchMethod == other.m_launchMethod
         && m_trackFile == other.m_trackFile
         && m_departureCoordinate == other.m_departureCoordinate
         && m_arrivalCoordinate == other.m_arrivalCoordinate;

@@ -88,6 +88,16 @@ android {
     }
 
     defaultConfig {
+        // Independent installed app; retain the Qt/JNI namespace.
+        applicationId (System.getenv("ENROUTE_ANDROID_TEST_BUILD") == "1"
+                ? "de.akaflieg_freiburg.enroute.niederberg.test"
+                : "de.akaflieg_freiburg.enroute.niederberg")
+        // CI allocates a unique monotonically increasing install version.
+        // Leave the upstream manifest's version alone for local development.
+        def updateCode = System.getenv("ENROUTE_ANDROID_VERSION_CODE")
+        if (updateCode != null) {
+            versionCode Integer.parseInt(updateCode)
+        }
         resConfig "en"
         minSdkVersion qtMinSdkVersion
         targetSdkVersion qtTargetSdkVersion
@@ -106,3 +116,4 @@ android {
         }
     }
 }
+
