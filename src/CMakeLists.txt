@@ -100,6 +100,7 @@ set(SOURCES
     FileLibraryModel.h
     Librarian.h
     Sensors.h
+    positioning/PressureSource.h
     navigation/Aircraft.h
     navigation/Atmosphere.h
     navigation/BaroCache.h
@@ -118,6 +119,7 @@ set(SOURCES
     flightlog/FlightRecorder.h
     flightlog/FlightSession.h
     flightlog/FlightTrack.h
+    flightlog/FlightLogExtras.h
     navigation/Leg.h
     navigation/Navigator.h
     navigation/RemainingRouteInfo.h
@@ -178,6 +180,10 @@ set(SOURCES
     weather/ObserverList.h
     weather/TAF.h
     weather/WeatherDataProvider.h
+    weather/OperaProjection.h
+    weather/OperaRadarDecoder.h
+    weather/OperaRadarProvider.h
+    weather/ForecastWindProvider.h
     weather/Wind.h
 
     # C++ files
@@ -297,6 +303,9 @@ set(SOURCES
     weather/ObserverList.cpp
     weather/TAF.cpp
     weather/WeatherDataProvider.cpp
+    weather/OperaRadarDecoder.cpp
+    weather/OperaRadarProvider.cpp
+    weather/ForecastWindProvider.cpp
     weather/Wind.cpp
 )
 
@@ -326,6 +335,7 @@ set(ENROUTE_COMMON_LIBRARIES
     Qt6::Concurrent
     Qt6::Core
     Qt6::HttpServer
+    Qt6::Network
     Qt6::Positioning
     Qt6::Quick
     Qt6::QuickControls2
@@ -336,6 +346,11 @@ set(ENROUTE_COMMON_LIBRARIES
     enrouteOGN
     libzip::zip
 )
+if(ENROUTE_DIRECT_OPERA)
+    list(APPEND ENROUTE_COMMON_LIBRARIES hdf5-static)
+    add_compile_definitions(ENROUTE_HAVE_HDF5)
+endif()
+
 
 #
 # Generate Android executable
@@ -369,6 +384,13 @@ if(ANDROID)
     file(COPY ${CMAKE_SOURCE_DIR}/generatedSources/src/android DESTINATION .)
     file(COPY ${CMAKE_SOURCE_DIR}/src/android DESTINATION .)
 
+    # Keep temporary test installs separate from the stable signed package.
+    set(ENROUTE_ANDROID_APP_LABEL "Enroute NBG")
+    set(ENROUTE_ANDROID_PROVIDER_AUTHORITY "de.akaflieg_freiburg.enroute.niederberg")
+    if("$ENV{ENROUTE_ANDROID_TEST_BUILD}" STREQUAL "1")
+        set(ENROUTE_ANDROID_APP_LABEL "Enroute NBG Test")
+        set(ENROUTE_ANDROID_PROVIDER_AUTHORITY "de.akaflieg_freiburg.enroute.niederberg.test")
+    endif()
     # Configure files
     configure_file(AndroidManifest.xml.in android/AndroidManifest.xml)
     configure_file(${CMAKE_SOURCE_DIR}/3rdParty/material-icons/ic_info_black_24dp.png ${CMAKE_CURRENT_BINARY_DIR}/android/res/drawable/ic_info.png COPYONLY)
@@ -677,6 +699,11 @@ qt_add_qml_module(${PROJECT_NAME}
     qml/items/ExportFormatMenu.qml
     qml/items/FilterField.qml
     qml/items/FlightMap.qml
+    qml/items/OperaRadarOverlay.qml
+    qml/items/WindMapOverlay.qml
+    qml/items/WeatherMapOverlays.qml
+    qml/items/WindForecastDialog.qml
+    qml/items/WindForecastMath.js
     qml/items/FlightVector.qml
     qml/items/Footer.qml
     qml/items/Global.qml
@@ -687,6 +714,8 @@ qt_add_qml_module(${PROJECT_NAME}
     qml/items/MapSet.qml
     qml/items/MenuToolButton.qml
     qml/items/MFM.qml
+    qml/items/LiveConflictPanel.qml
+    qml/items/LiveConflictMath.js
     qml/items/NavBar.qml
     qml/items/NotificationArea.qml
     qml/items/PixelFilteredCoordinate.qml
@@ -716,8 +745,21 @@ qt_add_qml_module(${PROJECT_NAME}
     qml/pages/BugReportPage.qml
     qml/pages/ConnectionManager.qml
     qml/pages/DonatePage.qml
+    qml/pages/FlightSimulationPage.qml
+    qml/pages/FlightSimulationMath.js
     qml/pages/FlightLogPage.qml
+    qml/dialogs/FlightReplayDialog.qml
     qml/pages/FlightRouteEditor.qml
+    qml/pages/FlightPlanningPage.qml
+    qml/pages/FlightPlanning.js
+    qml/pages/RunwayPerformance.js
+    qml/pages/AltitudePerformance.js
+    qml/pages/VerticalRoute.js
+    qml/pages/RouteProfile.js
+    qml/pages/RouteProfileView.qml
+    qml/pages/RouteConflicts.js
+    qml/pages/ConflictReview.qml
+    qml/pages/IconWind.js
     qml/pages/FlightRouteLibrary.qml
     qml/pages/InfoPage.qml
     qml/pages/Manual.qml
@@ -733,6 +775,12 @@ qt_add_qml_module(${PROJECT_NAME}
     qml/pages/WaypointLibraryPage.qml
     qml/pages/Weather.qml
     SOURCES
+    flightlog/FlightSimulation.h
+    flightlog/FlightSimulation.cpp
+    ui/FlightPlanningReport.h
+    ui/FlightPlanningReport.cpp
+    ui/ObstacleFile.h
+    ui/ObstacleFile.cpp
     ui/DistanceSortProxyModel.h
     ui/DistanceSortProxyModel.cpp
     ui/NameFilterProxyModel.h
@@ -832,3 +880,4 @@ if ( QTDEPLOY )
     # Call the deployment script on "cmake --install".
     install(SCRIPT ${deploy_script})
 endif()
+

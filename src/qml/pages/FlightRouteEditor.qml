@@ -33,6 +33,7 @@ import QtQuick.Layouts
 import akaflieg_freiburg.enroute
 import "../dialogs"
 import "../items"
+import "../items/WindForecastMath.js" as WindMath
 
 Page {
     id: flightRoutePage
@@ -101,6 +102,14 @@ Page {
                 // The 'Save…' submenu applies to Android only. Submenu entries
                 // cannot be hidden declaratively, so remove it on other platforms.
                 Component.onCompleted: if (!Global.isAndroid) headerMenuX.removeMenu(saveMenu)
+
+                MenuItem {
+                    text: qsTr("Flugplanung")
+                    onTriggered: {
+                        PlatformAdaptor.vibrateBrief()
+                        Global.stackView.push("FlightPlanningPage.qml")
+                    }
+                }
 
                 MenuItem {
                     text: qsTr("View Library…")
@@ -832,6 +841,30 @@ Page {
         DecoratedScrollView {
             id: windTab
 
+            property real now: Date.now()/1000
+            onVisibleChanged: now = Date.now()/1000
+            readonly property var forecast: WindMath.decode(ForecastWindProvider.snapshot)
+            readonly property double forecastTime: WindMath.validTime(now, ForecastWindProvider.leadHours)
+            property double departureEpoch: NaN
+            property var legAltitudes: ({})
+            readonly property var forecastPlan: WindMath.planRoute(forecast, Navigator.flightRoute.geoPath,
+                departureEpoch, ForecastWindProvider.altitudeFeet, legAltitudes,
+                Navigator.aircraft.cruiseSpeed.toKN(), Navigator.aircraft.fuelConsumption.toLPH(), now)
+            Connections {
+                target: Navigator.flightRoute
+                function onWaypointsChanged() { windTab.legAltitudes = ({}) }
+            }
+            readonly property var routeForecast: WindMath.usable(forecast, now, 3) && ForecastWindProvider.altitudeFeet > 0 ?
+                WindMath.routeMean(forecast, WindMath.field(forecast, forecastTime, ForecastWindProvider.altitudeFeet),
+                                   Navigator.flightRoute.geoPath) : null
+
+            Timer {
+                interval: 30000
+                running: windTab.visible
+                repeat: true
+                onTriggered: windTab.now = Date.now()/1000
+            }
+
             contentWidth: width
             clip: true
 
@@ -852,6 +885,141 @@ Page {
                     Layout.columnSpan: 3
                     font.pixelSize: windTab.font.pixelSize*1.2
                     font.bold: true
+                }
+
+
+                Label {
+                    Layout.columnSpan: 3
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: {
+                        const w = windTab.routeForecast
+                        if (!w)
+                            return qsTr("Forecast wind: download the route area in the moving map (WX), select an MSL altitude and forecast time; the complete route and a download less than 3 hours old are required.")
+                        return WindMath.modelName(windTab.forecast) + " / Open-Meteo · "
+                            + ForecastWindProvider.altitudeFeet + " ft MSL · "
+                            + new Date(windTab.forecastTime*1000).toISOString().slice(0,16).replace("T"," ") + " UTC\n"
+                            + qsTr("Route-average forecast: %1° true / %2 kt. One constant wind for the entire route, not a per-leg forecast. Model run unknown.")
+                                .arg(Math.round(w.direction)%360).arg(w.speed.toFixed(1))
+                    }
+                }
+                Button {
+                    Layout.columnSpan: 3
+                    Layout.fillWidth: true
+                    text: qsTr("Use forecast as manual planning wind")
+                    enabled: windTab.routeForecast !== null &&
+                             windTab.routeForecast.speed <= Navigator.wind.maxWindSpeed.toKN()
+                    onClicked: {
+                        const data = WindMath.decode(ForecastWindProvider.snapshot)
+                        const now = Date.now()/1000
+                        if (!WindMath.usable(data, now, 3) || ForecastWindProvider.altitudeFeet <= 0)
+                            return
+                        const w = WindMath.routeMean(data,
+                            WindMath.field(data, WindMath.validTime(now, ForecastWindProvider.leadHours),
+                                           ForecastWindProvider.altitudeFeet), Navigator.flightRoute.geoPath)
+                        if (!w || w.speed > Navigator.wind.maxWindSpeed.toKN()) return
+                        let newWind = Navigator.wind
+                        newWind.directionFrom = flightRoutePage.staticAngle.fromDEG(w.direction)
+                        newWind.speed = flightRoutePage.staticSpeed.fromKN(w.speed)
+                        Navigator.wind = newWind
+                    }
+                }
+                Label {
+                    Layout.columnSpan: 3
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: qsTr("Once imported, wind is a manual value. Recheck after changes to route, altitude, departure time or weather. Not a substitute for an official briefing.")
+                }
+
+
+                Label {
+                    Layout.columnSpan: 3
+                    Layout.fillWidth: true
+                    font.bold: true
+                    text: qsTr("Time-dependent forecast flight plan")
+                }
+                TextField {
+                    id: forecastDeparture
+                    Layout.columnSpan: 3
+                    Layout.fillWidth: true
+                    placeholderText: qsTr("UTC departure: YYYY-MM-DDTHH:MMZ")
+                    onTextChanged: {
+                        const format = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}Z$/
+                        const ms = Date.parse(text)
+                        windTab.departureEpoch = format.test(text) && isFinite(ms) &&
+                            new Date(ms).toISOString().slice(0,16)+"Z" === text ? ms/1000 : NaN
+                    }
+                }
+                Button {
+                    Layout.columnSpan: 3
+                    text: qsTr("Set departure from forecast time")
+                    onClicked: forecastDeparture.text =
+                        new Date(Math.max(windTab.forecastTime,Math.ceil(Date.now()/60000)*60)*1000)
+                            .toISOString().slice(0,16)+"Z"
+                }
+                Repeater {
+                    model: Math.max(0, Navigator.flightRoute.geoPath.length-1)
+                    delegate: RowLayout {
+                        id: legAltitudeRow
+                        required property int index
+                        Layout.columnSpan: 3
+                        Layout.fillWidth: true
+                        Label { text: qsTr("Leg %1 altitude MSL").arg(legAltitudeRow.index+1); Layout.fillWidth: true }
+                        SpinBox {
+                            id: legHeight
+                            from: 0
+                            to: 15000
+                            stepSize: 500
+                            editable: true
+                            value: typeof windTab.legAltitudes[legAltitudeRow.index] === "number" ? windTab.legAltitudes[legAltitudeRow.index] : ForecastWindProvider.altitudeFeet
+                            onValueModified: {
+                                let next = Object.assign({},windTab.legAltitudes)
+                                next[legAltitudeRow.index] = value
+                                windTab.legAltitudes = next
+                            }
+                        }
+                    }
+                }
+                Button {
+                    Layout.columnSpan: 3
+                    text: qsTr("Reset leg altitudes to selected altitude")
+                    onClicked: windTab.legAltitudes = ({})
+                }
+                Label {
+                    Layout.columnSpan: 3
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: {
+                        const plan = windTab.forecastPlan
+                        if (!plan.ok)
+                            return qsTr("No complete forecast plan (%1, leg %2). Check departure, aircraft TAS, leg heights, data age and coverage.").arg(plan.reason).arg(plan.leg)
+                        return qsTr("Cruise ETE %1 min · Arrival %2 UTC · Cruise fuel %3 L")
+                            .arg(plan.minutes.toFixed(1))
+                            .arg(new Date(plan.arrival*1000).toISOString().slice(0,16).replace("T"," "))
+                            .arg(plan.fuelL===null ? "—" : plan.fuelL.toFixed(1))
+                    }
+                }
+                Repeater {
+                    model: windTab.forecastPlan.ok ? windTab.forecastPlan.rows : []
+                    delegate: Label {
+                        required property var modelData
+                        Layout.columnSpan: 3
+                        Layout.fillWidth: true
+                        wrapMode: Text.WordWrap
+                        text: qsTr("Leg %1 · %2 ft MSL · Wind %3°/%4 kt · GS %5 kt · Mean TH %6° · ETE %7 min · %8 UTC · Fuel %9 L")
+                            .arg(modelData.leg).arg(modelData.altitude)
+                            .arg(Math.round(modelData.wind.direction)%360).arg(modelData.wind.speed.toFixed(1))
+                            .arg(modelData.gs.toFixed(1)).arg(Math.round(modelData.heading)%360)
+                            .arg(modelData.minutes.toFixed(1))
+                            .arg(new Date(modelData.arrival*1000).toISOString().slice(11,16))
+                            .arg(modelData.fuelL===null?"—":modelData.fuelL.toFixed(1))
+                    }
+                }
+                Label {
+                    Layout.columnSpan: 3
+                    Layout.fillWidth: true
+                    wrapMode: Text.WordWrap
+                    text: qsTr("Forecast preview only. Existing route summary uses manual wind. Cruise-only estimate excludes climb, descent, taxi, reserves and delays. Model run unknown; check official aviation briefing.")
                 }
 
                 Label {

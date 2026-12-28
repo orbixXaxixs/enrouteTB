@@ -19,6 +19,8 @@
  ***************************************************************************/
 
 #include <QJsonArray>
+#include <QJsonDocument>
+#include <QCryptographicHash>
 
 #include "Airspace.h"
 #include "navigation/Atmosphere.h"
@@ -93,6 +95,11 @@ GeoMaps::Airspace::Airspace(const QJsonObject &geoJSONObject) {
     // maximum for the upper limit.
     m_lowerBoundMin = properties[QStringLiteral("BMN")].toString();
     m_upperBoundMax = properties[QStringLiteral("TMX")].toString();
+    // Hash the full feature, not just its name. Changed geometry, bounds or
+    // metadata re-arm warnings; a matching name alone must never mute a zone.
+    m_conflictID = QString::fromLatin1(QCryptographicHash::hash(
+        QJsonDocument(geoJSONObject).toJson(QJsonDocument::Compact),
+        QCryptographicHash::Sha256).toHex());
 }
 
 

@@ -1,0 +1,88 @@
+name: NBG startup smoke test
+on:
+  push:
+    branches: [nbg]
+    paths:
+      - 'src/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/nbg-startup.yml'
+      - '.github/qt-version'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: nbg-startup-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  startup:
+    runs-on: ubuntu-24.04
+    if: github.ref == 'refs/heads/nbg'
+    steps:
+    - name: Checkout Enroute
+      uses: actions/checkout@v7
+      with:
+        path: enroute
+        fetch-depth: 0
+    # Not left to the checkout action, which would fetch the submodules with their
+    # history as well. That of MapLibre Native alone has more than 6 GB.
+    - name: Checkout submodules
+      run: |
+        git -C enroute submodule update --init --recursive --depth 1 --jobs 8
+    - name: Read Qt version
+      run: echo "QT_VERSION=$(cat enroute/.github/qt-version)" >> "$GITHUB_ENV"
+    - name: Install Qt
+      uses: jurplel/install-qt-action@v4
+      with:
+        aqtversion: ==3.3.*
+        arch: linux_gcc_64
+        cache: 'true'
+        modules: 'qtconnectivity qthttpserver qtimageformats qtmultimedia qtpositioning qtserialport qtshadertools qtspeech qttasktree qtwebsockets qtwebview'
+        version: ${{ env.QT_VERSION }}
+    - name: Install Qt Location
+      run: |
+        python3 enroute/.github/install_qtlocation.py linux_gcc_64 "$QT_ROOT_DIR"
+    # Qt Multimedia links against libva and libva-drm since Qt 6.12
+    - name: Install Additional Software
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y appstream extra-cmake-modules fuse libgl1-mesa-dri libudev-dev libva2 libva-drm2 libxcb-cursor0 ninja-build patchelf spirv-tools xvfb
+    - name: ccache
+      uses: hendrikmuhs/ccache-action@v1.2.26
+      with:
+        key: linux
+    - name: Compile Enroute Flight Navigation
+      run: |
+        cmake \
+          -B build-enroute \
+          -S enroute \
+          -DCMAKE_BUILD_TYPE=Debug \
+          -DCMAKE_C_COMPILER_LAUNCHER="ccache" \
+          -DCMAKE_CXX_COMPILER_LAUNCHER="ccache" \
+          -DCMAKE_INSTALL_PREFIX:STRING=$PWD/app/usr \
+          -DFLIGHTLOG=ON \
+          -DENROUTE_DIRECT_OPERA=ON \
+          -DQTDEPLOY=ON \
+          -DQT_DEPLOY_USE_PATCHELF=ON
+        cmake --build build-enroute
+        cmake --build build-enroute --target install
+    - name: Fresh startup and UI smoke test
+      env:
+        LIBGL_ALWAYS_SOFTWARE: 1
+        QT_QPA_PLATFORM: xcb
+      run: |
+        set -o pipefail
+        if ! timeout 600 xvfb-run -a build-enroute/src/enroute --smoke-test > smoke.log 2>&1; then
+          tail -n 100 smoke.log
+          grep -E "Moving map did not instantiate|Smoke test failed|qrc:/qml/.*(unavailable|not a type|Cannot|ReferenceError|TypeError|Error)" smoke.log | head -n 15 | while IFS= read -r line; do
+            printf '::error::%s\n' "$line"
+          done || true
+          exit 1
+        fi
+        tail -n 30 smoke.log
+    - name: Upload startup diagnostic log
+      if: always()
+      uses: actions/upload-artifact@v6
+      with:
+        name: NBG-startup-smoke
+        path: smoke.log
+        if-no-files-found: ignore

@@ -33,6 +33,7 @@
 #include "Units.h"
 #include "navigation/Navigator.h"
 #include "positioning/PositionProvider.h"
+#include "positioning/PressureSource.h"
 #include "traffic/TrafficDataProvider.h"
 
 
@@ -53,6 +54,7 @@ Positioning::PositionProvider::~PositionProvider()
 {
     // Break all bindings before destruction proceeds
     m_icon.takeBinding();
+    m_pressureAltitudeSource.takeBinding();
     m_pressureAltitude.takeBinding();
     m_statusString.takeBinding();
     m_incomingPositionInfo.takeBinding();
@@ -130,6 +132,7 @@ void Positioning::PositionProvider::deferredInitialization()
         return newIcon;
     });
     m_pressureAltitude.setBinding([this]() {return computePressureAltitude();});
+    m_pressureAltitudeSource.setBinding([]() {return computePressureAltitudeSource();});
     m_statusString.setBinding([this]() {return computeStatusString();});
     m_incomingPositionInfo.setBinding([this]() {return computeIncomingPositionInfo();});
     m_incomingPositionInfoNotifier = m_incomingPositionInfo.addNotifier([this]() {onIncomingPositionInfoUpdated();});
@@ -294,13 +297,26 @@ Positioning::PositionInfo Positioning::PositionProvider::computeIncomingPosition
 
 Units::Distance Positioning::PositionProvider::computePressureAltitude()
 {
-    auto pAlt = GlobalObject::trafficDataProvider()->pressureAltitude();
-    if (pAlt.isFinite() || !GlobalObject::navigator()->aircraft().cabinPressureEqualsStaticPressure())
-    {
-        return pAlt;
+    const auto receiver = GlobalObject::trafficDataProvider()->pressureAltitude();
+    const auto allowed = GlobalObject::navigator()->aircraft().cabinPressureEqualsStaticPressure();
+    const auto device = (!receiver.isFinite() && allowed) ? GlobalObject::sensors()->pressureAltitude() : Units::Distance{};
+    switch (PressureSource::select(receiver.toM(), allowed, device.toM())) {
+    case PressureSource::Source::Receiver: return receiver;
+    case PressureSource::Source::Device: return device;
+    default: return {};
     }
+}
 
-    return GlobalObject::sensors()->pressureAltitude();
+QString Positioning::PositionProvider::computePressureAltitudeSource()
+{
+    const auto receiver = GlobalObject::trafficDataProvider()->pressureAltitude();
+    const auto allowed = GlobalObject::navigator()->aircraft().cabinPressureEqualsStaticPressure();
+    const auto device = (!receiver.isFinite() && allowed) ? GlobalObject::sensors()->pressureAltitude() : Units::Distance{};
+    switch (PressureSource::select(receiver.toM(), allowed, device.toM())) {
+    case PressureSource::Source::Receiver: return QStringLiteral("receiver");
+    case PressureSource::Source::Device: return QStringLiteral("device");
+    default: return QStringLiteral("none");
+    }
 }
 
 void Positioning::PositionProvider::updatePressureAltitudeImplausible()

@@ -26,6 +26,8 @@
 #include <QQmlEngine>
 #include <QUuid>
 #include <QVariant>
+#include <QVariantMap>
+#include <QVariantList>
 
 #include "GlobalObject.h"
 #include "flightlog/Flight.h"
@@ -161,6 +163,10 @@ public:
     /*! \brief Current state of the automatic detection state machine */
     Q_PROPERTY(Flightlog::FlightDetector::DetectionState detectionState READ detectionState NOTIFY detectionStateChanged)
     [[nodiscard]] auto detectionState() const -> FlightDetector::DetectionState;
+
+    // Completed-flight totals by UTC departure date.
+    Q_PROPERTY(QVariantMap periodTotals READ periodTotals NOTIFY periodTotalsChanged)
+    [[nodiscard]] auto periodTotals() const -> QVariantMap;
 
     /*! \brief Number of recorded flights */
     Q_PROPERTY(int count READ count NOTIFY flightsChanged)
@@ -327,6 +333,8 @@ public:
      *  @returns IGC file content, or empty
      */
     [[nodiscard]] Q_INVOKABLE QByteArray exportToIGC(const QString& uuid) const;
+    [[nodiscard]] Q_INVOKABLE QByteArray exportToGPX(const QString& uuid) const;
+    [[nodiscard]] Q_INVOKABLE QVariantList replayTrack(const QString& uuid) const;
 
     /*! \brief Generate ForeFlight CSV content for all flights of the log
      *
@@ -422,6 +430,7 @@ signals:
      *  or changed, and when the model is reset.
      */
     void flightsChanged();
+    void periodTotalsChanged();
 
     /*! \brief Notifier signal */
     void detectionStateChanged();

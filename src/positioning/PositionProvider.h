@@ -140,6 +140,9 @@ public:
      */
     Q_PROPERTY(Units::Distance pressureAltitude READ pressureAltitude BINDABLE bindablePressureAltitude)
 
+    // Stable source identifiers for UI and live-warning invalidation.
+    Q_PROPERTY(QString pressureAltitudeSource READ pressureAltitudeSource BINDABLE bindablePressureAltitudeSource NOTIFY pressureAltitudeSourceChanged)
+
     /*! \brief Indicator that pressure altitude and geometric altitude are inconsistent
      *
      *  This property is true if pressure altitude and geometric altitude have
@@ -270,6 +273,9 @@ public:
      */
     [[nodiscard]] QBindable<Units::Distance> bindablePressureAltitude() const {return &m_pressureAltitude;}
 
+    [[nodiscard]] QString pressureAltitudeSource() const {return m_pressureAltitudeSource.value();}
+    [[nodiscard]] QBindable<QString> bindablePressureAltitudeSource() const {return &m_pressureAltitudeSource;}
+
     /*! \brief Getter method for property with the same name
      *
      *  @returns Property pressureAltitudeImplausible
@@ -356,6 +362,7 @@ signals:
 
     // Notifier signal
     void pressureAltitudeImplausibleChanged();
+    void pressureAltitudeSourceChanged();
 
     // Notifier signal
     void receivingPositionInfoChanged(bool);
@@ -422,6 +429,8 @@ private:
 
     QProperty<Units::Distance> m_pressureAltitude;
     static Units::Distance computePressureAltitude();
+    static QString computePressureAltitudeSource();
+    Q_OBJECT_BINDABLE_PROPERTY(Positioning::PositionProvider, QString, m_pressureAltitudeSource, &Positioning::PositionProvider::pressureAltitudeSourceChanged);
 
     // This method updates m_pressureAltitudeImplausible. It is called whenever
     // m_positionInfo or m_pressureAltitude change.

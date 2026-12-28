@@ -90,7 +90,8 @@ Page {
     readonly property var exportFormats: ({
         "csv": { mimeType: "text/csv", suffix: "csv" },
         "json": { mimeType: "application/json", suffix: "json" },
-        "igc": { mimeType: "text/plain", suffix: "igc" }
+        "igc": { mimeType: "text/plain", suffix: "igc" },
+        "gpx": { mimeType: "application/gpx+xml", suffix: "gpx" }
     })
 
     function showError(title, text) {
@@ -178,6 +179,8 @@ Page {
             return FlightLog.exportToJSON([flight.uuidString])
         case "igc":
             return FlightLog.exportToIGC(flight.uuidString)
+        case "gpx":
+            return FlightLog.exportToGPX(flight.uuidString)
         }
         return new ArrayBuffer(0)
     }
@@ -185,7 +188,7 @@ Page {
     // Shares (Android, iOS) or exports (desktop) a single flight, or its
     // track, in one of the formats of exportFlight()
     function shareFlight(flight, format) {
-        const isTrack = (format === "igc")
+        const isTrack = (format === "igc" || format === "gpx")
         if (page.shareData(page.exportFlight(flight, format), format, flight.suggestedFilename(),
                            isTrack ? qsTr("Track data could not be read.") : qsTr("No data to export."))) {
             if (isTrack)
@@ -199,7 +202,7 @@ Page {
     // of exportFlight()
     function saveFlight(flight, format) {
         page.saveData(page.exportFlight(flight, format), format, flight.suggestedFilename(),
-                      format === "igc" ? qsTr("Track data could not be read.") : qsTr("No data to export."), false)
+                      (format === "igc" || format === "gpx") ? qsTr("Track data could not be read.") : qsTr("No data to export."), false)
     }
 
     // Called by main.qml for system Back (Android) and Escape (desktop) before
@@ -240,6 +243,11 @@ Page {
                     // The 'Save…' submenu applies to Android only. Submenu entries
                     // cannot be hidden declaratively, so remove it on other platforms.
                     Component.onCompleted: if (!Global.isAndroid) headerMenuX.removeMenu(headerSaveMenu)
+
+                    MenuItem {
+                        text: qsTr("Flugsimulator (Testbetrieb)")
+                        onTriggered: Global.stackView.push(Qt.resolvedUrl("FlightSimulationPage.qml"))
+                    }
 
                     MenuItem {
                         text: qsTr("Automatic flight detection")
@@ -425,6 +433,85 @@ Page {
         anchors.leftMargin: SafeInsets.left
         anchors.rightMargin: SafeInsets.right
         anchors.bottomMargin: page.footer.visible ? 0 : SafeInsets.bottom
+
+        // Easy opt-in: the location service starts only after the user enables it.
+        Switch {
+            Layout.fillWidth: true
+            Layout.leftMargin: font.pixelSize
+            Layout.rightMargin: font.pixelSize
+            text: qsTr("Automatic flight detection")
+            checked: GlobalSettings.autoFlightDetection
+            onToggled: GlobalSettings.autoFlightDetection = checked
+        }
+
+        // Completed flights, assigned to the UTC departure date.
+        GridLayout {
+            id: summary
+            Layout.fillWidth: true
+            Layout.leftMargin: GlobalSettings.fontSize
+            Layout.rightMargin: GlobalSettings.fontSize
+            columns: 3
+            readonly property var totals: FlightLog.periodTotals
+
+            function hhmm(seconds) {
+                const minutes = Math.floor(seconds / 60)
+                return Math.floor(minutes / 60) + ":" + ("0" + (minutes % 60)).slice(-2)
+            }
+
+            Repeater {
+                model: [
+                    {label: qsTr("Heute"), seconds: summary.totals.todaySeconds, landings: summary.totals.todayLandings},
+                    {label: qsTr("Monat"), seconds: summary.totals.monthSeconds, landings: summary.totals.monthLandings},
+                    {label: qsTr("Jahr"), seconds: summary.totals.yearSeconds, landings: summary.totals.yearLandings}
+                ]
+                delegate: ColumnLayout {
+                    id: statColumn
+                    required property var modelData
+                    Layout.fillWidth: true
+                    Label {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        text: statColumn.modelData.label + " (UTC)"
+                        opacity: 0.75
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        text: summary.hhmm(statColumn.modelData.seconds) + " h"
+                        font.bold: true
+                        font.pixelSize: GlobalSettings.fontSize * 1.25
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        text: qsTr("Landungen: %1").arg(statColumn.modelData.landings)
+                        opacity: 0.75
+                    }
+                }
+            }
+        }
+
+        Label {
+            Layout.fillWidth: true
+            Layout.leftMargin: font.pixelSize
+            Layout.rightMargin: font.pixelSize
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            visible: FlightLog.periodTotals.incomplete > 0
+            text: qsTr("Nicht in den Summen: %1 laufende oder unvollständige Einträge.")
+                    .arg(FlightLog.periodTotals.incomplete)
+            opacity: 0.75
+        }
+
+        Label {
+            Layout.fillWidth: true
+            Layout.leftMargin: font.pixelSize
+            Layout.rightMargin: font.pixelSize
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
+            text: qsTr("GPS-Schätzwerte: Flugzeiten und Landungen nach dem Flug prüfen.")
+            opacity: 0.75
+        }
 
         // Detection status indicator
         Label {
@@ -631,6 +718,11 @@ Page {
                             var parts = []
                             if (flightRow.flight.aircraftCallsign !== "")
                                 parts.push(noBreak(flightRow.flight.aircraftCallsign))
+                            if (flightRow.inProgress) {
+                                const elapsed = (Clock.time.getTime() - flightRow.flight.startTime.getTime()) / 1000
+                                if (Number.isFinite(elapsed) && elapsed >= 0)
+                                    parts.push(noBreak(qsTr("Flugzeit (geschätzt): %1 h").arg(summary.hhmm(elapsed))))
+                            }
                             parts.push(...flightRow.flight.calculatedValues(Navigator.aircraft).map(noBreak))
                             if (flightRow.flight.landingCount > 1)
                                 parts.push(noBreak(qsTr("Landings: %1").arg(flightRow.flight.landingCount)))
@@ -725,10 +817,24 @@ Page {
                         }
                     }
 
+                    Action {
+                        text: qsTr("Flugweg wiedergeben")
+                        enabled: flightRow.flight.hasTrack && !flightRow.inProgress
+                        onTriggered: {
+                            const points = FlightLog.replayTrack(flightRow.flight.uuidString)
+                            if (points.length === 0) {
+                                Global.toast.doToast(qsTr("Track data could not be read."))
+                                return
+                            }
+                            replayDialog.prepare(points)
+                        }
+                    }
+
                     ExportFormatMenu {
                         title: Global.isAndroidOrIos ? qsTr("Share…") : qsTr("Export…")
-                        formats: ["csv", "json", "igc"]
+                        formats: ["csv", "json", "igc", "gpx"]
                         igcEnabled: flightRow.flight.hasTrack
+                        gpxEnabled: flightRow.flight.hasTrack && !flightRow.inProgress
 
                         onChosen: format => {
                             cptMenu.close()
@@ -740,8 +846,9 @@ Page {
                         id: rowSaveMenu
 
                         title: qsTr("Save…")
-                        formats: ["csv", "json", "igc"]
+                        formats: ["csv", "json", "igc", "gpx"]
                         igcEnabled: flightRow.flight.hasTrack
+                        gpxEnabled: flightRow.flight.hasTrack && !flightRow.inProgress
 
                         onChosen: format => {
                             cptMenu.close()
@@ -863,6 +970,11 @@ Page {
     //
     // Dialogs
     //
+
+    FlightReplayDialog {
+        id: replayDialog
+        parent: page
+    }
 
     // Error of an export, share or save; see showError()
     LongTextDialog {
@@ -990,3 +1102,4 @@ Page {
     }
 
 } // Page
+
