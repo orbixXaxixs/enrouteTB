@@ -87,6 +87,11 @@ Item {
             visible: !Global.currentVAC.isValid
         }
 
+        LiveConflictPanel {
+            Layout.fillWidth: true
+            monitorActive: root.visible && Qt.application.state === Qt.ApplicationActive
+        }
+
         SplitView {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -517,6 +522,18 @@ Item {
                     }
                 }
 
+                Loader {
+                    id: weatherLoader
+                    objectName: "weatherOverlayLoader"
+                    anchors.fill: flightMap
+                    Component.onCompleted: setSource(Qt.resolvedUrl("WeatherMapOverlays.qml"),
+                                                     { "mapView": flightMap })
+                    onStatusChanged: {
+                        if (status === Loader.Error)
+                            console.error("Weather overlays failed to load; moving map remains available")
+                    }
+                }
+
                 Pane {
                     Material.elevation: 1
                     anchors.centerIn: parent
@@ -744,6 +761,13 @@ Item {
                             Layout.fillWidth: true
                         }
 
+                        Loader {
+                            Layout.fillWidth: true
+                            active: weatherLoader.status === Loader.Ready && OperaRadarProvider.enabled && !Global.currentVAC.isValid
+                            visible: active && status === Loader.Ready
+                            sourceComponent: weatherLoader.item ? weatherLoader.item.radarControls : null
+                        }
+
                         Label {
                             Layout.alignment: Qt.AlignRight
 
@@ -809,6 +833,22 @@ Item {
                                 } else
                                     Global.mapBearingPolicy = Global.mapBearingRevertPolicyRect
                             }
+                        }
+
+                        MapButton {
+                            text: "RAD"
+                            visible: !Global.currentVAC.isValid
+                            enabled: weatherLoader.status === Loader.Ready && OperaRadarProvider.available
+                            checkable: true
+                            checked: OperaRadarProvider.enabled
+                            onClicked: weatherLoader.item.toggleRadar()
+                        }
+
+                        MapButton {
+                            text: "WX"
+                            visible: !Global.currentVAC.isValid
+                            enabled: weatherLoader.status === Loader.Ready
+                            onClicked: weatherLoader.item.openDialog()
                         }
 
                         MapButton {

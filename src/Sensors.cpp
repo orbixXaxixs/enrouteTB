@@ -23,6 +23,7 @@
 
 #include "Sensors.h"
 #include "navigation/Atmosphere.h"
+#include "positioning/PressureSource.h"
 #include <chrono>
 
 using namespace std::chrono_literals;
@@ -37,6 +38,18 @@ using namespace Qt::Literals::StringLiterals;
 Sensors::Sensors(QObject *parent) : GlobalObject(parent)
 {
 #if defined(Q_OS_ANDROID) or defined(Q_OS_IOS)
+    // A cached QSensor reading may exist before any actual sample arrives.
+    // Track delivered samples, not the age of our polling timer.
+    m_pressureSensor.setSkipDuplicates(false);
+    connect(&m_pressureSensor, &QPressureSensor::readingChanged, this, [this]() {
+        m_lastPressureSample.start();
+    });
+    connect(&m_pressureSensor, &QPressureSensor::activeChanged, this, [this]() {
+        if (!m_pressureSensor.isActive()) {
+            m_lastPressureSample.invalidate();
+            updateSensorReadings();
+        }
+    });
     m_pressureSensor.setActive(true);
     m_temperatureSensor.setActive(true);
 
@@ -69,7 +82,9 @@ void Sensors::updateSensorReadings()
 #if defined(Q_OS_ANDROID) or defined(Q_OS_IOS)
     Units::Pressure new_ambientPressure;
     auto* pressureReading = m_pressureSensor.reading();
-    if (pressureReading != nullptr)
+    if (pressureReading != nullptr && m_lastPressureSample.isValid() &&
+        Positioning::PressureSource::validDeviceSample(pressureReading->pressure(),
+            m_pressureSensor.isActive(), m_lastPressureSample.elapsed()))
     {
         new_ambientPressure = Units::Pressure::fromPa(pressureReading->pressure());
     }
@@ -84,6 +99,7 @@ void Sensors::updateSensorReadings()
         new_ambientTemperature = Units::Temperature::fromDegreeCelsius(temperatureReading->temperature());
     }
     m_ambientTemperature = new_ambientTemperature;
+    updateStatusString();
 #endif
 
 }
@@ -98,7 +114,9 @@ void Sensors::updateStatusString()
     auto types = QPressureSensor::sensorTypes();
     if (types.contains("QPressureSensor"))
     {
-        sensorNames += u"<li>"_s + tr("Pressure sensor available.") + u"</li>"_s;
+        sensorNames += u"<li>"_s + (m_ambientPressure.value().isFinite()
+            ? tr("Pressure sensor: current measurement.")
+            : tr("Pressure sensor: no current valid measurement.")) + u"</li>"_s;
     }
     if (types.contains("QAmbientTemperatureSensor"))
     {

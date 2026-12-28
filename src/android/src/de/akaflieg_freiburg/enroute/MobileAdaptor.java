@@ -65,7 +65,6 @@ public class MobileAdaptor extends de.akaflieg_freiburg.enroute.ShareActivity {
   private OnBackInvokedCallback m_backInvokedCallback;
 
   // reference Authority as defined in AndroidManifest.xml
-  private static String AUTHORITY = "de.akaflieg_freiburg.enroute";
   private static String TAG = "IntentLauncher";
 
   private static final int PICK_FILE_REQUEST = 1;
@@ -338,6 +337,72 @@ public class MobileAdaptor extends de.akaflieg_freiburg.enroute.ShareActivity {
   //
 
   // Returns the device name
+  // Private encrypted account profile. The AES key is non-exportable and
+  // ciphertext lives outside Android Auto Backup. Never log errors or values.
+  private static final String VF_KEY = "enroute.vf.credentials.v1";
+  private static android.util.AtomicFile vfFile() {
+    return new android.util.AtomicFile(new java.io.File(m_instance.getNoBackupFilesDir(), "vf-credentials.v1"));
+  }
+  private static java.security.KeyStore vfKeyStore() throws Exception {
+    java.security.KeyStore ks = java.security.KeyStore.getInstance("AndroidKeyStore");
+    ks.load(null);
+    return ks;
+  }
+  public static synchronized boolean vfSaveCredentials(String json) {
+    java.io.FileOutputStream out = null;
+    android.util.AtomicFile file = null;
+    try {
+      if (json == null || json.length() == 0 || json.length() > 16384) return false;
+      java.security.KeyStore ks = vfKeyStore();
+      if (!ks.containsAlias(VF_KEY)) {
+        javax.crypto.KeyGenerator gen = javax.crypto.KeyGenerator.getInstance("AES", "AndroidKeyStore");
+        gen.init(new android.security.keystore.KeyGenParameterSpec.Builder(VF_KEY,
+          android.security.keystore.KeyProperties.PURPOSE_ENCRYPT | android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+          .setBlockModes(android.security.keystore.KeyProperties.BLOCK_MODE_GCM)
+          .setEncryptionPaddings(android.security.keystore.KeyProperties.ENCRYPTION_PADDING_NONE)
+          .setKeySize(256).setRandomizedEncryptionRequired(true).build());
+        gen.generateKey();
+      }
+      javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+      cipher.init(javax.crypto.Cipher.ENCRYPT_MODE, ks.getKey(VF_KEY, null));
+      byte[] iv = cipher.getIV();
+      if (iv.length != 12) return false;
+      cipher.updateAAD(VF_KEY.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      byte[] encrypted = cipher.doFinal(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      file = vfFile();
+      out = file.startWrite();
+      out.write(1); out.write(iv); out.write(encrypted);
+      file.finishWrite(out);
+      return true;
+    } catch (Exception ignored) {
+      if (out != null && file != null) file.failWrite(out);
+      return false;
+    }
+  }
+  public static synchronized String vfLoadCredentials() {
+    try {
+      byte[] data = vfFile().readFully();
+      if (data.length < 29 || data.length > 65536 || data[0] != 1) return "!";
+      java.security.Key key = vfKeyStore().getKey(VF_KEY, null);
+      if (key == null) return "!";
+      javax.crypto.Cipher cipher = javax.crypto.Cipher.getInstance("AES/GCM/NoPadding");
+      cipher.init(javax.crypto.Cipher.DECRYPT_MODE, key,
+        new javax.crypto.spec.GCMParameterSpec(128, java.util.Arrays.copyOfRange(data, 1, 13)));
+      cipher.updateAAD(VF_KEY.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+      return new String(cipher.doFinal(data, 13, data.length - 13), java.nio.charset.StandardCharsets.UTF_8);
+    } catch (java.io.FileNotFoundException absent) { return ""; }
+      catch (Exception ignored) { return "!"; }
+  }
+  public static synchronized boolean vfDeleteCredentials() {
+    try {
+      java.security.KeyStore ks = vfKeyStore();
+      // Destroy the key before deleting ciphertext, also if deletion is interrupted.
+      if (ks.containsAlias(VF_KEY)) ks.deleteEntry(VF_KEY);
+      vfFile().delete();
+      return true;
+    } catch (Exception ignored) { return false; }
+  }
+
   public static String deviceName() {
     return android.os.Build.MANUFACTURER + " " + android.os.Build.PRODUCT + " ("
         + android.os.Build.MODEL + ")";
@@ -765,12 +830,11 @@ public class MobileAdaptor extends de.akaflieg_freiburg.enroute.ShareActivity {
 
     File fileToShare = new File(filePath);
 
-    // Using FileProvider you must get the URI from FileProvider using your
-    // AUTHORITY
+    // The provider authority is the installed application ID, not the Java namespace.
     // Uri uri = Uri.fromFile(imageFileToShare);
     Uri uri;
     try {
-      return FileProvider.getUriForFile(m_instance, AUTHORITY, fileToShare);
+      return FileProvider.getUriForFile(m_instance, m_instance.getPackageName(), fileToShare);
     } catch (IllegalArgumentException e) {
       Log.d(TAG, "error" + e.getMessage());
       return null;

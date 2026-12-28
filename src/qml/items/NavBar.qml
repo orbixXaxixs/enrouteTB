@@ -54,7 +54,7 @@ Rectangle {
     // When the pressure altitude readout has data to show, it is more
     // important in flight than the UTC clock; when it would only show "-",
     // it is the least important item. The drop priority switches accordingly.
-    readonly property bool pAltHasData: PositionProvider.pressureAltitude.isFinite() && !PositionProvider.pressureAltitude.isNegative()
+    readonly property bool pAltHasData: PositionProvider.pressureAltitude.isFinite()
 
     readonly property real gapWidth: dummy.font.pixelSize
     readonly property real availableWidth: width - SafeInsets.left - SafeInsets.right
@@ -169,7 +169,7 @@ Rectangle {
                     if (!PositionProvider.pressureAltitude.isFinite())
                         return "-"
                     if (PositionProvider.pressureAltitude.isNegative())
-                        return "-"
+                        return Math.round(PositionProvider.pressureAltitude.toFeet()) + " ft"
                     return "FL" + ("000" + Math.round(PositionProvider.pressureAltitude.toFeet()/100.0)).slice(-3)
                 }
                 font.weight: Font.Bold
@@ -183,7 +183,7 @@ Rectangle {
                 Layout.alignment: Qt.AlignHCenter
 
                 color: "white"
-                text: "P.ALT"
+                text: PositionProvider.pressureAltitudeSource === "device" ? "P.ALT TEL" : "P.ALT"
                 font.family: Global.instrumentFontFamily
                 font.pixelSize: dummy.font.pixelSize*0.9
 

@@ -38,6 +38,57 @@ Item {
     property Loader privacyWarningLoader
     property StackView stackView
     property Toast toast
+    property alias vfClient: sharedVfClient
+    VereinsfliegerClient {
+        id: sharedVfClient
+        Component.onCompleted: restoreProfile()
+    }
+
+    // Experimental live proximity monitor. Only settings and timed zone keys
+    // persist; ownship, route and imported obstacle points remain in memory.
+    property bool liveConflictEnabled: false
+    property bool liveTerrainEnabled: true
+    property bool liveObstaclesEnabled: true
+    property bool liveAirspaceEnabled: true
+    property bool liveVoiceEnabled: false
+    property int liveHorizonSeconds: 60
+    property real liveHorizontalNM: 0.3
+    property int liveVerticalFeet: 500
+    property string liveQnhText: ""
+    property string liveCategoriesJson: '["A","B","C","D","CTR","R","P","DNG","SUA","TMZ","RMZ","ATZ","TIZ","TIA"]'
+    property string liveTimedAcknowledgments: "{}"
+    property var liveOnceAcknowledgments: ({})
+    property var liveObstacleDataset: null
+    // Confirmed sector-to-zone permissions are session-only, expiring automatically.
+    property var liveSectorActivations: []
+    Settings {
+        category: "LiveConflictBeta"
+        property alias monitorEnabled: global.liveConflictEnabled
+        property alias terrain: global.liveTerrainEnabled
+        property alias obstacles: global.liveObstaclesEnabled
+        property alias airspace: global.liveAirspaceEnabled
+        property alias voice: global.liveVoiceEnabled
+        property alias horizon: global.liveHorizonSeconds
+        property alias horizontalNM: global.liveHorizontalNM
+        property alias verticalFeet: global.liveVerticalFeet
+        property alias categories: global.liveCategoriesJson
+        property alias zoneAcknowledgments: global.liveTimedAcknowledgments
+    }
+    // QNH deliberately not persisted: a previous day's setting is not current.
+
+    // Session-only planning preview, never inserted into Navigator.flightRoute.
+    property var planningMarkers: []
+    property double planningMarkerExpiry: 0
+    Timer {
+        interval: 10000
+        repeat: true
+        running: global.planningMarkerExpiry>0
+        onTriggered: if(Date.now()>=global.planningMarkerExpiry){global.planningMarkers=[];global.planningMarkerExpiry=0}
+    }
+    Connections {
+        target: Navigator.flightRoute
+        function onWaypointsChanged() { global.planningMarkers=[];global.planningMarkerExpiry=0 }
+    }
 
     // Platform flags. The platform does not change at run time.
     readonly property bool isAndroid: Qt.platform.os === "android"

@@ -26,6 +26,7 @@
 #include "units/Temperature.h"
 
 #include <QProperty>
+#include <QElapsedTimer>
 #include <QQmlEngine>
 #if defined(Q_OS_ANDROID) or defined(Q_OS_IOS)
 #include <QAmbientTemperatureSensor>
@@ -166,6 +167,7 @@ private:
 
     // Ambient pressure sensor
     QPressureSensor m_pressureSensor;
+    QElapsedTimer m_lastPressureSample;
 #endif
 
     QProperty<Units::Pressure> m_ambientPressure;

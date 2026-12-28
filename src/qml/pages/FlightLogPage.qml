@@ -61,6 +61,71 @@ Page {
     readonly property bool inFlight: FlightLog.detectionState === FlightDetector.InFlight
                                      || FlightLog.detectionState === FlightDetector.LandingPhase
 
+    function isCompletedFlight(flight) {
+        const start = flight.startTime.getTime()
+        const end = flight.landingTime.getTime()
+        return Number.isFinite(start) && Number.isFinite(end) && end >= start && end <= Date.now()
+               && flight.uuidString !== FlightLog.flightInProgressUuid
+    }
+
+    readonly property var vfClient: Global.vfClient
+    function openVfSettings() {
+        Global.stackView.push(Qt.resolvedUrl("VereinsfliegerSettingsPage.qml"))
+    }
+    function openVfImport() {
+        if (!vfClient.configured) { openVfSettings(); return }
+        vereinsfliegerDialog.selectedDraft = ({})
+        vereinsfliegerDialog.draft = ""
+        vereinsfliegerDialog.open()
+    }
+    Component.onCompleted: {
+        if (!vfClient.configured) vfClient.restoreProfile()
+        if (vfClient.configured && !vfClient.needsTwoFactor) vfClient.ensureConnected("")
+    }
+
+    function prepareVereinsflieger(flight) {
+        if (!vfClient.configured || !page.isCompletedFlight(flight))
+            return
+        const unknown = qsTr("Nicht angegeben")
+        const time = d => Number.isFinite(d.getTime()) ? d.toISOString().slice(0, 16).replace("T", " ") + " UTC" : unknown
+        const minutes = value => value < 0 ? unknown : Math.floor(value / 60) + ":" + String(value % 60).padStart(2, "0")
+        const methods = {"winch": qsTr("Winde"), "aerotow": qsTr("F-Schlepp"), "self": qsTr("Eigenstart")}
+        const iso = d => Number.isFinite(d.getTime()) ? d.toISOString() : ""
+        const startMeter = flight.engineStartMinutes >= 0 ? flight.engineStartMinutes
+                           : flight.engineEndMinutes >= 0 && flight.engineMinutes >= 0 ? flight.engineEndMinutes - flight.engineMinutes : -1
+        const endMeter = flight.engineEndMinutes >= 0 ? flight.engineEndMinutes
+                         : flight.engineStartMinutes >= 0 && flight.engineMinutes >= 0 ? flight.engineStartMinutes + flight.engineMinutes : -1
+        vereinsfliegerDialog.selectedDraft = {
+            uuid: flight.uuidString, callsign: flight.aircraftCallsign, pilot: flight.pilotName,
+            departure: flight.departureICAO, arrival: flight.arrivalICAO, launch: flight.launchMethod,
+            start: iso(flight.startTime), end: iso(flight.landingTime),
+            offBlock: iso(flight.offBlockTime), onBlock: iso(flight.onBlockTime),
+            landings: flight.landingCount, comment: flight.comments,
+            engineMinutes: flight.engineMinutes, meterStart: flight.engineStartMinutes, meterEnd: flight.engineEndMinutes
+        }
+        const lines = [
+            qsTr("Flugdatum: %1").arg(flight.startTime.toISOString().slice(0, 10)),
+            qsTr("Pilot: %1").arg(flight.pilotName || unknown),
+            qsTr("Kennzeichen: %1").arg(flight.aircraftCallsign || unknown),
+            qsTr("Startplatz: %1").arg(flight.departureICAO || unknown),
+            qsTr("Landeplatz: %1").arg(flight.arrivalICAO || unknown),
+            qsTr("Startart: %1").arg(methods[flight.launchMethod] || unknown),
+            qsTr("Off-Block: %1").arg(time(flight.offBlockTime)),
+            qsTr("Start: %1").arg(time(flight.startTime)),
+            qsTr("Landung: %1").arg(time(flight.landingTime)),
+            qsTr("On-Block: %1").arg(time(flight.onBlockTime)),
+            qsTr("Flugzeit: %1").arg(flight.flightTime() || unknown),
+            qsTr("Blockzeit: %1").arg(flight.blockTime() || unknown),
+            qsTr("Landungen: %1").arg(flight.landingCount > 0 ? flight.landingCount : unknown),
+            qsTr("Motorlaufzeit (h:mm): %1").arg(minutes(flight.engineMinutes)),
+            qsTr("Motorzähler vorher (h:mm): %1").arg(minutes(startMeter) + (startMeter >= 0 && flight.engineStartMinutes < 0 ? qsTr(" (berechnet)") : "")),
+            qsTr("Motorzähler nachher (h:mm): %1").arg(minutes(endMeter) + (endMeter >= 0 && flight.engineEndMinutes < 0 ? qsTr(" (berechnet)") : "")),
+            qsTr("Bemerkungen: %1").arg(flight.comments || unknown)
+        ]
+        vereinsfliegerDialog.draft = lines.join("\n")
+        vereinsfliegerDialog.open()
+    }
+
     function editFlight(flight) {
         PlatformAdaptor.vibrateBrief()
         flightEditor.edit(flight)
@@ -90,7 +155,8 @@ Page {
     readonly property var exportFormats: ({
         "csv": { mimeType: "text/csv", suffix: "csv" },
         "json": { mimeType: "application/json", suffix: "json" },
-        "igc": { mimeType: "text/plain", suffix: "igc" }
+        "igc": { mimeType: "text/plain", suffix: "igc" },
+        "gpx": { mimeType: "application/gpx+xml", suffix: "gpx" }
     })
 
     function showError(title, text) {
@@ -178,6 +244,8 @@ Page {
             return FlightLog.exportToJSON([flight.uuidString])
         case "igc":
             return FlightLog.exportToIGC(flight.uuidString)
+        case "gpx":
+            return FlightLog.exportToGPX(flight.uuidString)
         }
         return new ArrayBuffer(0)
     }
@@ -185,7 +253,7 @@ Page {
     // Shares (Android, iOS) or exports (desktop) a single flight, or its
     // track, in one of the formats of exportFlight()
     function shareFlight(flight, format) {
-        const isTrack = (format === "igc")
+        const isTrack = (format === "igc" || format === "gpx")
         if (page.shareData(page.exportFlight(flight, format), format, flight.suggestedFilename(),
                            isTrack ? qsTr("Track data could not be read.") : qsTr("No data to export."))) {
             if (isTrack)
@@ -199,7 +267,7 @@ Page {
     // of exportFlight()
     function saveFlight(flight, format) {
         page.saveData(page.exportFlight(flight, format), format, flight.suggestedFilename(),
-                      format === "igc" ? qsTr("Track data could not be read.") : qsTr("No data to export."), false)
+                      (format === "igc" || format === "gpx") ? qsTr("Track data could not be read.") : qsTr("No data to export."), false)
     }
 
     // Called by main.qml for system Back (Android) and Escape (desktop) before
@@ -242,6 +310,11 @@ Page {
                     Component.onCompleted: if (!Global.isAndroid) headerMenuX.removeMenu(headerSaveMenu)
 
                     MenuItem {
+                        text: qsTr("Flugsimulator (Testbetrieb)")
+                        onTriggered: Global.stackView.push(Qt.resolvedUrl("FlightSimulationPage.qml"))
+                    }
+
+                    MenuItem {
                         text: qsTr("Automatic flight detection")
                         checkable: true
                         checked: GlobalSettings.autoFlightDetection
@@ -271,6 +344,17 @@ Page {
                             PlatformAdaptor.vibrateBrief()
                             GlobalSettings.showCurrentFlightTrace = checked
                         }
+                    }
+
+                    MenuItem {
+                        text: qsTr("Vereinsflieger-Einstellungen")
+                        onTriggered: page.openVfSettings()
+                    }
+                    MenuItem {
+                        visible: vfClient.configured
+                        height: visible ? implicitHeight : 0
+                        text: qsTr("Vereinsflieger: Meine Flüge importieren…")
+                        onTriggered: page.openVfImport()
                     }
 
                     MenuSeparator {}
@@ -426,6 +510,105 @@ Page {
         anchors.rightMargin: SafeInsets.right
         anchors.bottomMargin: page.footer.visible ? 0 : SafeInsets.bottom
 
+        // Easy opt-in: the location service starts only after the user enables it.
+        Switch {
+            Layout.fillWidth: true
+            Layout.leftMargin: font.pixelSize
+            Layout.rightMargin: font.pixelSize
+            text: qsTr("Automatic flight detection")
+            checked: GlobalSettings.autoFlightDetection
+            onToggled: GlobalSettings.autoFlightDetection = checked
+        }
+
+        RowLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: page.font.pixelSize
+            Layout.rightMargin: page.font.pixelSize
+            visible: !rowSelection.active
+            Label {
+                Layout.fillWidth: true
+                elide: Text.ElideRight
+                text: !vfClient.configured ? qsTr("Vereinsflieger nicht eingerichtet")
+                    : vfClient.busy ? qsTr("Vereinsflieger · verbindet …")
+                    : vfClient.connected ? qsTr("Vereinsflieger · verbunden") : qsTr("Vereinsflieger · offline / nicht verbunden")
+                opacity: 0.75
+            }
+            Button {
+                text: vfClient.configured ? qsTr("Importieren") : qsTr("Einrichten")
+                enabled: !vfClient.busy
+                onClicked: page.openVfImport()
+            }
+        }
+
+        // Completed flights, assigned to the UTC departure date.
+        GridLayout {
+            id: summary
+            Layout.fillWidth: true
+            Layout.leftMargin: GlobalSettings.fontSize
+            Layout.rightMargin: GlobalSettings.fontSize
+            columns: 3
+            readonly property var totals: FlightLog.periodTotals
+
+            function hhmm(seconds) {
+                const minutes = Math.floor(seconds / 60)
+                return Math.floor(minutes / 60) + ":" + ("0" + (minutes % 60)).slice(-2)
+            }
+
+            Repeater {
+                model: [
+                    {label: qsTr("Heute"), seconds: summary.totals.todaySeconds, landings: summary.totals.todayLandings},
+                    {label: qsTr("Monat"), seconds: summary.totals.monthSeconds, landings: summary.totals.monthLandings},
+                    {label: qsTr("Jahr"), seconds: summary.totals.yearSeconds, landings: summary.totals.yearLandings}
+                ]
+                delegate: ColumnLayout {
+                    id: statColumn
+                    required property var modelData
+                    Layout.fillWidth: true
+                    Label {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        text: statColumn.modelData.label + " (UTC)"
+                        opacity: 0.75
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        text: summary.hhmm(statColumn.modelData.seconds) + " h"
+                        font.bold: true
+                        font.pixelSize: GlobalSettings.fontSize * 1.25
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        horizontalAlignment: Text.AlignHCenter
+                        text: qsTr("Landungen: %1").arg(statColumn.modelData.landings)
+                        opacity: 0.75
+                    }
+                }
+            }
+        }
+
+        Label {
+            Layout.fillWidth: true
+            Layout.leftMargin: font.pixelSize
+            Layout.rightMargin: font.pixelSize
+            horizontalAlignment: Text.AlignHCenter
+            wrapMode: Text.Wrap
+            visible: FlightLog.periodTotals.incomplete > 0
+            text: qsTr("Nicht in den Summen: %1 laufende oder unvollständige Einträge.")
+                    .arg(FlightLog.periodTotals.incomplete)
+            opacity: 0.75
+        }
+
+        Label {
+            Layout.fillWidth: true
+            Layout.leftMargin: font.pixelSize
+            Layout.rightMargin: font.pixelSize
+            wrapMode: Text.Wrap
+            horizontalAlignment: Text.AlignHCenter
+            text: qsTr("GPS-Schätzwerte: Flugzeiten und Landungen nach dem Flug prüfen.")
+            opacity: 0.75
+        }
+
         // Detection status indicator
         Label {
             Layout.fillWidth: true
@@ -545,6 +728,12 @@ Page {
             // be edited during a flight, as flights can be added.
             readonly property bool inProgress: flight.uuidString === FlightLog.flightInProgressUuid
 
+            readonly property string vfStatus: {
+                const busy = vfClient.busy
+                const message = vfClient.message
+                return vfClient.configured && !flightRow.inProgress ? vfClient.transferStatus(flightRow.flight.uuidString) : ""
+            }
+
             width: flightList.width
             height: iDel.height
 
@@ -603,6 +792,14 @@ Page {
                     }
 
                     Label {
+                        visible: vfClient.configured && !flightRow.inProgress
+                        Layout.fillWidth: true
+                        text: flightRow.vfStatus === "confirmed" ? qsTr("Vereinsflieger: übertragen")
+                            : flightRow.vfStatus !== "" ? qsTr("Vereinsflieger: prüfen") : qsTr("Vereinsflieger: offen")
+                        color: flightRow.vfStatus === "confirmed" ? Material.color(Material.Green) : palette.text
+                        font.pixelSize: iDel.font.pixelSize * 0.8
+                    }
+                    Label {
                         Layout.fillWidth: true
                         // As in "2026-11-25   23:30 – 00:30⁺¹ UTC"
                         text: {
@@ -631,6 +828,11 @@ Page {
                             var parts = []
                             if (flightRow.flight.aircraftCallsign !== "")
                                 parts.push(noBreak(flightRow.flight.aircraftCallsign))
+                            if (flightRow.inProgress) {
+                                const elapsed = (Clock.time.getTime() - flightRow.flight.startTime.getTime()) / 1000
+                                if (Number.isFinite(elapsed) && elapsed >= 0)
+                                    parts.push(noBreak(qsTr("Flugzeit (geschätzt): %1 h").arg(summary.hhmm(elapsed))))
+                            }
                             parts.push(...flightRow.flight.calculatedValues(Navigator.aircraft).map(noBreak))
                             if (flightRow.flight.landingCount > 1)
                                 parts.push(noBreak(qsTr("Landings: %1").arg(flightRow.flight.landingCount)))
@@ -696,6 +898,15 @@ Page {
                 onClicked: page.editFlight(flightRow.flight)
             }
 
+            ToolButton {
+                visible: vfClient.configured && !vfClient.readOnly && !rowSelection.active
+                    && page.isCompletedFlight(flightRow.flight) && flightRow.vfStatus !== "confirmed"
+                enabled: !vfClient.busy
+                icon.source: "/icons/material/ic_file_upload.svg"
+                Accessible.name: qsTr("An Vereinsflieger übertragen")
+                onClicked: page.prepareVereinsflieger(flightRow.flight)
+            }
+
             MenuToolButton {
                 visible: !rowSelection.active
 
@@ -725,10 +936,32 @@ Page {
                         }
                     }
 
+                    Action {
+                        text: qsTr("Flugweg wiedergeben")
+                        enabled: flightRow.flight.hasTrack && !flightRow.inProgress
+                        onTriggered: {
+                            const points = FlightLog.replayTrack(flightRow.flight.uuidString)
+                            if (points.length === 0) {
+                                Global.toast.doToast(qsTr("Track data could not be read."))
+                                return
+                            }
+                            replayDialog.prepare(points)
+                        }
+                    }
+
+                    MenuItem {
+                        visible: vfClient.configured
+                        height: visible ? implicitHeight : 0
+                        enabled: !flightRow.inProgress && page.isCompletedFlight(flightRow.flight)
+                        text: vfClient.readOnly ? qsTr("Vereinsflieger: Flugentwurf prüfen…") : qsTr("Vereinsflieger: Flug übertragen…")
+                        onTriggered: page.prepareVereinsflieger(flightRow.flight)
+                    }
+
                     ExportFormatMenu {
                         title: Global.isAndroidOrIos ? qsTr("Share…") : qsTr("Export…")
-                        formats: ["csv", "json", "igc"]
+                        formats: ["csv", "json", "igc", "gpx"]
                         igcEnabled: flightRow.flight.hasTrack
+                        gpxEnabled: flightRow.flight.hasTrack && !flightRow.inProgress
 
                         onChosen: format => {
                             cptMenu.close()
@@ -740,8 +973,9 @@ Page {
                         id: rowSaveMenu
 
                         title: qsTr("Save…")
-                        formats: ["csv", "json", "igc"]
+                        formats: ["csv", "json", "igc", "gpx"]
                         igcEnabled: flightRow.flight.hasTrack
+                        gpxEnabled: flightRow.flight.hasTrack && !flightRow.inProgress
 
                         onChosen: format => {
                             cptMenu.close()
@@ -864,6 +1098,337 @@ Page {
     // Dialogs
     //
 
+    FlightReplayDialog {
+        id: replayDialog
+        parent: page
+    }
+
+    CenteringDialog {
+        id: vereinsfliegerDialog
+        property var pendingConfirmation: null
+        property string confirmationError: ""
+        title: selectedDraft.uuid ? qsTr("Vereinsflieger – Flug prüfen") : qsTr("Vereinsflieger – Meine Flüge")
+        modal: true
+        standardButtons: vfClient.busy ? Dialog.NoButton : Dialog.Close
+        closePolicy: vfClient.busy ? Popup.NoAutoClose : Popup.CloseOnEscape
+        property string draft: ""
+        property var selectedDraft: ({})
+        property string mappedDeparture: ""
+        property string mappedArrival: ""
+        function refreshAirfieldNames() {
+            const from = vfClient.mappedAirfield(selectedDraft.departure || "")
+            const to = vfClient.mappedAirfield(selectedDraft.arrival || "")
+            if (from !== mappedDeparture || to !== mappedArrival) {
+                mappedDeparture = from
+                mappedArrival = to
+                if (confirmTransfer) confirmTransfer.checked = false
+            }
+        }
+        Connections {
+            target: vfClient
+            function onChanged() {
+                vereinsfliegerDialog.refreshAirfieldNames()
+                if (!vfClient.connected) confirmTransfer.checked = false
+            }
+        }
+        readonly property bool hasFlight: Boolean(selectedDraft.uuid)
+        readonly property bool durationOnly: hasFlight && selectedDraft.engineMinutes >= 0
+            && selectedDraft.meterStart < 0 && selectedDraft.meterEnd < 0
+        // A re-evaluation after every completed request (including failure)
+        // reads the durable local journal again.
+        readonly property string transferState: hasFlight && !vfClient.busy
+            ? vfClient.transferStatus(selectedDraft.uuid) : ""
+        onAboutToShow: {
+            pendingConfirmation = null
+            confirmationError = ""
+            refreshAirfieldNames()
+            if (!vfClient.needsTwoFactor) vfClient.ensureConnected("")
+            chargeMode.currentIndex = 0
+            confirmTransfer.checked = false
+            omitMeters.checked = false
+        }
+        onClosed: {
+            pendingConfirmation = null
+            confirmationError = ""
+            draft = ""
+            selectedDraft = ({})
+            vfReconnectOtp.text = ""
+            confirmTransfer.checked = false
+        }
+
+        contentItem: ScrollView {
+            id: vfScroll
+            clip: true
+            implicitHeight: Math.min(vereinsfliegerDialog.avHeight * 0.76, vfContent.implicitHeight)
+            contentWidth: availableWidth
+            ColumnLayout {
+                id: vfContent
+                width: vfScroll.availableWidth
+                spacing: 8
+
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: vfClient.connected ? qsTr("%1 · Verein %2").arg(vfClient.accountName).arg(vfClient.clubId)
+                        : vfClient.busy ? qsTr("Verbindung wird hergestellt …") : qsTr("Nicht verbunden")
+                }
+                TextField {
+                    id: vfReconnectOtp
+                    Layout.fillWidth: true
+                    visible: vfClient.needsTwoFactor && !vfClient.connected
+                    placeholderText: qsTr("Zwei-Faktor-Code")
+                    echoMode: TextInput.Password
+                    inputMethodHints: Qt.ImhDigitsOnly | Qt.ImhSensitiveData
+                }
+                Button {
+                    Layout.fillWidth: true
+                    visible: !vfClient.connected && !vfClient.busy
+                    text: qsTr("Erneut verbinden")
+                    enabled: vfClient.configured && (!vfClient.needsTwoFactor || vfReconnectOtp.text !== "")
+                    onClicked: {
+                        vfClient.ensureConnected(vfReconnectOtp.text)
+                        vfReconnectOtp.text = ""
+                    }
+                }
+
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    visible: !vereinsfliegerDialog.hasFlight && vfClient.message !== ""
+                    text: vfClient.message
+                    font.bold: true
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: vereinsfliegerDialog.hasFlight
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: qsTr("Kontrolliere die gespeicherten Werte. Übertragen wird ein Normalflug als angemeldeter Pilot in das Vereinsflugbuch; die Abrechnung kann ausgelöst werden. Ein möglicher Doppeleintrag blockiert die Übertragung.")
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        font.bold: true
+                        text: qsTr("Übertragung an Vereinsflieger: %1 → %2")
+                            .arg(vereinsfliegerDialog.mappedDeparture || qsTr("Nicht angegeben"))
+                            .arg(vereinsfliegerDialog.mappedArrival || qsTr("Nicht angegeben"))
+                    }
+                    TextArea {
+                        id: draftField
+                        Layout.fillWidth: true
+                        readOnly: true
+                        selectByMouse: true
+                        textFormat: TextEdit.PlainText
+                        wrapMode: TextEdit.Wrap
+                        text: vereinsfliegerDialog.draft
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        visible: vereinsfliegerDialog.selectedDraft.launch !== "self"
+                        text: qsTr("Direkte Übertragung derzeit nur bei Startart Eigenstart (Motorflug).")
+                    }
+                    Label { text: qsTr("Abrechnung") }
+                    ComboBox {
+                        id: chargeMode
+                        Layout.fillWidth: true
+                        enabled: !vfClient.busy
+                        model: [qsTr("Bitte wählen"), qsTr("Keine Abrechnung"), qsTr("Pilot zahlt")]
+                        onActivated: confirmTransfer.checked = false
+                    }
+                    CheckBox {
+                        id: omitMeters
+                        Layout.fillWidth: true
+                        visible: vereinsfliegerDialog.durationOnly
+                        enabled: !vfClient.busy
+                        text: qsTr("Ohne Zählerstände übertragen (Laufzeit bleibt lokal)")
+                        onToggled: confirmTransfer.checked = false
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        visible: vereinsfliegerDialog.durationOnly && !omitMeters.checked
+                        wrapMode: Text.Wrap
+                        text: qsTr("Vereinsflieger benötigt einen echten Anfangs- oder Endzählerstand. Ergänze einen Zähler oder bestätige ausdrücklich, dass die Motorzeit nur lokal verbleibt.")
+                    }
+                    CheckBox {
+                        id: confirmTransfer
+                        Layout.fillWidth: true
+                        enabled: vfClient.connected && !vfClient.busy
+                        text: qsTr("Flug, Pilot und Abrechnung bestätigt")
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        visible: vereinsfliegerDialog.transferState !== ""
+                        text: vereinsfliegerDialog.transferState === "confirmed"
+                              ? qsTr("Dieser Flug wurde bereits übertragen oder aus Vereinsflieger importiert.")
+                              : qsTr("Übertragung gesperrt: Status unklar oder lokales Journal nicht verfügbar. Bitte vorhandenen Flug prüfen.")
+                    }
+                    Button {
+                        Layout.fillWidth: true
+                        highlighted: true
+                        text: vfClient.readOnly ? qsTr("Nur Lesezugriff") : qsTr("An Vereinsflieger übertragen…")
+                        enabled: !vfClient.readOnly && vfClient.configured && vfClient.connected
+                            && !vfClient.busy && vereinsfliegerDialog.transferState === ""
+                            && vereinsfliegerDialog.selectedDraft.launch === "self"
+                            && chargeMode.currentIndex > 0 && confirmTransfer.checked
+                            && (!vereinsfliegerDialog.durationOnly || omitMeters.checked)
+                        visible: vereinsfliegerDialog.pendingConfirmation === null
+                        onClicked: {
+                            vereinsfliegerDialog.confirmationError = ""
+                            vereinsfliegerDialog.pendingConfirmation = ({
+                                flight: Object.assign({}, vereinsfliegerDialog.selectedDraft),
+                                departureName: vereinsfliegerDialog.mappedDeparture,
+                                arrivalName: vereinsfliegerDialog.mappedArrival,
+                                account: vfClient.accountName,
+                                club: vfClient.clubId,
+                                charge: chargeMode.currentIndex,
+                                chargeLabel: chargeMode.currentText,
+                                omit: omitMeters.checked
+                            })
+                        }
+                    }
+                    // Inline confirmation: no nested modal whose close can reset the draft.
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        visible: vereinsfliegerDialog.pendingConfirmation !== null
+                        Label {
+                            Layout.fillWidth: true
+                            wrapMode: Text.Wrap
+                            font.bold: true
+                            textFormat: Text.PlainText
+                            text: {
+                                const c = vereinsfliegerDialog.pendingConfirmation
+                                if (!c) return ""
+                                return qsTr("Verein %1 · Pilot %2\n%3 · %4 → %5\nAbrechnung: %6\nJetzt einen echten Flug im Vereinsflugbuch anlegen? Fluggebühren sind möglich.")
+                                    .arg(c.club).arg(c.account).arg(c.flight.callsign || "")
+                                    .arg(c.departureName).arg(c.arrivalName).arg(c.chargeLabel)
+                            }
+                        }
+                        Button {
+                            Layout.fillWidth: true
+                            highlighted: true
+                            text: qsTr("Jetzt verbindlich übertragen")
+                            enabled: !vfClient.busy
+                            onClicked: {
+                                const c = vereinsfliegerDialog.pendingConfirmation
+                                if (!c || !confirmTransfer.checked || !vfClient.connected
+                                        || vfClient.busy || vfClient.readOnly || !vfClient.configured
+                                        || vfClient.clubId !== c.club || vfClient.accountName !== c.account
+                                        || JSON.stringify(vereinsfliegerDialog.selectedDraft) !== JSON.stringify(c.flight)
+                                        || vfClient.mappedAirfield(c.flight.departure || "") !== c.departureName
+                                        || vfClient.mappedAirfield(c.flight.arrival || "") !== c.arrivalName
+                                        || chargeMode.currentIndex !== c.charge || omitMeters.checked !== c.omit
+                                        || vfClient.transferStatus(c.flight.uuid) !== "") {
+                                    vereinsfliegerDialog.confirmationError = qsTr("Nicht übertragen: Anmeldung, Flugdaten, Abrechnung oder Übertragungsstatus haben sich geändert. Bitte erneut prüfen und bestätigen.")
+                                    vereinsfliegerDialog.pendingConfirmation = null
+                                    confirmTransfer.checked = false
+                                    return
+                                }
+                                vereinsfliegerDialog.confirmationError = ""
+                                vereinsfliegerDialog.pendingConfirmation = null
+                                confirmTransfer.checked = false
+                                vfClient.submitFlight(c.flight, c.charge, c.omit, true)
+                            }
+                        }
+                        Button {
+                            Layout.fillWidth: true
+                            text: qsTr("Abbrechen")
+                            onClicked: {
+                                vereinsfliegerDialog.pendingConfirmation = null
+                                confirmTransfer.checked = false
+                            }
+                        }
+                    }
+                    BusyIndicator {
+                        Layout.alignment: Qt.AlignHCenter
+                        visible: vfClient.busy
+                        running: visible
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        font.bold: true
+                        visible: vereinsfliegerDialog.confirmationError !== "" || vfClient.message !== ""
+                        text: vereinsfliegerDialog.confirmationError || vfClient.message
+                    }
+                    Button {
+                        Layout.fillWidth: true
+                        visible: vereinsfliegerDialog.transferState !== "" || vfClient.message.includes(qsTr("Doppeleintrag"))
+                        text: qsTr("Vorhandenen Flug prüfen")
+                        enabled: vfClient.connected && !vfClient.busy
+                        onClicked: {
+                            vereinsfliegerDialog.confirmationError = ""
+                            vfClient.checkExisting(vereinsfliegerDialog.selectedDraft)
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        visible: vfClient.matchingRemoteId !== "" && vfClient.matchingLocalUuid === vereinsfliegerDialog.selectedDraft.uuid
+                        text: qsTr("Flug %1 passt zu Pilot, Kennzeichen, Orten und Flugzeiten. Prüfe Motorzeiten und Abrechnung im Vereinsflieger, bevor du den vorhandenen Eintrag zuordnest.").arg(vfClient.matchingRemoteId)
+                    }
+                    Button {
+                        Layout.fillWidth: true
+                        visible: vfClient.matchingRemoteId !== "" && vfClient.matchingLocalUuid === vereinsfliegerDialog.selectedDraft.uuid
+                        enabled: vfClient.connected && !vfClient.busy && confirmTransfer.checked
+                        text: qsTr("Geprüften vorhandenen Flug zuordnen")
+                        onClicked: {
+                            vfClient.linkExisting(vereinsfliegerDialog.selectedDraft, confirmTransfer.checked)
+                            confirmTransfer.checked = false
+                        }
+                    }
+                }
+
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: vfClient.connected && !vereinsfliegerDialog.hasFlight
+                    Label {
+                        Layout.fillWidth: true
+                        wrapMode: Text.Wrap
+                        text: qsTr("Lade die letzten Flüge als Pilot. Bestehende lokale Flüge werden nicht überschrieben; FI-Flüge ohne eigene Pilotenzuordnung werden nicht importiert.")
+                    }
+                    Button {
+                        Layout.fillWidth: true
+                        text: qsTr("Letzte 100 eigene Flüge abrufen")
+                        enabled: !vfClient.busy
+                        onClicked: vfClient.fetchOwnFlights(100)
+                    }
+                    ComboBox {
+                        id: vfImportSelection
+                        Layout.fillWidth: true
+                        visible: count > 0
+                        model: vfClient.ownFlights
+                        textRole: "label"
+                        enabled: !vfClient.busy
+                    }
+                    Button {
+                        Layout.fillWidth: true
+                        visible: vfImportSelection.count > 0
+                        enabled: !vfClient.busy && vfImportSelection.currentIndex >= 0
+                        text: qsTr("Ausgewählten Flug lokal importieren")
+                        onClicked: {
+                            const index = vfImportSelection.currentIndex
+                            const result = FlightLog.importVereinsfliegerFlight(vfClient.ownFlights[index])
+                            if (result === "") {
+                                const noted = vfClient.noteImported(index)
+                                Global.toast.doToast(noted ? qsTr("Flug importiert") : qsTr("Flug importiert; Übertragungsjournal nicht bestätigt"))
+                            } else Global.toast.doToast(result)
+                        }
+                    }
+                }
+                Label {
+                    Layout.fillWidth: true
+                    visible: vfClient.busy
+                    wrapMode: Text.Wrap
+                    text: qsTr("Anfrage läuft. Bitte nicht erneut absenden.")
+                }
+            }
+        }
+    }
+
     // Error of an export, share or save; see showError()
     LongTextDialog {
         id: errorDialog
@@ -981,6 +1546,14 @@ Page {
 
         title: flightEditor.isNewFlight ? qsTr("Add Flight") : qsTr("Edit Flight")
 
+        onPrepareVereinsflieger: {
+            const edited = flightEditor.editedFlight
+            if (vfClient.configured && page.isCompletedFlight(edited) && FlightLog.save(edited)) {
+                flightEditor.accept()
+                page.prepareVereinsflieger(edited)
+            }
+        }
+
         onApplied: {
             if (FlightLog.save(flightEditor.editedFlight)) {
                 flightEditor.accept()
@@ -990,3 +1563,4 @@ Page {
     }
 
 } // Page
+

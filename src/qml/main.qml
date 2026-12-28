@@ -356,6 +356,19 @@ AppWindow {
 
                 ItemDelegate {
                     Layout.fillWidth: true
+                    leftPadding: 16+SafeInsets.left
+                    text: qsTr("Flugplanung")
+                    icon.source: "/icons/material/ic_directions.svg"
+                    onClicked: {
+                        PlatformAdaptor.vibrateBrief()
+                        stackView.pop()
+                        stackView.push("pages/FlightPlanningPage.qml")
+                        drawer.close()
+                    }
+                }
+
+                ItemDelegate {
+                    Layout.fillWidth: true
 
                     leftPadding: 16+SafeInsets.left
 

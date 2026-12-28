@@ -25,6 +25,7 @@
 #include <QQmlEngine>
 #include <QUuid>
 
+#include "flightlog/EngineTime.h"
 #include "navigation/Aircraft.h"
 #include "units/Distance.h"
 
@@ -81,6 +82,10 @@ class Flight
 
     /*! \brief Number of landings (touch-and-goes + final landing) */
     Q_PROPERTY(int landingCount READ landingCount WRITE setLandingCount)
+    Q_PROPERTY(int engineMinutes READ engineMinutes)
+    Q_PROPERTY(int engineStartMinutes READ engineStartMinutes)
+    Q_PROPERTY(int engineEndMinutes READ engineEndMinutes)
+    Q_PROPERTY(QString launchMethod READ launchMethod)
 
     /*! \brief Whether this flight has a recorded track */
     Q_PROPERTY(bool hasTrack READ hasTrack)
@@ -175,6 +180,28 @@ public:
      *  @returns Property landingCount
      */
     [[nodiscard]] auto landingCount() const -> int { return m_landingCount; }
+
+    [[nodiscard]] auto engineTime() const -> EngineTime { return m_engineTime; }
+    [[nodiscard]] auto engineMinutes() const -> int { return m_engineTime.duration(); }
+    [[nodiscard]] auto engineStartMinutes() const -> int { return m_engineTime.start; }
+    [[nodiscard]] auto engineEndMinutes() const -> int { return m_engineTime.end; }
+    [[nodiscard]] auto launchMethod() const -> QString { return m_launchMethod; }
+    [[nodiscard]] static QString formatEngineMinutes(int minutes)
+    {
+        if (minutes < 0) return {};
+        return QStringLiteral("%1:%2").arg(minutes / 60).arg(minutes % 60, 2, 10, QChar(u'0'));
+    }
+    [[nodiscard]] bool setEngineTime(EngineTime value)
+    {
+        if (!value.valid()) return false;
+        m_engineTime = value;
+        return true;
+    }
+    void setLaunchMethod(const QString& value)
+    {
+        m_launchMethod = (value == QStringLiteral("winch") || value == QStringLiteral("aerotow")
+            || value == QStringLiteral("self")) ? value : QString();
+    }
 
     /*! \brief Coordinate of the departure airport
      *
@@ -468,6 +495,8 @@ private:
     QString m_aircraftCallsign;
     QString m_comments;
     int m_landingCount {0};
+    EngineTime m_engineTime;
+    QString m_launchMethod;
     QGeoCoordinate m_departureCoordinate;
     QGeoCoordinate m_arrivalCoordinate;
     QString m_trackFile;
