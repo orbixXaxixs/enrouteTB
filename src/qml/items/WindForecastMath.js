@@ -197,9 +197,12 @@ function triangle(w, track, tas) {
 
 function planRoute(data, path, departure, feet, overrides, tas, fuelLPH, now) {
     function fail(reason, leg) { return {ok:false, reason:reason, leg:leg} }
-    if (!usable(data,now,3)) return fail("stale",0)
+    // A planning calculation is tied to the selected forecast and departure,
+    // not to the moving wall clock. Actual forecast time/area coverage is
+    // checked at every sample below. Age is reported separately, not erased.
+    if (!data || !number(data.downloaded)) return fail("stale",0)
     if (!path || path.length < 2) return fail("route",0)
-    if (!number(departure) || departure < now-60 || departure > now+72*hour) return fail("departure",0)
+    if (!number(departure) || departure<=0) return fail("departure",0)
     if (!number(tas) || tas <= 0) return fail("tas",0)
     var rows=[], elapsed=0, cache={}, count=0
     for (var i=1;i<path.length;i++) {
@@ -248,6 +251,19 @@ function planRoute(data, path, departure, feet, overrides, tas, fuelLPH, now) {
             fuelL:number(fuelLPH)&&fuelLPH>=0?fuelLPH*elapsed/hour:null}
 }
 
+// These are display/briefing warnings, not triggers for a network request
+// or invalidation of the previously calculated planning draft.
+function planningWarnings(data, departure, now) {
+    var warnings=[]
+    if (!data || !number(data.downloaded) || !number(now)) return warnings
+    if (!usable(data,now,3)) warnings.push("stale")
+    if (number(departure) && departure<now-60) warnings.push("past")
+    return warnings
+}
+function planningWarningText(code) {
+    return code==="stale"?"Winddaten älter als 3 Stunden oder Abrufzeit ungültig. Nur gespeicherter Entwurf – vor dem Flug aktualisieren.":
+           code==="past"?"Geplante Abflugzeit liegt zurück. Entwurf bleibt erhalten – Abflugzeit vor dem Flug prüfen.":""
+}
 function routeKey(path) {
     return path&&path.length>=2?JSON.stringify(Array.from(path).map(c=>[c.latitude,c.longitude])):""
 }
@@ -292,3 +308,4 @@ function germanProviderStatus(status) {
     if(s.indexOf("Forecast network error")===0)return "Netzwerkfehler beim Windabruf – bisheriger Cache unverändert."
     return s
 }
+

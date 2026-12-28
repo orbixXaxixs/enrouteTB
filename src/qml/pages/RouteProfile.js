@@ -48,3 +48,17 @@ function obstacle(distance,height,total,name) {
     if(!Number.isFinite(d)||d<0||d>total||!Number.isFinite(h)||h< -2000||h>30000||!String(name||"").trim())return null
     return {distance:d,height:h,name:String(name).trim()}
 }
+
+
+// Selected MSL levels only: this is not a predicted vertical trajectory.
+// In particular, do not connect altitude changes with an invented climb.
+function planningLevels(route, common, overrides) {
+    var rows=[],d=0
+    for(var k=0;k<(route||[]).length;k++){
+        var leg=route[k],h=overrides&&Object.prototype.hasOwnProperty.call(overrides,k)?number(overrides[k]):number(common)
+        if(!Number.isFinite(leg.distance)||leg.distance<=0)return []
+        if(Number.isFinite(h)&&h>0&&h<=15000)rows.push({start:d,end:d+leg.distance,a:h,b:h})
+        d+=leg.distance
+    }
+    return rows
+}

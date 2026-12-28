@@ -17,6 +17,8 @@ class ForecastWindProvider : public QObject
     QML_ELEMENT
     QML_SINGLETON
     Q_PROPERTY(QString snapshot READ snapshot NOTIFY snapshotChanged)
+    Q_PROPERTY(QString planningSnapshot READ planningSnapshot NOTIFY planningSnapshotChanged)
+    Q_PROPERTY(int planningAltitudeFeet MEMBER m_planningAltitudeFeet NOTIFY planningSessionChanged)
     Q_PROPERTY(QString status READ status NOTIFY statusChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(int altitudeFeet MEMBER m_altitudeFeet NOTIFY selectionChanged)
@@ -29,14 +31,18 @@ class ForecastWindProvider : public QObject
 public:
     explicit ForecastWindProvider(QObject *parent = nullptr);
     QString snapshot() const { return m_snapshot; }
+    QString planningSnapshot() const { return m_planningSnapshot; }
     QString status() const { return m_status; }
     bool busy() const { return m_busy; }
 
     Q_INVOKABLE void request(double latitude, double longitude, double spacing, const QString &model);
     Q_INVOKABLE void clearCache();
+    Q_INVOKABLE void requestPlanning(double latitude, double longitude, double spacing, const QString &model);
+    Q_INVOKABLE void useCachedPlanningForecast();
 
 signals:
     void snapshotChanged();
+    void planningSnapshotChanged();
     void statusChanged();
     void busyChanged();
     void selectionChanged();
@@ -45,8 +51,13 @@ signals:
 private:
     void setStatus(const QString &status);
     QString cachePath() const;
+    QString planningCachePath() const;
+    void requestInternal(double latitude, double longitude, double spacing, const QString &model, bool planning);
+    bool savePlanningSnapshot();
     QNetworkAccessManager m_network;
     QString m_snapshot;
+    QString m_planningSnapshot;
+    int m_planningAltitudeFeet = 3000;
     QString m_status;
     bool m_busy = false;
     int m_altitudeFeet = 3000;
@@ -58,3 +69,4 @@ private:
     QDateTime m_lastRequest;
 };
 }
+

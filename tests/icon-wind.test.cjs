@@ -58,3 +58,27 @@ test('forecast route phase integration, no silent fallback to manual cruise wind
     let prof=Object.assign(P.blankProfile(),{tas:120,cruise:24,climb:30,descent:12,taxi:0}),plan=Object.assign(P.blankPlan(),{climbMin:6,descMin:6,alternateMin:0,reserveMin:30,extraPct:0})
     near(P.calculate(prof,plan,route,x).fuel.trip,x.fuel)
 })
+
+
+test('time-dependent route wind draft survives elapsed departure and download age, with explicit notices',()=>{
+    const W=vm.createContext({});
+    vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/qml/items/WindForecastMath.js'),'utf8').replace(/\.pragma library\s*/, ''),W)
+    const t=1800000000, start=Math.floor(t/3600)*3600, times=[start,start+3600,start+7200];
+    const grid=[],locations=[]
+    for(let i=0;i<5;i++)for(let j=0;j<5;j++){
+        grid.push([i,j]);let hourly={time:times,wind_speed_10m:[10,10,10],wind_direction_10m:[90,90,90]}, units={wind_speed_10m:'kn',wind_direction_10m:'°'}
+        W.levels.forEach((l,k)=>{let key=l+'hPa';hourly['geopotential_height_'+key]=times.map(()=>100+1000*k);hourly['wind_speed_'+key]=times.map(()=>10);hourly['wind_direction_'+key]=times.map(()=>90);units['geopotential_height_'+key]='m';units['wind_speed_'+key]='kn';units['wind_direction_'+key]='°'})
+        locations.push({elevation:0,hourly,hourly_units:units})
+    }
+    const data=W.decode(JSON.stringify({version:1,model:'icon_eu',downloaded:start,grid,locations}))
+    function point(lon){return {isValid:true,latitude:2,longitude:lon,distanceTo(b){return Math.abs(b.longitude-lon)*100000},azimuthTo(){return 90},atDistanceAndAzimuth(m){return point(lon+m/100000)}}}
+    const routePath=[point(1),point(1.1)], departure=start+300
+    const a=W.planRoute(data,routePath,departure,3000,{},100,20,departure)
+    assert.equal(a.ok,true)
+    const later=W.planRoute(data,routePath,departure,3000,{},100,20,departure+4*3600)
+    assert.equal(later.ok,true);near(a.minutes,later.minutes);near(a.fuelL,later.fuelL)
+    assert.ok(W.planningWarnings(data,departure,departure+120).includes('past'))
+    assert.ok(W.planningWarnings(data,departure,departure+4*3600).includes('stale'))
+    assert.equal(W.planRoute(data,routePath,start+4*3600,3000,{},100,20,start+4*3600).reason,'coverage')
+    assert.equal(W.planRoute(data,routePath,NaN,3000,{},100,20,start).reason,'departure')
+})

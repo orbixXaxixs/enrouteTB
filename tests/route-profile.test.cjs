@@ -41,3 +41,10 @@ test('obstacles need explicit height, route position and source',()=>{
     assert.equal(P.obstacle(5,'',30,'survey'),null)
     assert.equal(P.obstacle(5,1200,30,''),null)
 })
+
+
+test('selected MSL levels are independent horizontal draft segments, not an invented climb trajectory',()=>{
+    const rows=P.planningLevels([{distance:5},{distance:7}],3000,{1:4500})
+    assert.equal(rows.length,2);near(rows[0].a,3000);near(rows[0].b,3000);near(rows[1].start,5);near(rows[1].end,12);near(rows[1].a,4500)
+    assert.equal(P.planningLevels([{distance:5}],NaN,{}).length,0)
+})

@@ -10,6 +10,11 @@ ColumnLayout {
     id: view
     required property var routeData
     required property var verticalResult
+    property real commonHeight: NaN
+    property var legHeights: ({})
+    property real suggestedQnh: NaN
+    property string manualQnh: ""
+    property bool manualQnhEdited: false
     property bool active: false
     property var samples: []
     property var queue: []
@@ -22,13 +27,14 @@ ColumnLayout {
     onRequestWidthChanged: if(loaded||queue.length)clear(qsTr("Korridor geändert – Profil neu laden."))
     property string status: ""
     readonly property real total: routeData ? routeData.reduce((a,l)=>a+l.distance,0) : 0
-    readonly property var qnh: RP.number(qnhField.text)
+    readonly property var qnh: manualQnhEdited?RP.number(manualQnh):suggestedQnh
     readonly property bool qnhValid: Number.isFinite(qnh)&&qnh>=800&&qnh<=1100
     readonly property var planned: {
         if(!verticalResult||!verticalResult.ready||!qnhValid)return []
         return verticalResult.profile.map(p=>({start:p.startNM,end:p.endNM,
             a:RP.pressureToMSL(p.startPressure,qnh),b:RP.pressureToMSL(p.endPressure,qnh)}))
     }
+    readonly property var levelDraft: planned.length?[]:RP.planningLevels(routeData,commonHeight,legHeights)
     readonly property var airspaceList: {
         let map={}
         for(let s of samples)for(let a of s.spaces){
@@ -138,7 +144,15 @@ ColumnLayout {
         id: qnhField
         Layout.fillWidth: true
         placeholderText: qsTr("QNH für Route (hPa, optional)")
+        text: view.manualQnhEdited?view.manualQnh:(Number.isFinite(view.suggestedQnh)?String(Math.round(view.suggestedQnh)):"")
+        onTextEdited:{const value=text;view.manualQnh=value;view.manualQnhEdited=true}
         inputMethodHints: Qt.ImhFormattedNumbersOnly
+    }
+    Button {
+        visible:view.manualQnhEdited&&Number.isFinite(view.suggestedQnh)
+        Layout.fillWidth:true
+        text:qsTr("Planungs-QNH übernehmen")
+        onClicked:{view.manualQnhEdited=false;view.manualQnh=""}
     }
     Label {
         Layout.fillWidth: true; wrapMode: Text.Wrap
@@ -167,7 +181,7 @@ ColumnLayout {
     Label {
         Layout.fillWidth: true; wrapMode: Text.Wrap
         text: view.planned.length?qsTr("Fluglinie: Steig-, Reise- und Sinkflug aus der Höhenleistungsplanung.")
-             : qsTr("Fluglinie fehlt: Höhenflugphasen bestätigen und gültiges QNH eingeben.")
+             : view.levelDraft.length?qsTr("Gestrichelt: gewählte Reiseflughöhen MSL, keine berechnete Flugbahn. Korridorprüfung benötigt vollständige Flugphasen."):qsTr("Fluglinie fehlt: Reiseflughöhe wählen oder Höhenflugphasen und QNH ergänzen.")
     }
     Canvas {
         id: chart
@@ -176,6 +190,8 @@ ColumnLayout {
         visible: view.loaded
         property var sampleData: view.samples
         property var planData: view.planned
+        property var draftData: view.levelDraft
+        onDraftDataChanged: requestPaint()
         property var obstacleData: view.obstacles
         property var notamData: view.notices
         property var conflictResult: conflict.result
@@ -196,7 +212,7 @@ ColumnLayout {
             if(!view.loaded||width<100||view.total<=0)return
             let L=52,R=width-12,T=26,B=height-42,low=0,high=2000
             for(let s of sampleData)if(Number.isFinite(s.terrain)){low=Math.min(low,s.terrain);high=Math.max(high,s.terrain+1000)}
-            for(let p of planData)if(Number.isFinite(p.a)&&Number.isFinite(p.b)){low=Math.min(low,p.a,p.b);high=Math.max(high,p.a+1000,p.b+1000)}
+            for(let p of planData.concat(draftData))if(Number.isFinite(p.a)&&Number.isFinite(p.b)){low=Math.min(low,p.a,p.b);high=Math.max(high,p.a+1000,p.b+1000)}
             for(let o of obstacleData){low=Math.min(low,o.height);high=Math.max(high,o.height+500)}
             low=Math.floor(low/1000)*1000;high=Math.ceil(high/1000)*1000
             let x=d=>L+d/view.total*(R-L), y=h=>B-(h-low)/(high-low)*(B-T)
@@ -231,6 +247,15 @@ ColumnLayout {
             ctx.strokeStyle="#0e7490";ctx.lineWidth=2.5
             for(let p of planData)if(Number.isFinite(p.a)&&Number.isFinite(p.b)){
                 ctx.beginPath();ctx.moveTo(x(p.start),y(p.a));ctx.lineTo(x(p.end),y(p.b));ctx.stroke()
+            }
+            // Dashed segments separately show selected MSL levels; do not
+            // pass them to ConflictReview as a calculated trajectory.
+            ctx.strokeStyle="#0e7490";ctx.lineWidth=2
+            for(let p of draftData){
+                const x0=x(p.start),x1=x(p.end),yy=y(p.a)
+                for(let pos=x0;pos<x1;pos+=10){
+                    ctx.beginPath();ctx.moveTo(pos,yy);ctx.lineTo(Math.min(pos+6,x1),yy);ctx.stroke()
+                }
             }
             ctx.strokeStyle="#b91c1c";ctx.fillStyle="#b91c1c";ctx.lineWidth=2
             for(let o of obstacleData){
@@ -309,3 +334,4 @@ ColumnLayout {
         }
     }
 }
+

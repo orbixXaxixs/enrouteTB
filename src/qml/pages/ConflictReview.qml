@@ -114,7 +114,7 @@ ColumnLayout {
         }
     }
 
-    Label { Layout.fillWidth: true; font.bold: true; font.pixelSize: 20; text: qsTr("Vorausschauende Streckenprüfung (Beta)") }
+    Label { Layout.fillWidth: true; wrapMode: Text.Wrap; font.bold: true; font.pixelSize: 20; text: qsTr("Vorausschauende Streckenprüfung (Beta)") }
     Label {
         Layout.fillWidth: true; wrapMode: Text.Wrap
         text: qsTr("Nur Flugplanung entlang der berechneten Route, keine Live-Warnung oder Freigabe. Gelände und Lufträume werden an fünf seitlichen Punkten je Station abgetastet; schmale Objekte und Lufträume können zwischen Stichproben liegen.")
@@ -188,3 +188,4 @@ ColumnLayout {
         }
     }
 }
+

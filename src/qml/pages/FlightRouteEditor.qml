@@ -845,12 +845,12 @@ Page {
 
             property real now: Date.now()/1000
             onVisibleChanged: now = Date.now()/1000
-            readonly property var forecast: WindMath.decode(ForecastWindProvider.snapshot)
+            readonly property var forecast: WindMath.decode(ForecastWindProvider.planningSnapshot)
             readonly property string routeKey: WindMath.routeKey(Navigator.flightRoute.geoPath)
             readonly property bool automatic: ForecastWindProvider.planningWindMode!=="manual"
             readonly property var forecastPlan: WindMath.planRoute(forecast,Navigator.flightRoute.geoPath,
-                ForecastWindProvider.planningDepartureEpoch,ForecastWindProvider.altitudeFeet,ForecastWindProvider.planningLegAltitudes,
-                Navigator.aircraft.cruiseSpeed.toKN(),Navigator.aircraft.fuelConsumption.toLPH(),now)
+                ForecastWindProvider.planningDepartureEpoch,ForecastWindProvider.planningAltitudeFeet,ForecastWindProvider.planningLegAltitudes,
+                Navigator.aircraft.cruiseSpeed.toKN(),Navigator.aircraft.fuelConsumption.toLPH(),forecast?forecast.downloaded:0)
             property string errorNotice: ""
             function setDeparture() {
                 ForecastWindProvider.planningDepartureEpoch=WindMath.localDeparture(departureDate.text,departureTime.text)
@@ -867,7 +867,7 @@ Page {
                 applyForecast()
             }
             function applyForecast() {
-                if(ForecastWindProvider.planningWindMode!=="forecast"||ForecastWindProvider.planningRouteKey!==routeKey||!forecastPlan.ok)return
+                if(ForecastWindProvider.planningWindMode!=="forecast"||ForecastWindProvider.planningRouteKey!==routeKey||!forecastPlan.ok||!WindMath.usable(forecast,Date.now()/1000,3))return
                 // The original navigation display uses one representative wind.
                 // The full planner uses the time-dependent per-leg data directly.
                 let n=0,e=0,total=0
@@ -884,9 +884,11 @@ Page {
                 Navigator.wind=newWind
             }
             onForecastPlanChanged: applyForecast()
+            onForecastChanged: now=Date.now()/1000
             Connections {
                 target:Navigator.flightRoute
                 function onWaypointsChanged(){
+                    if(ForecastWindProvider.planningRouteKey===windTab.routeKey)return
                     ForecastWindProvider.planningLegAltitudes=({})
                     ForecastWindProvider.planningRouteKey=windTab.routeKey
                     if(ForecastWindProvider.planningWindMode==="manual")ForecastWindProvider.planningWindMode="none"
@@ -992,7 +994,7 @@ Page {
                     Button { Layout.fillWidth:true; text:qsTr("Abflug jetzt"); onClicked:windTab.useNow() }
                     Label { Layout.fillWidth:true; text:Number.isFinite(ForecastWindProvider.planningDepartureEpoch)&&ForecastWindProvider.planningDepartureEpoch>0?new Date(ForecastWindProvider.planningDepartureEpoch*1000).toISOString().slice(0,16).replace("T"," ")+" UTC":qsTr("Abflugzeit ungültig"); wrapMode:Text.Wrap }
                     Label { text:qsTr("Reiseflughöhe (ft MSL)") }
-                    SpinBox { Layout.fillWidth:true; from:500; to:15000; stepSize:500; editable:true; value:ForecastWindProvider.altitudeFeet; onValueModified:ForecastWindProvider.altitudeFeet=value }
+                    SpinBox { Layout.fillWidth:true; from:500; to:15000; stepSize:500; editable:true; value:ForecastWindProvider.planningAltitudeFeet; onValueModified:ForecastWindProvider.planningAltitudeFeet=value }
                     Button {
                         Layout.fillWidth:true
                         enabled:!ForecastWindProvider.busy
@@ -1003,11 +1005,28 @@ Page {
                             if(!area){windTab.errorNotice=qsTr("Route zu groß oder ungültig. Wind manuell eingeben.");return}
                             windTab.errorNotice=""
                             windTab.selectAutomatic()
-                            ForecastWindProvider.request(area.lat,area.lon,area.spacing,"icon_eu")
+                            ForecastWindProvider.requestPlanning(area.lat,area.lon,area.spacing,"icon_eu")
                         }
                     }
                     Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("DWD ICON-EU / Open-Meteo: Abruf sendet ein gerundetes Routengebiet an den Anbieter. Keine Flugzeug- oder Anmeldedaten.") }
                     Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:windTab.errorNotice||WindMath.germanProviderStatus(ForecastWindProvider.status) }
+                    Button {
+                        Layout.fillWidth:true
+                        visible:ForecastWindProvider.snapshot.length>0&&ForecastWindProvider.snapshot!==ForecastWindProvider.planningSnapshot
+                        enabled:!ForecastWindProvider.busy
+                        text:qsTr("Vorhandene Karten-Winddaten übernehmen")
+                        onClicked:{windTab.selectAutomatic();ForecastWindProvider.useCachedPlanningForecast()}
+                    }
+                    Label {
+                        Layout.fillWidth:true; wrapMode:Text.Wrap
+                        visible:!!windTab.forecast
+                        text:windTab.forecast?qsTr("Planungsdaten vom %1 UTC").arg(new Date(windTab.forecast.downloaded*1000).toISOString().slice(0,16).replace("T"," ")):""
+                    }
+                    Label {
+                        Layout.fillWidth:true; wrapMode:Text.Wrap; font.bold:true
+                        text:WindMath.planningWarnings(windTab.forecast,ForecastWindProvider.planningDepartureEpoch,windTab.now).map(WindMath.planningWarningText).join("\n")
+                        visible:text.length>0
+                    }
                     Rectangle { visible:Navigator.flightRoute.geoPath.length>2; Layout.fillWidth:true; implicitHeight:1; color:flightRoutePage.palette.mid }
                     Label { visible:Navigator.flightRoute.geoPath.length>2; Layout.fillWidth:true; font.bold:true; text:qsTr("Abschnittshöhen") }
                     Repeater {
@@ -1018,7 +1037,7 @@ Page {
                             Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:Navigator.flightRoute.waypoints[index].shortName+" – "+Navigator.flightRoute.waypoints[index+1].shortName }
                             SpinBox {
                                 from:500;to:15000;stepSize:500;editable:true
-                                value:typeof ForecastWindProvider.planningLegAltitudes[index]==="number"?ForecastWindProvider.planningLegAltitudes[index]:ForecastWindProvider.altitudeFeet
+                                value:typeof ForecastWindProvider.planningLegAltitudes[index]==="number"?ForecastWindProvider.planningLegAltitudes[index]:ForecastWindProvider.planningAltitudeFeet
                                 onValueModified:{let next=Object.assign({},ForecastWindProvider.planningLegAltitudes);next[index]=value;ForecastWindProvider.planningLegAltitudes=next;windTab.selectAutomatic()}
                             }
                         }
@@ -1441,3 +1460,4 @@ Page {
         }
     }
 } // Page
+

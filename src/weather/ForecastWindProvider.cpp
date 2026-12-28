@@ -33,12 +33,43 @@ ForecastWindProvider::ForecastWindProvider(QObject *parent)
             m_status = tr("Cached forecast — check age and validity");
         }
     }
+    QFile planned(planningCachePath());
+    if (planned.open(QIODevice::ReadOnly) && planned.size() <= maxBytes) {
+        const auto doc = QJsonDocument::fromJson(planned.readAll());
+        if (doc.isObject())
+            m_planningSnapshot = QString::fromUtf8(doc.toJson(QJsonDocument::Compact));
+    }
 }
 
 QString ForecastWindProvider::cachePath() const
 {
     return QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
            + QStringLiteral("/wind-forecast-v1.json");
+}
+
+QString ForecastWindProvider::planningCachePath() const
+{
+    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation)
+           + QStringLiteral("/planning-wind-forecast-v1.json");
+}
+
+bool ForecastWindProvider::savePlanningSnapshot()
+{
+    QDir().mkpath(QStandardPaths::writableLocation(QStandardPaths::CacheLocation));
+    const auto bytes = m_planningSnapshot.toUtf8();
+    QSaveFile file(planningCachePath());
+    return file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.commit();
+}
+
+void ForecastWindProvider::useCachedPlanningForecast()
+{
+    if (m_busy || m_snapshot.isEmpty())
+        return;
+    m_planningSnapshot = m_snapshot;
+    const bool saved = savePlanningSnapshot();
+    emit planningSnapshotChanged();
+    setStatus(saved ? tr("Cached forecast — check age and validity")
+                    : tr("Forecast downloaded — offline cache not saved"));
 }
 
 void ForecastWindProvider::setStatus(const QString &status)
@@ -58,6 +89,16 @@ void ForecastWindProvider::clearCache()
 }
 
 void ForecastWindProvider::request(double latitude, double longitude, double spacing, const QString &model)
+{
+    requestInternal(latitude, longitude, spacing, model, false);
+}
+
+void ForecastWindProvider::requestPlanning(double latitude, double longitude, double spacing, const QString &model)
+{
+    requestInternal(latitude, longitude, spacing, model, true);
+}
+
+void ForecastWindProvider::requestInternal(double latitude, double longitude, double spacing, const QString &model, bool planning)
 {
     if (m_busy)
         return;
@@ -130,7 +171,7 @@ void ForecastWindProvider::request(double latitude, double longitude, double spa
         if (received > maxBytes)
             reply->abort();
     });
-    connect(reply, &QNetworkReply::finished, this, [this, reply, model, grid, variables] {
+    connect(reply, &QNetworkReply::finished, this, [this, reply, model, grid, variables, planning] {
         const auto bytes = reply->readAll();
         const auto error = reply->error();
         const auto networkMessage = reply->errorString();
@@ -191,6 +232,13 @@ void ForecastWindProvider::request(double latitude, double longitude, double spa
         const bool saved = file.open(QIODevice::WriteOnly) && file.write(data) == data.size() && file.commit();
         m_snapshot = QString::fromUtf8(data);
         emit snapshotChanged();
-        setStatus(saved ? tr("Forecast downloaded") : tr("Forecast downloaded — offline cache not saved"));
+        bool planningSaved = true;
+        if (planning) {
+            m_planningSnapshot = m_snapshot;
+            planningSaved = savePlanningSnapshot();
+            emit planningSnapshotChanged();
+        }
+        setStatus(saved && planningSaved ? tr("Forecast downloaded") : tr("Forecast downloaded — offline cache not saved"));
     });
 }
+
