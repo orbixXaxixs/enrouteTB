@@ -11,7 +11,7 @@ function number(v) {
     return Number(v.trim().replace(",","."))
 }
 function positive(v){return Number.isFinite(v)&&v>0}
-function blank(){return {airport:"",manualMass:"",elevation:"",qnh:"",height:"",temp:"",runway:"",windFrom:"",wind:"",gust:"",
+function blank(){return {airport:"",airfieldKey:"",runwayId:"",weatherToken:"",manualMass:"",elevation:"",qnh:"",height:"",temp:"",runway:"",windFrom:"",wind:"",gust:"",
     surface:0,slope:"",grassPct:"",safety:"",tora:"",toda:"",lda:"",roll:"",total:"",source:"",
     manual:false,confirmed:false}}
 function windComponents(heading,from,speed,gust) {
@@ -62,6 +62,7 @@ function calculate(model,stage,input,autoMass,profileLimit,profileName) {
         return fail("Massegrenze des Profils passt nicht zum ausgewählten AFM-Modell.")
     if(input.confirmed!==true)return fail("Anwendbarkeit der Daten und Bedingungen für diesen Start / diese Landung bestätigen.")
     if(typeof input.airport!=="string"||!input.airport.trim())return fail("Flugplatz und Piste eingeben.")
+    if(input.airfieldKey&&!input.runwayId)return fail("Pistenrichtung auswählen oder eingeben.")
     var safety=v("safety")
     if(!Number.isFinite(safety)||safety<0||safety>1000)return fail("Sicherheitszuschlag ausdrücklich eingeben (0 nur als ungeprüfter Entwurf).")
     if(safety===0)r.notes.push("Kein zusätzlicher Sicherheitszuschlag eingegeben.")
@@ -122,4 +123,47 @@ function calculate(model,stage,input,autoMass,profileLimit,profileName) {
     if(r.comparison.rollMargin<0||r.comparison.totalMargin<0)r.issues.push("Berechnete Strecke überschreitet verfügbare erklärte Distanz.")
     r.notes.push("Nur rechnerischer Längenvergleich; kein Nachweis von Hindernisfreiheit, Startabbruch, Betriebsgrenzen oder rechtlich ausreichenden Zuschlägen.")
     return r
+}
+
+// Airport identity, independent of the displayed tab or free-text runway label.
+// A changed airport invalidates distances, weather and hand-entered AFM corrections.
+function syncAirfield(input, airfield) {
+    var key=airfield?airfield.key:""
+    if(input.airfieldKey===key)return input
+    var next=blank()
+    next.safety=input.safety
+    next.airfieldKey=key
+    if(airfield){
+        next.airport=airfield.name
+        next.elevation=Number.isFinite(airfield.elevation)?airfield.elevation:""
+    }
+    return next
+}
+function selectAirfieldRunway(input, runway) {
+    var next=Object.assign({},input)
+    var id=runway?runway.id:""
+    if(next.runwayId===id)return next
+    next.runwayId=id
+    next.tora=runway&&positive(runway.tora)?runway.tora:""
+    next.toda=runway&&positive(runway.toda)?runway.toda:""
+    next.lda=runway&&positive(runway.lda)?runway.lda:""
+    // A runway designator is magnetic, not a verified true heading.
+    next.runway="";next.surface=0;next.slope="";next.grassPct=""
+    next.roll="";next.total="";next.source="";next.confirmed=false
+    return next
+}
+function syncWeather(input, report) {
+    var token=report?report.station+"|"+report.time+"|"+report.raw:""
+    if((input.weatherToken||"")===token)return input
+    var next=Object.assign({},input,{weatherToken:token,confirmed:false})
+    next.qnh=report&&Number.isFinite(report.qnh)?report.qnh:""
+    // For another station only QNH is used; local OAT and winds need review.
+    next.temp=report&&report.exact&&Number.isFinite(report.temp)?report.temp:""
+    next.wind=report&&report.exact&&Number.isFinite(report.wind)?report.wind:""
+    next.gust=report&&report.exact&&Number.isFinite(report.gust)?report.gust:""
+    next.windFrom=report&&report.exact&&Number.isFinite(report.windFrom)?report.windFrom:""
+    var h=pressureAltitude(number(next.elevation),number(next.qnh))
+    next.height=Number.isFinite(h)?h:""
+    next.roll="";next.total="";next.source=""
+    return next
 }

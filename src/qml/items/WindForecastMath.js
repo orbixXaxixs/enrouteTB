@@ -277,3 +277,18 @@ function errorText(reason) {
         altitude:"Flughöhe außerhalb der unterstützten Daten.",coverage:"Windvorhersage deckt Route, Höhe oder Zeit nicht vollständig ab.",
         wind:"Winddreieck nicht lösbar.",convergence:"Flugzeitberechnung nicht konvergiert.",limit:"Route überschreitet die Berechnungsgrenze."})[reason]||"Windberechnung nicht vollständig."
 }
+
+function germanProviderStatus(status) {
+    var s=String(status||"")
+    if(s.indexOf("Forecast downloaded")===0)return s.indexOf("cache not saved")>=0?"Winddaten geladen – Offline-Cache nicht gespeichert.":"Winddaten geladen."
+    if(s.indexOf("Downloading forecast")===0)return "Winddaten werden geladen…"
+    if(s.indexOf("Wait one minute")===0)return "Bitte eine Minute bis zum nächsten Abruf warten."
+    if(s.indexOf("Forecast cache cleared")===0)return "Winddaten-Cache geleert."
+    if(s.indexOf("Unsupported forecast")===0)return "Vorhersagegebiet oder Modell nicht unterstützt."
+    if(s.indexOf("ICON-D2")===0)return "ICON-D2: regionales Gebiet wählen oder ICON-EU verwenden."
+    if(s.indexOf("Invalid forecast")===0||s.indexOf("Incomplete")===0||s.indexOf("Missing forecast")===0||s.indexOf("Forecast response")===0)
+        return "Vorhersage unvollständig oder ungültig. Vorhandener Cache unverändert."
+    if(s.indexOf("Forecast download failed")===0)return "Windabruf fehlgeschlagen – bisheriger Cache unverändert. "+s.slice("Forecast download failed".length)
+    if(s.indexOf("Forecast network error")===0)return "Netzwerkfehler beim Windabruf – bisheriger Cache unverändert."
+    return s
+}

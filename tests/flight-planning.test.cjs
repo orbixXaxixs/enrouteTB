@@ -312,3 +312,49 @@ test('two segment heights and phase distances conserve route and fuel',()=>{
     assert.equal(r.ready,true);approx(r.distance,70);assert.ok(r.fuel>4);
     assert.equal(v.calculateSections(route,[calc(0,2000,2000),calc(2000,4000,0)],[],80,90).ready,false);
 });
+
+test('CG chart geometry has valid axes, envelope, mass points and fuel trajectory',()=>{
+    const r=P.calculate(p(),i(),leg);
+    const chart=P.cgChartGeometry(r,['ramp','takeoff','landing','final','emptyFuel']);
+    assert.ok(chart.xmax>chart.xmin&&chart.ymax>chart.ymin);
+    assert.ok(chart.polygon.length>=4);assert.equal(chart.points.length,5);
+    assert.ok(chart.trajectory.length>24);
+    for(const point of chart.points){assert.ok(point.cg>=chart.xmin&&point.cg<=chart.xmax);assert.ok(point.mass>=chart.ymin&&point.mass<=chart.ymax);}
+    assert.equal(P.cgChartGeometry({cg:null,mass:r.mass},[]),null);
+});
+test('runway airport identity separates start, arrival and alternate and clears stale corrections',()=>{
+    const R=vm.createContext({});vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/qml/pages/RunwayPerformance.js'),'utf8').replace(/^\.pragma library\s*/,''),R);
+    const A={key:'synthetic-A',name:'Test A',elevation:200}, B={key:'synthetic-B',name:'Test B',elevation:300}, C={key:'synthetic-C',name:'Test C',elevation:100};
+    const stages=[A,B,C].map(a=>R.syncAirfield(R.blank(),a));
+    assert.deepEqual(stages.map(r=>r.airport),['Test A','Test B','Test C']);
+    const old=Object.assign(stages[0],{safety:20,qnh:1012,tora:600,roll:250,confirmed:true});
+    const same=R.syncAirfield(old,A);assert.equal(same,old);
+    const changed=R.syncAirfield(old,B);assert.equal(changed.airport,'Test B');assert.equal(changed.tora,'');assert.equal(changed.qnh,'');assert.equal(changed.roll,'');assert.equal(changed.confirmed,false);assert.equal(changed.safety,20);
+    assert.equal(R.syncAirfield(changed,null).airport,'');
+});
+test('runway change invalidates all geometry-dependent corrections; station expiry clears weather',()=>{
+    const R=vm.createContext({});vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/qml/pages/RunwayPerformance.js'),'utf8').replace(/^\.pragma library\s*/,''),R);
+    let r=R.syncAirfield(R.blank(),{key:'test',name:'Test',elevation:200});
+    r=R.selectAirfieldRunway(r,{id:'09',tora:700,toda:800});assert.equal(r.tora,700);assert.equal(r.runway,'');
+    r.roll=250;r.confirmed=true;r=R.selectAirfieldRunway(r,{id:'27',lda:600});
+    assert.equal(r.tora,'');assert.equal(r.lda,600);assert.equal(r.roll,'');assert.equal(r.confirmed,false);
+    r=R.syncWeather(r,{station:'TEST',time:'2026-01-01T10:00:00Z',raw:'TEST',qnh:1010,exact:false,temp:15,wind:10});
+    assert.equal(r.qnh,1010);assert.equal(r.wind,'');assert.equal(r.temp,'');
+    r=R.syncWeather(r,null);assert.equal(r.qnh,'');assert.equal(r.height,'');
+});
+test('physical runway pairs are selectable without fabricating declared distances',()=>{
+    const rows=P.runwayChoices(['RWY 09/27 600 m grass']);
+    assert.equal(rows.length,2);assert.equal(rows[0].id,'09');assert.equal(rows[1].id,'27');
+    assert.equal(P.declaredRunways(['RWY 09/27 TORA 600 m']).length,0);
+    assert.equal(P.declaredRunways(['RWY 09 TORA 500 m; 09 TORA 600 m']).length,0);
+});
+test('route endpoint selection uses explicit stage, not delayed reactive tab data',()=>{
+    const page=fs.readFileSync(path.join(__dirname,'../src/qml/pages/FlightPlanningPage.qml'),'utf8');
+    assert.ok(page.includes('function airfieldForStage(index)'));
+    assert.ok(page.includes('points[index===0?0:points.length-1]'));
+    assert.ok(page.includes('if(index===2)return alternateWaypoint'));
+    assert.ok(page.includes('const wp=airfieldForStage(stage)'));
+    assert.ok(page.includes('onRoutePlanningIdentityChanged'));
+    assert.ok(!page.includes('onRouteDataChanged: if'));
+    assert.ok(page.includes('WeatherDataProvider.requestPlanningWeather(wp)'));
+});

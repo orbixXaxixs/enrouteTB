@@ -921,17 +921,76 @@ Page {
                     Label { text:qsTr("Geplanter Abflug (Ortszeit)"); Layout.fillWidth:true; wrapMode:Text.Wrap }
                     RowLayout {
                         Layout.fillWidth:true
-                        TextField { id:departureDate; Layout.fillWidth:true; placeholderText:"TT.MM.JJJJ"; inputMethodHints:Qt.ImhFormattedNumbersOnly; onEditingFinished:windTab.setDeparture() }
-                        TextField { id:departureTime; Layout.preferredWidth:100; placeholderText:"HH:MM"; inputMethodHints:Qt.ImhFormattedNumbersOnly; onEditingFinished:windTab.setDeparture() }
+                        Button { id:departureDate; Layout.fillWidth:true; text:qsTr("Datum wählen"); onClicked:departureCalendar.open() }
+                        Button { id:departureTime; Layout.preferredWidth:110; text:qsTr("Uhrzeit"); onClicked:departureClock.open() }
+                    }
+                    Dialog {
+                        id:departureCalendar
+                        parent:Overlay.overlay; anchors.centerIn:parent
+                        title:qsTr("Abflugdatum"); modal:true; standardButtons:Dialog.Cancel
+                        width:Math.min(flightRoutePage.width-24,390)
+                        property int year:new Date().getFullYear()
+                        property int month:0
+                        function changeMonth(delta){const d=new Date(year,month+delta,1);year=d.getFullYear();month=d.getMonth()}
+                        onOpened:{
+                            const d=Number.isFinite(ForecastWindProvider.planningDepartureEpoch)&&ForecastWindProvider.planningDepartureEpoch>0?new Date(ForecastWindProvider.planningDepartureEpoch*1000):new Date()
+                            year=d.getFullYear();month=d.getMonth()
+                        }
+                        ColumnLayout {
+                            anchors.fill:parent
+                            RowLayout {
+                                Layout.fillWidth:true
+                                ToolButton { text:"‹"; onClicked:departureCalendar.changeMonth(-1) }
+                                Label { Layout.fillWidth:true; horizontalAlignment:Text.AlignHCenter; font.bold:true; text:Qt.formatDate(new Date(departureCalendar.year,departureCalendar.month,1),"MMMM yyyy") }
+                                ToolButton { text:"›"; onClicked:departureCalendar.changeMonth(1) }
+                            }
+                            GridLayout {
+                                columns:7; Layout.fillWidth:true; columnSpacing:1; rowSpacing:1
+                                Repeater { model:[qsTr("Mo"),qsTr("Di"),qsTr("Mi"),qsTr("Do"),qsTr("Fr"),qsTr("Sa"),qsTr("So")]
+                                    delegate:Label { required property string modelData; Layout.fillWidth:true; horizontalAlignment:Text.AlignHCenter; text:modelData }
+                                }
+                                Repeater {
+                                    model:42
+                                    delegate:Button {
+                                        required property int index
+                                        readonly property int firstDay:(new Date(departureCalendar.year,departureCalendar.month,1).getDay()+6)%7
+                                        readonly property int day:index-firstDay+1
+                                        readonly property int numberOfDays:new Date(departureCalendar.year,departureCalendar.month+1,0).getDate()
+                                        Layout.fillWidth:true; Layout.minimumWidth:0; Layout.preferredWidth:32; leftPadding:0;rightPadding:0
+                                        flat:true; enabled:day>=1&&day<=numberOfDays
+                                        text:enabled?String(day):""
+                                        onClicked:{departureDate.text=Qt.formatDate(new Date(departureCalendar.year,departureCalendar.month,day),"dd.MM.yyyy");windTab.setDeparture();departureCalendar.close()}
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    Dialog {
+                        id:departureClock
+                        title:qsTr("Abflugzeit (Ortszeit)"); parent:Overlay.overlay; anchors.centerIn:parent;modal:true
+                        standardButtons:Dialog.Ok|Dialog.Cancel
+                        width:Math.min(flightRoutePage.width-24,360)
+                        onOpened: {
+                            const d=Number.isFinite(ForecastWindProvider.planningDepartureEpoch)&&ForecastWindProvider.planningDepartureEpoch>0?new Date(ForecastWindProvider.planningDepartureEpoch*1000):new Date()
+                            depHour.value=d.getHours();depMinute.value=d.getMinutes()
+                        }
+                        onAccepted:{departureTime.text=("0"+depHour.value).slice(-2)+":"+("0"+depMinute.value).slice(-2);windTab.setDeparture()}
+                        ColumnLayout {
+                            anchors.fill:parent
+                            Label { text:qsTr("Stunden") }
+                            SpinBox { id:depHour; from:0;to:23;editable:true; Layout.fillWidth:true }
+                            Label { text:qsTr("Minuten") }
+                            SpinBox { id:depMinute; from:0;to:59;editable:true; Layout.fillWidth:true }
+                        }
                     }
                     Component.onCompleted:{
-                        if(Number.isFinite(ForecastWindProvider.planningDepartureEpoch)){
+                        if(Number.isFinite(ForecastWindProvider.planningDepartureEpoch)&&ForecastWindProvider.planningDepartureEpoch>0){
                             let d=new Date(ForecastWindProvider.planningDepartureEpoch*1000)
                             departureDate.text=Qt.formatDate(d,"dd.MM.yyyy");departureTime.text=Qt.formatTime(d,"HH:mm")
                         }else windTab.useNow()
                     }
                     Button { Layout.fillWidth:true; text:qsTr("Abflug jetzt"); onClicked:windTab.useNow() }
-                    Label { Layout.fillWidth:true; text:Number.isFinite(ForecastWindProvider.planningDepartureEpoch)?new Date(ForecastWindProvider.planningDepartureEpoch*1000).toISOString().slice(0,16).replace("T"," ")+" UTC":qsTr("Abflugzeit ungültig"); wrapMode:Text.Wrap }
+                    Label { Layout.fillWidth:true; text:Number.isFinite(ForecastWindProvider.planningDepartureEpoch)&&ForecastWindProvider.planningDepartureEpoch>0?new Date(ForecastWindProvider.planningDepartureEpoch*1000).toISOString().slice(0,16).replace("T"," ")+" UTC":qsTr("Abflugzeit ungültig"); wrapMode:Text.Wrap }
                     Label { text:qsTr("Reiseflughöhe (ft MSL)") }
                     SpinBox { Layout.fillWidth:true; from:500; to:15000; stepSize:500; editable:true; value:ForecastWindProvider.altitudeFeet; onValueModified:ForecastWindProvider.altitudeFeet=value }
                     Button {
@@ -947,12 +1006,12 @@ Page {
                             ForecastWindProvider.request(area.lat,area.lon,area.spacing,"icon_eu")
                         }
                     }
-                    Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("DWD ICON-EU / Open-Meteo: Abruf sendet ein gerundetes Routengebiet an den Anbieter. Keine Fahrzeug- oder Anmeldedaten.") }
-                    Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:windTab.errorNotice||ForecastWindProvider.status }
-                    Rectangle { Layout.fillWidth:true; implicitHeight:1; color:flightRoutePage.palette.mid }
-                    Label { Layout.fillWidth:true; font.bold:true; text:qsTr("Abschnittshöhen") }
+                    Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("DWD ICON-EU / Open-Meteo: Abruf sendet ein gerundetes Routengebiet an den Anbieter. Keine Flugzeug- oder Anmeldedaten.") }
+                    Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:windTab.errorNotice||WindMath.germanProviderStatus(ForecastWindProvider.status) }
+                    Rectangle { visible:Navigator.flightRoute.geoPath.length>2; Layout.fillWidth:true; implicitHeight:1; color:flightRoutePage.palette.mid }
+                    Label { visible:Navigator.flightRoute.geoPath.length>2; Layout.fillWidth:true; font.bold:true; text:qsTr("Abschnittshöhen") }
                     Repeater {
-                        model:Math.max(0,Navigator.flightRoute.geoPath.length-1)
+                        model:Navigator.flightRoute.geoPath.length>2?Navigator.flightRoute.geoPath.length-1:0
                         delegate:RowLayout {
                             required property int index
                             Layout.fillWidth:true
@@ -964,17 +1023,17 @@ Page {
                             }
                         }
                     }
-                    Button { Layout.fillWidth:true; text:qsTr("Gleiche Höhe für alle Abschnitte"); onClicked:ForecastWindProvider.planningLegAltitudes=({}) }
+                    Button { visible:Navigator.flightRoute.geoPath.length>2; Layout.fillWidth:true; text:qsTr("Gleiche Höhe für alle Abschnitte"); onClicked:ForecastWindProvider.planningLegAltitudes=({}) }
                     Label {
                         Layout.fillWidth:true; wrapMode:Text.Wrap; font.bold:true
-                        text:windTab.forecastPlan.ok?qsTr("Reiseflug %1 min · %2 l").arg(windTab.forecastPlan.minutes.toFixed(1)).arg(windTab.forecastPlan.fuelL===null?"—":windTab.forecastPlan.fuelL.toFixed(1)):WindMath.errorText(windTab.forecastPlan.reason)
+                        text:windTab.forecastPlan.ok?qsTr("Reiseflug %1 min · %2 l").arg(windTab.forecastPlan.minutes.toLocaleString(Qt.locale(),"f",1)).arg(windTab.forecastPlan.fuelL===null?"—":windTab.forecastPlan.fuelL.toLocaleString(Qt.locale(),"f",1)):WindMath.errorText(windTab.forecastPlan.reason)
                     }
                     Repeater {
                         model:windTab.forecastPlan.ok?windTab.forecastPlan.rows:[]
                         delegate:Label {
                             required property var modelData
                             Layout.fillWidth:true;wrapMode:Text.Wrap
-                            text:qsTr("Abschnitt %1 · %2 ft · Wind %3°/%4 kt · GS %5 kt · %6 min").arg(modelData.leg).arg(modelData.altitude).arg(Math.round(modelData.wind.direction)%360).arg(modelData.wind.speed.toFixed(1)).arg(modelData.gs.toFixed(1)).arg(modelData.minutes.toFixed(1))
+                            text:qsTr("Abschnitt %1 · %2 ft · Wind %3°/%4 kt · GS %5 kt · %6 min").arg(modelData.leg).arg(modelData.altitude).arg(Math.round(modelData.wind.direction)%360).arg(modelData.wind.speed.toLocaleString(Qt.locale(),"f",1)).arg(modelData.gs.toLocaleString(Qt.locale(),"f",1)).arg(modelData.minutes.toLocaleString(Qt.locale(),"f",1))
                         }
                     }
                 }

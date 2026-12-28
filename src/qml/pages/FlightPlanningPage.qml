@@ -33,7 +33,7 @@ Page {
         if(section===index)return
         sectionTrail=sectionTrail.concat([section])
         section=index
-        if(index===2)applyRunwayData()
+        if(index===2)refreshPlanningWeather()
         if(index===3){if(sharedForecast)preferredMslHeight=ForecastWindProvider.altitudeFeet;applyAltitudeWeather()}
     }
     function showRunwayTab() { openSection(2) }
@@ -284,8 +284,15 @@ Page {
         if(key==="cruiseHeight")persistPreferences()
     }
     function invalidateAltitude() { clearMarkers() }
-    onRouteDataChanged: if(initialized && !restoring) {
+    readonly property string routePlanningIdentity: {
+        const points=Navigator.flightRoute.waypoints
+        let identity=[]
+        for(let wp of points)identity.push([wp.type,wp.ICAOCode,wp.shortName,wp.coordinate.latitude,wp.coordinate.longitude])
+        return JSON.stringify(identity)
+    }
+    onRoutePlanningIdentityChanged: if(initialized && !restoring) {
         resetRouteConditions()
+        applyRunwayData()
         notice=qsTr("Route geändert. Wetter, Pistenbedingungen und Beladung erneut prüfen.")
     }
     function verticalText(){
@@ -313,6 +320,7 @@ Page {
     }
 
     property int runwayStage: 0
+    property bool runwayDetailsExpanded: false
     property string runwayModel: Runway.defaultModel(activeProfile.name)
     property var runwayInputs: [Runway.blank(),Runway.blank(),Runway.blank()]
     readonly property var runwayStages: ["takeoff","landing","alternate"]
@@ -326,70 +334,82 @@ Page {
         {key:"gust",label:qsTr("Böen (kt, ohne Böen gleiche Stärke)")},
         {key:"slope",label:qsTr("Pistengefälle (%, 0 wenn eben)")}
     ]
-    readonly property var routeAirfield: {
+    property var alternateWaypoint: null
+    property int weatherTick: 0
+    function airfieldForStage(index) {
         const points=Navigator.flightRoute.waypoints
-        if(runwayStage===2 || points.length<2) return null
-        const wp=points[runwayStage===0?0:points.length-1]
+        if(index===2)return alternateWaypoint
+        if(points.length<2)return null
+        const wp=points[index===0?0:points.length-1]
         return wp.type==="AD" ? wp : null
     }
-    function weatherAt(wp) {
-        try {
-            if(!wp||!wp.coordinate.isValid)return null
-            const reports=WeatherDataProvider.METARs,now=Date.now()
-            let best=null
-            for(let key of Object.keys(reports)){
-                const report=reports[key]
-                if(!report||!report.isValid||!report.coordinate.isValid)continue
-                const observed=new Date(report.observationTime).getTime(),expires=new Date(report.expiration).getTime()
-                if(!Number.isFinite(observed)||!Number.isFinite(expires)||observed>now||expires<=now)continue
-                const qnh=report.QNH.toHPa(),dist=wp.coordinate.distanceTo(report.coordinate)
-                if(!Number.isFinite(qnh)||qnh<800||qnh>1100||!Number.isFinite(dist))continue
-                const exact=wp.ICAOCode&&report.ICAOCode===wp.ICAOCode
-                if(!best||exact||(!best.exact&&dist<best.distance)){
-                    best=Object.assign(Planning.metarFields(report.rawText),{qnh:qnh,raw:report.rawText,station:report.ICAOCode,
-                        time:new Date(observed).toISOString(),distance:dist,exact:!!exact})
-                    if(exact)break
-                }
-            }
-            return best
-        }catch(e){return null}
+    function airfieldIdentity(wp) {
+        if(!wp||!wp.coordinate.isValid)return null
+        const c=wp.coordinate
+        return {key:JSON.stringify([wp.ICAOCode,wp.shortName,c.latitude,c.longitude]),
+            name:wp.shortName,elevation:c.altitude}
     }
-    function runwayMetar(){return weatherAt(routeAirfield)}
-    readonly property var runwayWeather: runwayMetar()
-    readonly property var publishedRunways: routeAirfield?Planning.declaredRunways(routeAirfield.tabularDescription):[]
+    readonly property var routeAirfield: airfieldForStage(runwayStage)
+    function weatherAt(wp) {
+        if(!wp||!wp.coordinate.isValid)return null
+        // Native provider handles QMap iteration, expiry and station selection.
+        const m=WeatherDataProvider.planningMetar(wp)
+        if(!m||!m.station)return null
+        return Object.assign(Planning.metarFields(m.raw),m)
+    }
+    function runwayMetar(){return weatherAt(airfieldForStage(runwayStage))}
+    readonly property var runwayWeather: {
+        const tick=weatherTick, downloading=WeatherDataProvider.downloading
+        return runwayMetar()
+    }
+    readonly property var publishedRunways: routeAirfield?Planning.runwayChoices(routeAirfield.tabularDescription):[]
     function applyRunwayData(){
-        if(!routeAirfield)return
-        let a=Planning.copy(runwayInputs),r=a[runwayStage]
-        if(!r.airport){
-            r.airport=routeAirfield.shortName
-            if(Number.isFinite(routeAirfield.coordinate.altitude))r.elevation=routeAirfield.coordinate.altitude
+        if(!initialized||restoring)return
+        let a=Planning.copy(runwayInputs)
+        for(let stage=0;stage<3;stage++){
+            const wp=airfieldForStage(stage)
+            let r=Runway.syncAirfield(a[stage],airfieldIdentity(wp))
+            if(wp){
+                const distances=Planning.runwayChoices(wp.tabularDescription)
+                if(!r.runwayId&&distances.length===1)
+                    r=Runway.selectAirfieldRunway(r,distances[0])
+                r=Runway.syncWeather(r,weatherAt(wp))
+            }
+            const mass=runwayMass(stage);r.calculationMass=Number.isFinite(mass)?mass:null
+            a[stage]=r
         }
-        if(publishedRunways.length===1){
-            const d=publishedRunways[0]
-            if(r.tora===""&&d.tora)r.tora=d.tora
-            if(r.toda===""&&d.toda)r.toda=d.toda
-            if(r.lda===""&&d.lda)r.lda=d.lda
-        }
-        const m=runwayWeather
-        if(m&&r.qnh===""){r.qnh=m.qnh;r.height=""}
-        if(r.height===""){const h=Runway.pressureAltitude(Runway.number(r.elevation),Runway.number(r.qnh));if(Number.isFinite(h))r.height=h}
-        if(m&&m.exact){
-            if(r.temp===""&&Number.isFinite(m.temp))r.temp=m.temp
-            if(r.wind===""&&Number.isFinite(m.wind)){r.wind=m.wind;r.gust=m.gust;r.windFrom=m.windFrom}
-        }
-        r.confirmed=false
-        runwayInputs=a
+        // Never set the inputs again if the observation and identity are unchanged.
+        if(JSON.stringify(a)!==JSON.stringify(runwayInputs))runwayInputs=a
     }
     function chooseDeclaredRunway(index) {
-        const d=publishedRunways[index]
-        if(!d)return
-        let a=Planning.copy(runwayInputs),r=a[runwayStage]
-        r.airport=routeAirfield.shortName+" RWY "+d.id
-        r.tora=d.tora||"";r.toda=d.toda||"";r.lda=d.lda||"";r.runway="";r.roll="";r.total="";r.source=""
-        r.confirmed=false
+        const stage=runwayStage,wp=airfieldForStage(stage)
+        if(!wp)return
+        const rows=Planning.runwayChoices(wp.tabularDescription)
+        let a=Planning.copy(runwayInputs)
+        a[stage]=Runway.selectAirfieldRunway(Runway.syncAirfield(a[stage],airfieldIdentity(wp)),rows[index]||null)
         runwayInputs=a
     }
-    onRunwayStageChanged: if(initialized&&!restoring)applyRunwayData()
+    function selectAlternate(wp){
+        alternateWaypoint=wp?wp.copy():null
+        applyRunwayData()
+        if(alternateWaypoint)WeatherDataProvider.requestPlanningWeather(alternateWaypoint)
+    }
+    function refreshPlanningWeather(){
+        applyRunwayData()
+        for(let stage=0;stage<3;stage++){
+            const wp=airfieldForStage(stage)
+            if(wp)WeatherDataProvider.requestPlanningWeather(wp)
+        }
+    }
+    Timer {
+        interval:15000; repeat:true; running:page.visible
+        onTriggered:{page.weatherTick++;page.applyRunwayData()}
+    }
+    Connections {
+        target:WeatherDataProvider
+        function onDownloadingChanged(){page.weatherTick++;page.applyRunwayData()}
+    }
+    onRunwayStageChanged: if(initialized&&!restoring){runwayDetailsExpanded=false;applyRunwayData()}
     onRunwayWeatherChanged: if(initialized&&!restoring&&section===2)applyRunwayData()
     function runwayMass(index) {
         const m=calculation.mass
@@ -410,22 +430,35 @@ Page {
     }
     function editRunway(key,value) {
         const a=Planning.copy(runwayInputs)
-        a[runwayStage][key]=value
+        if(key==="runwayId"){a[runwayStage]=Runway.selectAirfieldRunway(a[runwayStage],{id:value})}
+        else a[runwayStage][key]=value
         if(key==="qnh"||key==="elevation"){const r=a[runwayStage],h=Runway.pressureAltitude(Runway.number(r.elevation),Runway.number(r.qnh));r.height=Number.isFinite(h)?h:""}
-        if(key!=="confirmed")a[runwayStage].confirmed=false
+        if(key!=="confirmed"){
+            a[runwayStage].confirmed=false
+            if(["manualMass","qnh","elevation","height","temp","runway","windFrom","wind","gust","surface","slope","grassPct"].includes(key)){
+                a[runwayStage].roll="";a[runwayStage].total="";a[runwayStage].source=""
+            }
+        }
         runwayInputs=a
         if(key==="safety")persistPreferences()
     }
-    function invalidateRunway() {
+    function invalidateRunway(force) {
         const a=Planning.copy(runwayInputs)
-        for(let x of a)x.confirmed=false
-        runwayInputs=a
+        for(let k=0;k<a.length;k++){
+            const mass=runwayMass(k), newMass=Number.isFinite(mass)?mass:null
+            if(force||a[k].calculationMass!==newMass){
+                a[k].calculationMass=newMass
+                a[k].confirmed=false;a[k].roll="";a[k].total="";a[k].source=""
+            }
+        }
+        if(JSON.stringify(a)!==JSON.stringify(runwayInputs))runwayInputs=a
     }
-    onCalculationChanged: if(initialized && !restoring) invalidateRunway()
+    onCalculationChanged: if(initialized && !restoring) invalidateRunway(false)
     onActiveProfileChanged: if(initialized && !restoring) {
         // The old record was stored on each explicit edit. Never copy its fuel
         // or approval into a different aircraft while bindings are changing.
         applyRemembered()
+        applyRunwayData()
         notice=qsTr("Luftfahrzeug gewechselt. Übernommene Eingaben und Bedingungen erneut prüfen.")
     }
     function runwayText(r) {
@@ -478,6 +511,8 @@ Page {
         applyRemembered()
         initialized = true
         section = Math.max(0, Math.min(3, initialTab))
+        applyRunwayData()
+        if(section===2)refreshPlanningWeather()
         // Legacy fields are retired only after the new local record is written.
         if(!saved.rememberedJson.length)persistPreferences()
     }
@@ -539,6 +574,7 @@ Page {
     function resetSection(kind) {
         if(kind==="all") {
             remembered=Planning.blankRemembered()
+            alternateWaypoint=null
             ForecastWindProvider.planningWindMode="none";ForecastWindProvider.planningLegAltitudes=({});ForecastWindProvider.planningDepartureEpoch=0
             applyRemembered()
             reusedInputs=false
@@ -568,6 +604,7 @@ Page {
             let a=Planning.copy(runwayInputs)
             a[runwayStage]=Runway.blank()
             runwayInputs=a
+            applyRunwayData()
             persistPreferences()
             notice=qsTr("Pisteneingaben für diesen Abschnitt zurückgesetzt.")
         }
@@ -637,7 +674,7 @@ Page {
         }
         t += "\nSTART / LANDUNG (Entwurf) – " + Runway.names[Runway.types.indexOf(runwayModel)]+"\n"
         for(let k=0;k<runwayStages.length;k++) {
-            t += ["Start","Ziel","Ausweichplatz"][k]+": "+runwayInputs[k].airport+"\n"
+            t += ["Start","Ziel","Ausweichplatz"][k]+": "+runwayInputs[k].airport+" "+runwayInputs[k].runwayId+"\n"
             for(let key of ["manualMass","elevation","qnh","height","temp","runway","windFrom","wind","gust","surface","slope","grassPct","safety","tora","toda","lda","manual","roll","total","source","confirmed"])
                 if(runwayInputs[k][key]!=="")t+=key+": "+runwayInputs[k][key]+"\n"
             t+=runwayText(runwayResults[k])+"\n"
@@ -707,6 +744,38 @@ Page {
         {key:"final",label:qsTr("Nach Ausweichflug/Zuschlag")},
         {key:"emptyFuel",label:qsTr("Ohne ausfliegbaren Kraftstoff")}
     ]
+
+    Dialog {
+        id:alternateSearch
+        title:qsTr("Ausweichflugplatz auswählen")
+        modal:true
+        parent:Overlay.overlay
+        anchors.centerIn:parent
+        width:Math.min(page.width-24,520)
+        height:Math.min(page.height*.85,600)
+        standardButtons:Dialog.Cancel
+        onOpened:{alternateFilter.clear();alternateFilter.forceActiveFocus()}
+        ColumnLayout {
+            anchors.fill:parent
+            FilterField { id:alternateFilter; Layout.fillWidth:true; inputMethodHints:Qt.ImhNoPredictiveText }
+            ListView {
+                id:alternateList
+                Layout.fillWidth:true;Layout.fillHeight:true;clip:true
+                model:NameFilterProxyModel {
+                    sourceModel:WaypointSearchModel {}
+                    filterRoleName:"searchKey"; filterRoleIsSimplified:true; filter:alternateFilter.filter
+                }
+                delegate:ItemDelegate {
+                    required property waypoint waypoint
+                    width:alternateList.width
+                    visible:waypoint.type==="AD"
+                    height:visible?implicitHeight:0
+                    text:waypoint.shortName+" · "+waypoint.extendedName
+                    onClicked:{page.selectAlternate(waypoint);alternateSearch.close()}
+                }
+            }
+        }
+    }
 
     component NumericInput: RowLayout {
         id: field
@@ -1107,59 +1176,61 @@ Page {
                     }
                     Canvas {
                         id: cgChart
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 280
-                        visible: page.calculation.cg !== null && page.calculation.mass !== null
-                        readonly property var chartData: page.calculation
-                        onChartDataChanged: requestPaint()
-                        onWidthChanged: requestPaint()
-                        onHeightChanged: requestPaint()
+                        Layout.fillWidth:true
+                        Layout.preferredHeight:300
+                        visible:chartGeometry!==null
+                        readonly property var chartGeometry:Planning.cgChartGeometry(page.calculation,page.massRows.map(d=>d.key))
+                        property bool rendered:false
+                        property bool paintFailed:false
+                        function repaint(){rendered=false;paintFailed=false;if(available&&visible)requestPaint()}
+                        onChartGeometryChanged:repaint()
+                        onAvailableChanged:repaint()
+                        onVisibleChanged:repaint()
+                        onWidthChanged:repaint()
+                        onHeightChanged:repaint()
+                        Component.onCompleted:repaint()
                         onPaint: {
-                            let ctx=getContext("2d"); ctx.reset(); ctx.clearRect(0,0,width,height)
-                            if (!chartData.cg || !chartData.mass || width<100) return
-                            let e=chartData.cg, points=page.massRows.map((d,k)=>({point:chartData.mass[d.key],index:k+1})).filter(d=>d.point && Number.isFinite(d.point.cg))
-                            let xs=e.envelope.flatMap(row=>[row.front,row.aft]).concat(points.map(d=>d.point.cg))
-                            let ys=e.envelope.map(row=>row.mass).concat(points.map(d=>d.point.mass))
-                            let xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys),ymax=Math.max(...ys)
-                            let dx=Math.max(0.01,xmax-xmin),dy=Math.max(1,ymax-ymin)
-                            xmin-=dx*0.15;xmax+=dx*0.15;ymin-=dy*0.15;ymax+=dy*0.15
-                            let x=v=>48+(width-70)*(v-xmin)/(xmax-xmin)
-                            let y=v=>height-42-(height-65)*(v-ymin)/(ymax-ymin)
-                            const ink=Material.theme===Material.Dark?"#e9f4f4":"#233637"
-                            ctx.strokeStyle=ink;ctx.fillStyle=ink;ctx.lineWidth=1;ctx.font="12px sans-serif"
-                            ctx.fillText("kg",8,15);ctx.fillText("Schwerpunkt (mm)",Math.max(50,width/2-55),height-4)
-                            for(let t=0;t<=4;t++){
-                                let vx=xmin+(xmax-xmin)*t/4,vy=ymin+(ymax-ymin)*t/4
-                                ctx.strokeStyle=Material.theme===Material.Dark?"#496061":"#dce6e5"
-                                ctx.beginPath();ctx.moveTo(x(vx),23);ctx.lineTo(x(vx),height-42);ctx.moveTo(48,y(vy));ctx.lineTo(width-22,y(vy));ctx.stroke()
-                                ctx.fillText((vx*1000).toFixed(0),x(vx)-12,height-25)
-                                ctx.fillText(vy.toFixed(0),4,y(vy)+4)
-                            }
-                            ctx.strokeStyle=ink;ctx.beginPath();ctx.moveTo(48,23);ctx.lineTo(48,height-42);ctx.lineTo(width-22,height-42);ctx.stroke()
-                            ctx.fillStyle="rgba(55,155,160,0.22)";ctx.strokeStyle="#36a9aa";ctx.lineWidth=2
-                            let poly=e.envelope.map(row=>[row.front,row.mass]).concat(e.envelope.slice().reverse().map(row=>[row.aft,row.mass]))
-                            ctx.beginPath();poly.forEach((p,k)=>{if(k===0)ctx.moveTo(x(p[0]),y(p[1]));else ctx.lineTo(x(p[0]),y(p[1]))});ctx.closePath();ctx.fill();ctx.stroke()
-                            ctx.strokeStyle=e.out?"#e47b42":"#387fce";ctx.lineWidth=2;ctx.beginPath()
-                            let first=true
-                            for(let k=1;k<e.trajectory.length;k++){
-                                let a=e.trajectory[k-1],b=e.trajectory[k]
-                                for(let j=0;j<=24;j++){
-                                    let f=j/24,m=a.mass+(b.mass-a.mass)*f,c=(a.moment+(b.moment-a.moment)*f)/m
-                                    if(first){ctx.moveTo(x(c),y(m));first=false}else ctx.lineTo(x(c),y(m))
+                            if(!chartGeometry||width<120||height<100)return
+                            try {
+                                const ctx=getContext("2d"), e=chartGeometry
+                                ctx.clearRect(0,0,width,height)
+                                const ink=Material.theme===Material.Dark?"#e9f4f4":"#233637"
+                                const grid=Material.theme===Material.Dark?"#496061":"#dce6e5"
+                                const x=v=>48+(width-70)*(v-e.xmin)/(e.xmax-e.xmin)
+                                const y=v=>height-42-(height-65)*(v-e.ymin)/(e.ymax-e.ymin)
+                                ctx.font="12px sans-serif";ctx.lineWidth=1;ctx.fillStyle=ink
+                                ctx.fillText("kg",8,15);ctx.fillText("Schwerpunkt (mm)",Math.max(50,width/2-55),height-4)
+                                for(let t=0;t<=4;t++){
+                                    const vx=e.xmin+(e.xmax-e.xmin)*t/4,vy=e.ymin+(e.ymax-e.ymin)*t/4
+                                    ctx.strokeStyle=grid;ctx.beginPath();ctx.moveTo(x(vx),23);ctx.lineTo(x(vx),height-42);ctx.moveTo(48,y(vy));ctx.lineTo(width-22,y(vy));ctx.stroke()
+                                    ctx.fillText((vx*1000).toFixed(0),x(vx)-12,height-25);ctx.fillText(vy.toFixed(0),4,y(vy)+4)
                                 }
-                            }
-                            ctx.stroke()
-                            points.forEach(d=>{
-                                let p=d.point
-                                ctx.fillStyle=e.out?"#e47b42":"#387fce";ctx.beginPath();ctx.arc(x(p.cg),y(p.mass),4.5,0,Math.PI*2);ctx.fill()
-                            })
+                                ctx.strokeStyle=ink;ctx.beginPath();ctx.moveTo(48,23);ctx.lineTo(48,height-42);ctx.lineTo(width-22,height-42);ctx.stroke()
+                                ctx.fillStyle="rgba(55,155,160,0.22)";ctx.strokeStyle="#36a9aa";ctx.lineWidth=2;ctx.beginPath()
+                                for(let k=0;k<e.polygon.length;k++){const p=e.polygon[k];if(k===0)ctx.moveTo(x(p.cg),y(p.mass));else ctx.lineTo(x(p.cg),y(p.mass))}
+                                ctx.closePath();ctx.fill();ctx.stroke()
+                                ctx.strokeStyle=e.out?"#e47b42":"#387fce";ctx.lineWidth=2;ctx.beginPath()
+                                for(let k=0;k<e.trajectory.length;k++){const p=e.trajectory[k];if(k===0)ctx.moveTo(x(p.cg),y(p.mass));else ctx.lineTo(x(p.cg),y(p.mass))}
+                                ctx.stroke()
+                                const colors=["#65747a","#387fce","#198c80","#b77b13","#778088"]
+                                for(let k=0;k<e.points.length;k++){
+                                    const p=e.points[k];ctx.fillStyle=colors[p.index-1];ctx.beginPath();ctx.arc(x(p.cg),y(p.mass),4.5,0,Math.PI*2);ctx.fill()
+                                }
+                                rendered=true;paintFailed=false
+                            }catch(error){console.warn("CG chart rendering:",error);paintFailed=true;rendered=false}
                         }
                     }
+                    InfoPanel { visible:!!page.calculation.mass&&!cgChart.rendered; message:cgChart.paintFailed?qsTr("Schwerpunktdiagramm konnte nicht gezeichnet werden. Zahlenwerte prüfen."):!cgChart.chartGeometry?qsTr("Keine gültigen Schwerpunktgrenzen für das Diagramm."):qsTr("Schwerpunktdiagramm wird vorbereitet.") }
+                    RowLayout {
+                        visible:cgChart.rendered
+                        Layout.fillWidth:true
+                        Label { Layout.fillWidth:true; wrapMode:Text.Wrap; color:"#387fce"; text:qsTr("● Start") }
+                        Label { Layout.fillWidth:true; wrapMode:Text.Wrap; color:"#198c80"; text:qsTr("● Ziel") }
+                        Label { Layout.fillWidth:true; wrapMode:Text.Wrap; color:"#b77b13"; text:qsTr("● Ausweich") }
+                    }
                     Label {
-                        Layout.fillWidth: true
-                        visible: cgChart.visible
-                        text: (page.calculation.cg&&page.calculation.cg.out?qsTr("Tankentleerung überschreitet hinterlegte Grenzen."):qsTr("Tankentleerung innerhalb hinterlegter Grenzen."))+" "+qsTr("Fläche: Profilgrenzen · Linie: Kraftstoffverlauf. Keine amtliche Freigabe.")
-                        wrapMode: Text.Wrap
+                        Layout.fillWidth:true;visible:cgChart.rendered;wrapMode:Text.Wrap
+                        text:(page.calculation.cg&&page.calculation.cg.out?qsTr("Tankentleerung überschreitet hinterlegte Grenzen."):qsTr("Tankentleerung innerhalb hinterlegter Grenzen."))+" "+qsTr("Fläche: Profilgrenzen · Linie: Kraftstoffverlauf · Graue Punkte: vor Rollen/ohne Kraftstoff. Keine amtliche Freigabe.")
                     }
                     Button {
                         Layout.fillWidth: true
@@ -1234,38 +1305,62 @@ Page {
                         Layout.fillWidth: true
                         model: page.activeProfile.name==="D-TEST" ? Runway.names : [Runway.names[0]]
                         currentIndex: Runway.types.indexOf(page.runwayModel)
-                        onActivated: function(index) { page.runwayModel = Runway.types[index]; page.invalidateRunway() }
+                        onActivated: function(index) { page.runwayModel = Runway.types[index]; page.invalidateRunway(true) }
                     }
                     TabBar {
                         Layout.fillWidth: true
                         currentIndex: page.runwayStage
-                        onCurrentIndexChanged: if(currentIndex>=0 && currentIndex<3)page.runwayStage=currentIndex
-                        TabButton { text: qsTr("Start") }
-                        TabButton { text: qsTr("Ziel") }
-                        TabButton { text: qsTr("Ausweich") }
+                        onCurrentIndexChanged: if(currentIndex>=0 && currentIndex<3 && page.runwayStage!==currentIndex)page.runwayStage=currentIndex
+                        TabButton { text: qsTr("Start"); onClicked:page.runwayStage=0 }
+                        TabButton { text: qsTr("Ziel"); onClicked:page.runwayStage=1 }
+                        TabButton { text: qsTr("Ausweich"); onClicked:page.runwayStage=2 }
                     }
-                    TextField {
-                        Layout.fillWidth: true
-                        placeholderText: qsTr("Flugplatz / Piste")
-                        text: page.currentRunway.airport
-                        onTextEdited: page.editRunway("airport", text)
+                    Rectangle {
+                        Layout.fillWidth:true; implicitHeight:airportSummary.implicitHeight+24
+                        radius:12; color:page.softColor
+                        ColumnLayout {
+                            id:airportSummary
+                            anchors.left:parent.left;anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;anchors.margins:12
+                            Label { Layout.fillWidth:true; font.bold:true; wrapMode:Text.Wrap; text:page.routeAirfield?page.routeAirfield.shortName+(page.currentRunway.runwayId?" · RWY "+page.currentRunway.runwayId:""):qsTr("Kein Flugplatz ausgewählt") }
+                            Label { Layout.fillWidth:true; wrapMode:Text.Wrap; visible:!!page.routeAirfield; text:qsTr("Platzhöhe: %1 m MSL").arg(page.fmt(Runway.number(page.currentRunway.elevation),0)) }
+                        }
                     }
+                    RowLayout {
+                        visible:page.runwayStage===2
+                        Layout.fillWidth:true
+                        Button { Layout.fillWidth:true; text:qsTr("Ausweichplatz suchen"); onClicked:alternateSearch.open() }
+                        Button { visible:!!page.alternateWaypoint; text:qsTr("Entfernen"); onClicked:page.selectAlternate(null) }
+                    }
+                    Label { Layout.fillWidth:true; wrapMode:Text.Wrap; visible:!page.routeAirfield&&page.runwayStage!==2; text:qsTr("Erster bzw. letzter Routenpunkt muss ein Flugplatz sein.") }
                     ComboBox {
+                        id:declaredRunwayChoice
                         Layout.fillWidth:true; visible:page.publishedRunways.length>0
                         model:[qsTr("Pistenrichtung auswählen")].concat(page.publishedRunways.map(r=>r.id))
+                        currentIndex:Math.max(0,page.publishedRunways.findIndex(r=>r.id===page.currentRunway.runwayId)+1)
                         onActivated:index=>page.chooseDeclaredRunway(index-1)
                     }
-                    Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:page.publishedRunways.length?qsTr("Explizite veröffentlichte Strecken verfügbar. Piste auswählen."):qsTr("Keine eindeutig veröffentlichten TORA/TODA/LDA im lokalen Datensatz. Manuell ergänzen.") }
+                    Label { Layout.fillWidth:true; wrapMode:Text.Wrap; visible:!!page.routeAirfield
+                        text:page.publishedRunways.some(r=>r.tora||r.toda||r.lda)?qsTr("Veröffentlichte Strecken aus Kartendatensatz; AIP/NOTAM prüfen."):qsTr("Pistenstrecken TORA/TODA/LDA fehlen im lokalen Datensatz. Veröffentlichte Werte manuell ergänzen.") }
                     Button {
-                        Layout.fillWidth:true; text:qsTr("Flugplatz und Wetter übernehmen")
-                        enabled:page.routeAirfield!==null
-                        onClicked:{page.applyRunwayData();WeatherDataProvider.requestUpdate4Waypoint(page.routeAirfield)}
+                        Layout.fillWidth:true; text:WeatherDataProvider.downloading?qsTr("Wetter wird geladen…"):qsTr("Flugplatzwetter aktualisieren")
+                        enabled:!!page.routeAirfield&&!WeatherDataProvider.downloading
+                        onClicked:{const wp=page.airfieldForStage(page.runwayStage);if(wp)WeatherDataProvider.requestPlanningWeather(wp);page.applyRunwayData()}
                     }
                     InfoPanel {
-                        visible:!!page.runwayWeather
+                        visible:!!page.routeAirfield
                         message:page.runwayWeather?qsTr("%1 · %2 km · %3 UTC · QNH %4 hPa%5").arg(page.runwayWeather.station)
                             .arg(page.fmt(page.runwayWeather.distance/1000,1)).arg(page.runwayWeather.time.slice(0,16).replace("T"," "))
-                            .arg(page.runwayWeather.qnh).arg(page.runwayWeather.exact?"":qsTr(" · Fremdplatz: lokale Temperatur und Pistenwind prüfen.")):""
+                            .arg(page.runwayWeather.qnh).arg(page.runwayWeather.exact?"":qsTr(" · Fremdplatz: lokale Temperatur und Pistenwind prüfen.")):qsTr("Keine gültige METAR-Station im Umkreis von 150 km verfügbar.")
+                    }
+                    Label {
+                        visible:!!page.runwayWeather; Layout.fillWidth:true; wrapMode:Text.Wrap
+                        text:page.runwayWeather?qsTr("Stationswetter: %1 °C · Wind %2° / %3 kt (Böen %4 kt)").arg(page.fmt(page.runwayWeather.temp,0)).arg(page.fmt(page.runwayWeather.windFrom,0)).arg(page.fmt(page.runwayWeather.wind,0)).arg(page.fmt(page.runwayWeather.gust,0)):""
+                    }
+                    TextField {
+                        visible:!!page.routeAirfield&&page.publishedRunways.length===0
+                        Layout.fillWidth:true; placeholderText:qsTr("Pistenbezeichnung (manuell)")
+                        text:page.currentRunway.runwayId
+                        onTextEdited:page.editRunway("runwayId",text)
                     }
                     Label {
                         Layout.fillWidth: true
@@ -1280,14 +1375,15 @@ Page {
                     }
                     CheckBox {
                         Layout.fillWidth: true
-                        enabled: Runway.supportsAuto(page.runwayModel,page.runwayStages[page.runwayStage])
+                        visible: Runway.supportsAuto(page.runwayModel,page.runwayStages[page.runwayStage])
                         text: qsTr("Handbuchwerte manuell eingeben")
                         checked: page.currentRunway.manual || !Runway.supportsAuto(page.runwayModel,page.runwayStages[page.runwayStage])
                         onToggled: page.editRunway("manual",checked)
                     }
+                    Button { visible:!!page.routeAirfield; Layout.fillWidth:true; text:page.runwayDetailsExpanded?qsTr("Wetter- und Pistendetails ausblenden"):qsTr("Wetter- und Pistendetails bearbeiten"); onClicked:page.runwayDetailsExpanded=!page.runwayDetailsExpanded }
                     ColumnLayout {
-                        Layout.fillWidth: true
-                        visible: !!page.activeProfile.runwayTableJson || (!page.currentRunway.manual && Runway.supportsAuto(page.runwayModel,page.runwayStages[page.runwayStage]))
+                        Layout.fillWidth:true
+                        visible:!!page.routeAirfield&&page.runwayDetailsExpanded
                         Label {
                             Layout.fillWidth: true
                             text: qsTr("Druckhöhe in Metern (nicht Dichtehöhe). Wetterdaten für diese Piste manuell prüfen.")
@@ -1404,7 +1500,7 @@ Page {
                     }
                     CheckBox {
                         Layout.fillWidth: true
-                        text: qsTr("Masse, Muster, AFM/STC, aktuelle Pisten-, Wetter- und Betriebsbedingungen geprüft")
+                        text: qsTr("Bedingungen und Handbuchwerte geprüft")
                         enabled: page.runwayMassReviewed
                         checked: page.currentRunway.confirmed
                         onToggled: page.editRunway("confirmed",checked)
@@ -1431,7 +1527,7 @@ Page {
                     NumericInput { caption:qsTr("Gemeinsame Höhe (ft MSL)"); currentValue:page.preferredMslHeight; onEdited:v=>page.setPreferredHeight(v) }
                     Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("Übersicht: Planungsdruckhöhe wird aus verfügbarer QNH berechnet. Abschnittshöhen gelten jeweils ab Wegpunkt.") }
                     Repeater {
-                        model:page.routeData
+                        model:page.routeData.length>1?page.routeData:[]
                         delegate:NumericInput {
                             required property int index
                             required property var modelData
@@ -1456,7 +1552,7 @@ Page {
                             onEdited:v=>{let next=Object.assign({},page.sectionTemperatures);next[index]=v;page.sectionTemperatures=next}
                         }
                     }
-                    Button { Layout.fillWidth:true; text:qsTr("Gleiche Höhe für alle Abschnitte"); onClicked:{ForecastWindProvider.planningLegAltitudes=({});page.sectionTemperatures=({})} }
+                    Button { visible:page.routeData.length>1; Layout.fillWidth:true; text:qsTr("Gleiche Höhe für alle Abschnitte"); onClicked:{ForecastWindProvider.planningLegAltitudes=({});page.sectionTemperatures=({})} }
                     Button { Layout.fillWidth:true; text:qsTr("Flugplatz- und Wetterdaten übernehmen"); onClicked:page.applyAltitudeWeather() }
                     CheckBox { Layout.fillWidth:true; text:qsTr("Höhenleistungsmodell verwenden"); checked:page.altitudeEnabled; onClicked:page.altitudeEnabled=checked }
                     Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:page.altitudeInput.source?qsTr("Leistungsdaten: %1").arg(page.altitudeInput.source):qsTr("Höhenabhängige Handbuchdaten fehlen im Luftfahrzeugprofil. Basis-Reiseflugwerte sind weiterhin verfügbar.") }
@@ -1478,7 +1574,7 @@ Page {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
-                        text: page.sharedVertical&&page.verticalResult?page.verticalText():page.altitudeText()
+                        text: !page.altitudeEnabled?qsTr("Basis-Reiseflugmodell aktiv. Flugzeit und Verbrauch werden ohne Höhenleistungsmodell geschätzt."):page.sharedVertical&&page.verticalResult?page.verticalText():page.altitudeText()
                     }
 
                     Button { Layout.fillWidth:true; text:qsTr("Bereich zurücksetzen"); onClicked:page.askReset("altitude") }

@@ -1,6 +1,5 @@
 /***************************************************************************
  *   Copyright (C) 2019-2025 by Stefan Kebekus                             *
- *   stefan.kebekus@gmail.com                                              *
  *                                                                         *
  *   This program is free software; you can redistribute it and/or modify  *
  *   it under the terms of the GNU General Public License as published by  *
@@ -23,6 +22,7 @@
 #include <QGeoRectangle>
 #include <QProperty>
 #include <QTimer>
+#include <QVariantMap>
 
 #include "GlobalObject.h"
 #include "geomaps/Waypoint.h"
@@ -215,6 +215,10 @@ public:
      * @param wp Waypoint
      */
     Q_INVOKABLE void requestUpdate4Waypoint(const GeoMaps::Waypoint& wp);
+
+    // Explicit planning request also supports airfields without an ICAO METAR station.
+    Q_INVOKABLE void requestPlanningWeather(const GeoMaps::Waypoint& wp);
+    Q_INVOKABLE QVariantMap planningMetar(const GeoMaps::Waypoint& wp) const;
 
 signals:
     /*! \brief Notifier signal */

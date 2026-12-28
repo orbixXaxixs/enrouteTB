@@ -1,6 +1,5 @@
 /***************************************************************************
  *   Copyright (C) 2020-2025 by Stefan Kebekus                             *
- *   stefan.kebekus@gmail.com                                              *
  *                                                                         *
  *   This program is free software; you can redistribute it and/or modify  *
  *   it under the terms of the GNU General Public License as published by  *
@@ -23,6 +22,7 @@
 #include <QLockFile>
 #include <QNetworkReply>
 #include <utility>
+#include <limits>
 
 #include "sunset.h"
 
@@ -556,6 +556,51 @@ void Weather::WeatherDataProvider::requestUpdate4Waypoint(const GeoMaps::Waypoin
         return;
     }
     startDownload(QGeoRectangle(wp.coordinate(), 2, 2));
+}
+
+
+void Weather::WeatherDataProvider::requestPlanningWeather(const GeoMaps::Waypoint& wp)
+{
+    if (!wp.coordinate().isValid() || wp.type() != u"AD")
+        return;
+    startDownload(QGeoRectangle(wp.coordinate(), 2, 2));
+}
+
+
+QVariantMap Weather::WeatherDataProvider::planningMetar(const GeoMaps::Waypoint& wp) const
+{
+    if (!wp.coordinate().isValid())
+        return {};
+    const auto now = QDateTime::currentDateTimeUtc();
+    const auto reports = m_METARs.value();
+    QVariantMap best;
+    double bestDistance = std::numeric_limits<double>::infinity();
+    bool bestExact = false;
+    for (auto it = reports.cbegin(); it != reports.cend(); ++it) {
+        const auto& report = it.value();
+        if (!report.isValid() || !report.coordinate().isValid() ||
+            !report.observationTime().isValid() || !report.expiration().isValid() ||
+            report.observationTime() > now || report.expiration() <= now)
+            continue;
+        const double qnh = report.QNH().toHPa();
+        const double distance = wp.coordinate().distanceTo(report.coordinate());
+        const bool exact = !wp.ICAOCode().isEmpty() && wp.ICAOCode() == report.ICAOCode();
+        if (!qIsFinite(qnh) || qnh < 800 || qnh > 1100 || !qIsFinite(distance) ||
+            (!exact && distance > 150000))
+            continue;
+        if (bestExact && !exact)
+            continue;
+        if (!exact && distance >= bestDistance)
+            continue;
+        bestDistance = distance;
+        bestExact = exact;
+        best = {{u"raw"_s, report.rawText()}, {u"station"_s, report.ICAOCode()},
+                {u"time"_s, report.observationTime().toUTC().toString(Qt::ISODate)},
+                {u"distance"_s, distance}, {u"qnh"_s, qnh}, {u"exact"_s, exact}};
+        if (exact)
+            break;
+    }
+    return best;
 }
 
 

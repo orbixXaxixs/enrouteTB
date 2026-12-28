@@ -435,21 +435,38 @@ function parseEnvelope(raw) {
     }catch(e){return null}
 }
 // Read explicit declared distances only, never infer from runway length.
-function declaredRunways(description) {
-    var rows=[], current=null
+function runwayChoices(description) {
+    var rows=[], byId={}
+    function get(id){
+        id=id.toUpperCase()
+        if(!byId[id]){byId[id]={id:id};rows.push(byId[id])}
+        return byId[id]
+    }
     for(var raw of description||[]){
         if(!/^RWY\s/i.test(raw))continue
+        var current=null
         for(var line of raw.replace(/^RWY\s+/i,"").split(/<br\s*\/?\s*>|\n|;/i)){
             var id=line.match(/^\s*(?:RWY\s*)?(0[1-9]|[12][0-9]|3[0-6])([LCR]?)\b/i)
-            if(id){current={id:(id[1]+id[2]).toUpperCase()};rows.push(current)}
+            if(id){
+                current=get(id[1]+id[2])
+                var pair=line.slice(id[0].length).match(/^\s*[/–-]\s*(0[1-9]|[12][0-9]|3[0-6])([LCR]?)\b/i)
+                if(pair){get(pair[1]+pair[2]);current=null} // shared physical row: no per-direction declared distances
+            }
             if(!current)continue
             for(var key of ["TORA","TODA","LDA"]){
                 var match=line.match(new RegExp("\\b"+key+"\\s*[:=]?\\s*(\\d{1,5})\\s*m\\b","i"))
-                if(match&&Number(match[1])>0)current[key.toLowerCase()]=Number(match[1])
+                if(match&&Number(match[1])>0){
+                    var field=key.toLowerCase(), value=Number(match[1])
+                    if(current[field]===undefined)current[field]=value
+                    else if(current[field]!==value)current[field]=null
+                }
             }
         }
     }
-    return rows.filter(r=>r.tora||r.toda||r.lda)
+    return rows
+}
+function declaredRunways(description) {
+    return runwayChoices(description).filter(r=>r.tora||r.toda||r.lda)
 }
 function metarFields(raw){
     var t=String(raw||"").match(/(?:^|\s)(M?\d{2})\/(?:M?\d{2}|\/\/)(?=\s|$)/)
@@ -491,4 +508,36 @@ function aircraftPreferenceKey(p) {
         if(k==="confirmed")break
     }
     return JSON.stringify(legacy)
+}
+
+// Prepared chart geometry in plain ECMAScript, no flatMap/QML-specific math.
+function cgChartGeometry(result, keys) {
+    if(!result||!result.cg||!result.mass)return null
+    var env=result.cg.envelope, points=[], trajectory=[], xs=[], ys=[], poly=[]
+    if(!Array.isArray(env)||env.length<2)return null
+    for(var j=0;j<env.length;j++){
+        var row=env[j]
+        if(![row.mass,row.front,row.aft].every(Number.isFinite))return null
+        xs.push(row.front,row.aft);ys.push(row.mass);poly.push({cg:row.front,mass:row.mass})
+    }
+    for(var j=env.length-1;j>=0;j--)poly.push({cg:env[j].aft,mass:env[j].mass})
+    for(var j=0;j<keys.length;j++){
+        var p=result.mass[keys[j]]
+        if(p&&Number.isFinite(p.cg)&&positive(p.mass)){
+            xs.push(p.cg);ys.push(p.mass);points.push({cg:p.cg,mass:p.mass,index:j+1})
+        }
+    }
+    var tr=result.cg.trajectory||[]
+    for(var k=1;k<tr.length;k++){
+        var a=tr[k-1],b=tr[k]
+        for(var j=0;j<=24;j++){
+            var f=j/24,m=a.mass+(b.mass-a.mass)*f,c=(a.moment+(b.moment-a.moment)*f)/m
+            if(!positive(m)||!Number.isFinite(c))return null
+            xs.push(c);ys.push(m);trajectory.push({cg:c,mass:m})
+        }
+    }
+    var x0=Math.min.apply(null,xs),x1=Math.max.apply(null,xs),y0=Math.min.apply(null,ys),y1=Math.max.apply(null,ys)
+    var dx=Math.max(.01,x1-x0),dy=Math.max(1,y1-y0)
+    return {xmin:x0-dx*.15,xmax:x1+dx*.15,ymin:y0-dy*.15,ymax:y1+dy*.15,
+        polygon:poly,points:points,trajectory:trajectory,out:result.cg.out}
 }
