@@ -136,9 +136,10 @@ Page {
             prepared.push({name:entry.libraryName,aircraft:aircraft})
         }
         pendingAircraft=prepared
+        activateImported.checked=prepared.length===1
         importAircraftDialog.open()
     }
-    function storeImportedAircraft() {
+    function storeImportedAircraft(activate) {
         let count=0
         for(let entry of pendingAircraft) {
             let error=Librarian.saveAircraftCopy(entry.aircraft,entry.name)
@@ -149,8 +150,13 @@ Page {
             }
             count++
         }
+        // Change the active aircraft only after all requested files were saved.
+        // Leave the previous aircraft active if the user opted out or imported a library.
+        const active=activate&&pendingAircraft.length===1?pendingAircraft[0].aircraft:null
+        if(active)Navigator.aircraft=active
         pendingAircraft=[]
-        planningNotice=qsTr("%1 Luftfahrzeuge in Bibliothek übernommen. Gleichnamige vorhandene Daten bleiben erhalten; bitte das gewünschte Flugzeug laden.").arg(count)
+        planningNotice=active?qsTr("Flugzeug importiert und aktiviert: %1. Profildaten prüfen.").arg(Navigator.aircraft.name):
+            qsTr("%1 Luftfahrzeuge gespeichert. Aktives Flugzeug unverändert; gewünschtes Flugzeug in der Bibliothek laden.").arg(count)
     }
     function exportLibrary() {
         let document=Librarian.aircraftLibraryDocument()
@@ -1349,7 +1355,18 @@ Page {
             Label {
                 Layout.fillWidth: true
                 wrapMode: Text.Wrap
-                text: qsTr("Die Daten werden in die Bibliothek kopiert. Vorhandene Einträge und das aktive Luftfahrzeug bleiben unverändert. Importierte Flugplanungsdaten sind ungeprüft.")
+                text: qsTr("Die Daten werden in die Bibliothek kopiert. Gespeicherte Einträge bleiben erhalten. Importierte Flugplanungsdaten sind ungeprüft.")
+            }
+            CheckBox {
+                id: activateImported
+                Layout.fillWidth: true
+                visible: aircraftPage.pendingAircraft.length===1
+                text: qsTr("Importiertes Flugzeug sofort aktivieren")
+            }
+            Label {
+                Layout.fillWidth:true; wrapMode:Text.Wrap
+                visible:activateImported.visible&&activateImported.checked
+                text:qsTr("Das bisher aktive Flugzeug wird ersetzt. Nicht gespeicherte Änderungen gehen verloren.")
             }
             ScrollView {
                 id: previewScroll
@@ -1366,7 +1383,7 @@ Page {
                 }
             }
         }
-        onAccepted: aircraftPage.storeImportedAircraft()
+        onAccepted: aircraftPage.storeImportedAircraft(activateImported.checked)
         onRejected: aircraftPage.pendingAircraft=[]
     }
 

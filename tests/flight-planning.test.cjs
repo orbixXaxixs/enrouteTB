@@ -475,3 +475,13 @@ test('table availability, hypothetical baseline and documented roll-only correct
     assert.equal(P.tableReference(raw,'takeoff',{...c,head:-1}).match,null);
     assert.ok(Number.isNaN(P.grassRollReference(grass.baseline,'')));
 });
+
+test('handbook source rows remain visible with no flight inputs, never a calculated match',()=>{
+    const row={stage:'takeoff',mass:800,height:0,temp:10,head:0,surface:1,slope:0,roll:123,total:234,source:'Synthetic test',reference:true};
+    const raw=JSON.stringify([row,{...row,stage:'landing'}]);
+    const missing=P.tableReference(raw,'takeoff',{mass:NaN,height:NaN,temp:NaN,head:NaN,slope:NaN,surface:0});
+    assert.equal(missing.available,true);assert.equal(missing.rows.length,1);
+    assert.equal(missing.rows[0].roll,123);assert.equal(missing.match,null);assert.equal(missing.baseline,null);
+    assert.equal(P.runwayReferenceRows(raw,'alternate').length,1);
+    assert.equal(P.runwayReferenceRows('invalid','takeoff').length,0);
+});

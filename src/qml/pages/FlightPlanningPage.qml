@@ -112,7 +112,7 @@ Page {
         if(enabled&&planningCurve)Object.assign(a,planningCurve,{confirmed:true})
         usePlanningCurve=enabled&&!!planningCurve
         altitudeInput=a
-        altitudeEnabled=usePlanningCurve||altitudeEnabled
+        altitudeEnabled=usePlanningCurve
         applyAltitudeWeather()
     }
     function applyProfilePlanningDefaults() {
@@ -384,6 +384,7 @@ Page {
 
     property int runwayStage: 0
     property bool runwayDetailsExpanded: false
+    property bool runwayTableExpanded: false
     property string runwayModel: Runway.defaultModel(activeProfile.name)
     property var runwayInputs: [Runway.blank(),Runway.blank(),Runway.blank()]
     readonly property var runwayStages: ["takeoff","landing","alternate"]
@@ -493,7 +494,7 @@ Page {
         target:WeatherDataProvider
         function onDownloadingChanged(){page.weatherTick++;page.applyRunwayData()}
     }
-    onRunwayStageChanged: if(initialized&&!restoring){runwayNotice="";runwayDetailsExpanded=false;applyRunwayData()}
+    onRunwayStageChanged: if(initialized&&!restoring){runwayNotice="";runwayDetailsExpanded=false;runwayTableExpanded=false;applyRunwayData()}
     onRunwayWeatherChanged: if(initialized&&!restoring&&section===2)applyRunwayData()
     function runwayMass(index) {
         const m=calculation.mass
@@ -520,6 +521,13 @@ Page {
             {mass:mass,height:Runway.number(r.height),temp:Runway.number(r.temp),head:w?w.head:NaN,cross:w?w.cross:NaN,gustDifferent:!!w&&Runway.number(r.gust)!==Runway.number(r.wind),surface:Number(r.surface),slope:Runway.number(r.slope),referenceMass:Runway.number(activeProfile.maxTakeoff),minMass:Runway.number(activeProfile.empty)})
     }
     readonly property var tableReference: referenceFor(runwayStage)
+    // A source example is never passed to runwayEffectiveInput; only a match is.
+    readonly property var displayedRunwayReference: tableReference.match||tableReference.baseline||tableReference.rows[0]||null
+    function runwayReferenceConditions(row) {
+        return qsTr("%1 kg · Druckhöhe %2 m · %3 °C · Windkomponente %4 kt (+ Gegenwind) · %5 · Gefälle %6 %")
+            .arg(fmt(row.mass,0)).arg(fmt(row.height,0)).arg(fmt(row.temp,0)).arg(fmt(row.head,0))
+            .arg(row.surface===1?qsTr("Hartbelag"):qsTr("Gras")).arg(fmt(row.slope,1))
+    }
     function runwayEffectiveInput(index){
         const r=runwayInputs[index]
         if(runwayModel!=="manual"||r.profileAuto===false||r.roll!==""||r.total!==""||r.source!=="")return r
@@ -670,6 +678,7 @@ Page {
         verticalInput=Object.assign(Vertical.blank(),{climbTas:activeProfile.climbTas||"",descentTas:activeProfile.descentTas||""})
         resetLegWinds()
         runwayModel=Runway.defaultModel(activeProfile.name)
+        runwayTableExpanded=false
         runwayStage=0
         runwayInputs=restored.safety.map((v,k)=>Object.assign(Runway.blank(),{safety:v!==""?v:activeProfile.planSource?(k===0?activeProfile.planTakeoffSafety:activeProfile.planLandingSafety):""}))
         clearMarkers()
@@ -703,7 +712,7 @@ Page {
             persistPreferences()
             notice=qsTr("Flugplanungsdaten zurückgesetzt. Luftfahrzeugprofile und Route bleiben erhalten.")
         } else if(kind==="load") {
-            planData=Planning.resetPlanningSection(planData,"load")
+            planData=Planning.planningDefaults(activeProfile,Planning.resetPlanningSection(planData,"load"))
                 reusedInputs=false
             persistPreferences()
             notice=qsTr("Beladung, Kraftstoff und Reserven zurückgesetzt.")
@@ -726,7 +735,7 @@ Page {
             notice=qsTr("Höhenleistung und Höhenwind zurückgesetzt.")
         } else if(kind==="runway") {
             let a=Planning.copy(runwayInputs)
-            a[runwayStage]=Runway.blank()
+            a[runwayStage]=Object.assign(Runway.blank(),{safety:activeProfile.planSource?(runwayStage===0?activeProfile.planTakeoffSafety:activeProfile.planLandingSafety):""})
             runwayInputs=a
             applyRunwayData()
             persistPreferences()
@@ -829,15 +838,35 @@ Page {
         {key:"reserveMin",label:qsTr("Endreserve (min bei Reiseflugverbrauch)")}
     ]
     component PhaseInputs: ColumnLayout {
+        id:phasePanel
         Layout.fillWidth:true
         visible:!page.altitudeEnabled||page.baseCruiseFallback
-        NumericInput { caption:qsTr("Steigverbrauch für diesen Flug (l/h)"); currentValue:page.planData.climbFlow; onEdited:v=>page.setPlan("climbFlow",v) }
-        NumericInput { caption:qsTr("Sinkverbrauch für diesen Flug (l/h)"); currentValue:page.planData.descFlow; onEdited:v=>page.setPlan("descFlow",v) }
+        property bool expanded: false
+        Label {
+            Layout.fillWidth:true; wrapMode:Text.Wrap
+            text:qsTr("Zusatzzeiten / Verbrauch: Steigen %1 min · %2 l/h; Sinken %3 min · %4 l/h")
+                .arg(page.fmt(Planning.number(page.planData.climbMin),0))
+                .arg(page.fmt(Planning.number(page.planData.climbFlow===""?page.activeProfile.climb:page.planData.climbFlow),1))
+                .arg(page.fmt(Planning.number(page.planData.descMin),0))
+                .arg(page.fmt(Planning.number(page.planData.descFlow===""?page.activeProfile.descent:page.planData.descFlow),1))
+        }
+        Label { Layout.fillWidth:true; wrapMode:Text.Wrap; visible:!!page.activeProfile.planSource; text:qsTr("Profilvorschläge / manuelle Werte sind Planungsannahmen, keine bestätigten Handbuchleistungen.") }
         CheckBox { Layout.fillWidth:true; visible:page.planData.climbFlow!==""||page.planData.descFlow!==""
-            text:qsTr("Phasenwerte bestätigen (Schätzung)")
+            text:qsTr("Phasenwerte als Schätzung bestätigen")
             enabled:(page.planData.climbFlow===""||Planning.positive(Planning.number(page.planData.climbFlow)))&&(page.planData.descFlow===""||Planning.positive(Planning.number(page.planData.descFlow)))
             checked:page.planData.phaseConfirmed===true; onToggled:page.setPlan("phaseConfirmed",checked) }
-        Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("Leer = Handbuch-Profilwert. Vorschläge/Änderungen für diesen Flug prüfen.") }
+        Button { Layout.fillWidth:true; text:phasePanel.expanded?qsTr("Phasenwerte ausblenden"):qsTr("Phasenwerte bearbeiten"); onClicked:phasePanel.expanded=!phasePanel.expanded }
+        ColumnLayout {
+            Layout.fillWidth:true
+            visible:phasePanel.expanded
+            NumericInput { caption:qsTr("Zusatzzeit Steigen (min)"); currentValue:page.planData.climbMin; onEdited:v=>page.setPlan("climbMin",v) }
+            NumericInput { caption:qsTr("Zusatzzeit Sinken (min)"); currentValue:page.planData.descMin; onEdited:v=>page.setPlan("descMin",v) }
+            NumericInput { caption:qsTr("Steigverbrauch (l/h)"); currentValue:page.planData.climbFlow; onEdited:v=>page.setPlan("climbFlow",v) }
+            NumericInput { caption:qsTr("Sinkverbrauch (l/h)"); currentValue:page.planData.descFlow; onEdited:v=>page.setPlan("descFlow",v) }
+            Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("Leer = Handbuch-Profilwert. Vorschläge/Änderungen für diesen Flug prüfen.") }
+            Label { Layout.fillWidth:true; wrapMode:Text.Wrap; visible:!!page.activeProfile.planSource; text:page.activeProfile.planSource }
+            Button { Layout.fillWidth:true; visible:!!page.activeProfile.planSource; text:qsTr("Fehlende Profilvorschläge übernehmen"); onClicked:page.applyProfilePlanningDefaults() }
+        }
     }
     readonly property var profileFields: [
         {key:"empty",label:qsTr("Leermasse inkl. nicht ausfliegbaren Kraftstoffs (kg)")},
@@ -1197,16 +1226,7 @@ Page {
                         artwork:"/icons/material/ic_wb_sunny.svg"
                         onClicked:Global.stackView.push("FlightRouteEditor.qml",{initialWindTab:true})
                     }
-                    Repeater {
-                        model:page.planFields.filter(f=>["climbMin","descMin"].includes(f.key))
-                        delegate:NumericInput {
-                            required property var modelData
-                            visible:!page.altitudeEnabled||page.baseCruiseFallback
-                            caption:modelData.label;currentValue:page.planData[modelData.key];onEdited:newValue=>page.setPlan(modelData.key,newValue)
-                        }
-                    }
-                    PhaseInputs {}
-                    MenuRow { text:qsTr("Höhenprofil und Flugleistung"); description:qsTr("Höhenwind und getrennte Flugphasen"); artwork:"/icons/material/ic_speed.svg"; onClicked:page.openSection(3) }
+                    MenuRow { text:qsTr("Höhenprofil und Flugleistung"); description:qsTr("Reisehöhe, Phasenzeiten und Verbrauch"); artwork:"/icons/material/ic_speed.svg"; onClicked:page.openSection(3) }
                     Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:page.altitudeEnabled&&page.verticalEnabled?qsTr("Strecke und Kraftstoff getrennt nach Flugphasen. Höhenwind im Bereich Höhe eingeben."):qsTr("Reiseflug für die gesamte Strecke; Steig- und Sinkzeiten werden zusätzlich angesetzt.") }
                     Button { Layout.fillWidth:true; text:qsTr("Bereich zurücksetzen"); onClicked:page.askReset("route") }
 
@@ -1509,6 +1529,7 @@ Page {
                         wrapMode: Text.Wrap
                     }
                     ComboBox {
+                        visible:page.activeProfile.name==="D-TEST"
                         Layout.fillWidth: true
                         model: page.activeProfile.name==="D-TEST" ? Runway.names : [Runway.names[0]]
                         currentIndex: Runway.types.indexOf(page.runwayModel)
@@ -1521,6 +1542,33 @@ Page {
                         TabButton { text: qsTr("Start"); onClicked:page.runwayStage=0 }
                         TabButton { text: qsTr("Ziel"); onClicked:page.runwayStage=1 }
                         TabButton { text: qsTr("Ausweich"); onClicked:page.runwayStage=2 }
+                    }
+                    SectionTitle { text:qsTr("Leistungsdaten aus dem Profil") }
+                    Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:page.tableReference.available?qsTr("%1 Handbuch-Tabellenpunkte vorhanden").arg(page.tableReference.rows.length):page.tableReference.reasons.join("\n") }
+                    InfoPanel {
+                        visible:!!page.displayedRunwayReference
+                        message:{
+                            const r=page.displayedRunwayReference
+                            if(!r)return ""
+                            const title=page.tableReference.match?qsTr("Passende Tabellenreferenz – Bedingungen bestätigen"):
+                                page.tableReference.baseline?qsTr("Nur Grundreferenz – nicht korrigiert"):qsTr("Beispiel aus dem Handbuch – nicht für diesen Flug")
+                            return title+"\n"+qsTr("Rollstrecke %1 m · über 15 m %2 m").arg(page.fmt(r.roll,0)).arg(page.fmt(r.total,0))+
+                                "\n"+page.runwayReferenceConditions(r)+"\n"+r.source
+                        }
+                    }
+                    InfoPanel {
+                        visible:page.tableReference.available&&!page.tableReference.match
+                        message:qsTr("Für die automatische Übernahme fehlt:")+"\n"+page.tableReference.reasons.join("\n")+
+                            (page.currentRunway.surface===2&&Number.isFinite(Planning.grassRollReference(page.tableReference.baseline,page.activeProfile.grassRollMinPct))?qsTr("\nGras: dokumentierte Rollreferenz %1 m; keine Hindernisstreckenkorrektur.").arg(page.fmt(Planning.grassRollReference(page.tableReference.baseline,page.activeProfile.grassRollMinPct),0)):"")
+                    }
+                    Button { Layout.fillWidth:true; visible:page.tableReference.available; text:page.runwayTableExpanded?qsTr("Handbuchtabelle ausblenden"):qsTr("Handbuchtabelle ansehen"); onClicked:page.runwayTableExpanded=!page.runwayTableExpanded }
+                    Repeater {
+                        model:page.runwayTableExpanded?page.tableReference.rows:[]
+                        delegate:Label {
+                            required property var modelData
+                            Layout.fillWidth:true; wrapMode:Text.Wrap; textFormat:Text.PlainText
+                            text:page.runwayReferenceConditions(modelData)+"\n"+qsTr("Roll %1 m · über 15 m %2 m").arg(modelData.roll).arg(modelData.total)+" · "+modelData.source
+                        }
                     }
                     Rectangle {
                         Layout.fillWidth:true; implicitHeight:airportSummary.implicitHeight+24
@@ -1675,48 +1723,24 @@ Page {
                             onEdited: newValue => page.editRunway("grassPct",newValue)
                         }
                     }
-                    ColumnLayout {
-                        Layout.fillWidth: true
-                        visible: page.currentRunway.manual || !Runway.supportsAuto(page.runwayModel,page.runwayStages[page.runwayStage])
-                        Label {
-                            Layout.fillWidth: true
-                            text: page.tableReference.match?qsTr("Passende Profilreferenz verfügbar. Leere Felder verwenden bei aktivierter Automatik die Referenz; manuelle Korrekturen vollständig eingeben."):qsTr("Keine automatisch anwendbare Tabelle. Beide korrigierten Strecken und Quelle eingeben (ohne zusätzlichen Sicherheitszuschlag).")
-                            wrapMode: Text.Wrap
-                        }
-                        NumericInput {
-                            caption: qsTr("Korrigierte Rollstrecke aus Handbuch (m)")
-                            currentValue: page.currentRunway.roll
-                            onEdited: newValue => page.editRunway("roll",newValue)
-                        }
-                        NumericInput {
-                            caption: qsTr("Korrigierte Gesamtstrecke über 15 m (m)")
-                            currentValue: page.currentRunway.total
-                            onEdited: newValue => page.editRunway("total",newValue)
-                        }
-                        TextField {
-                            Layout.fillWidth: true
-                            placeholderText: qsTr("Handbuch, Seite und Korrekturen")
-                            text: page.currentRunway.source
-                            onTextEdited: page.editRunway("source",text)
-                        }
-                    }
-                    CheckBox { Layout.fillWidth:true; visible:page.tableReference.available&&page.runwayModel==="manual"; text:qsTr("Profilreferenz automatisch nutzen"); checked:page.currentRunway.profileAuto!==false; onToggled:page.editRunway("profileAuto",checked) }
-                    InfoPanel {
-                        visible:page.tableReference.available||!!page.activeProfile.runwayTableJson
-                        message:page.tableReference.match?qsTr("Passende Handbuchreferenz: %1 / %2 m. Bei leerer manueller Eingabe automatisch nutzbar; Bedingungen prüfen.").arg(page.tableReference.match.roll).arg(page.tableReference.match.total):
-                            page.tableReference.reasons.join("\n")+(page.tableReference.baseline?qsTr("\nNur Grundreferenz: %1 / %2 m (Asphalt, eben, %3 kt Gegenwind; nicht korrigiert).").arg(page.tableReference.baseline.roll).arg(page.tableReference.baseline.total).arg(page.tableReference.baseline.head):"")+
-                            (page.currentRunway.surface===2&&Number.isFinite(Planning.grassRollReference(page.tableReference.baseline,page.activeProfile.grassRollMinPct))?qsTr("\nDokumentierter Mindest-Graszuschlag: Rollreferenz %1 m; keine Hindernisstreckenkorrektur.").arg(page.fmt(Planning.grassRollReference(page.tableReference.baseline,page.activeProfile.grassRollMinPct),0)):"")
-                    }
                     Button {
                         Layout.fillWidth:true
-                        text:qsTr("Handbuchreferenz übernehmen")
-                        visible:page.tableReference.available
-                        enabled:!!page.tableReference.match&&page.runwayMassReviewed
+                        visible:page.tableReference.available&&page.runwayModel==="manual"
+                        text:page.currentRunway.profileAuto!==false?qsTr("Manuelle Handbuchkorrekturen eingeben"):qsTr("Automatische Tabellenreferenz verwenden")
                         onClicked:{
-                            const match=page.tableReference.match
-                            if(!match)return
-                            page.editRunway("manual",true);page.editRunway("roll",match.roll);page.editRunway("total",match.total);page.editRunway("source",match.source);page.runwayNotice=qsTr("Handbuchreferenz übernommen. Bedingungen, Korrekturen und Sicherheitszuschlag prüfen.")
+                            if(page.currentRunway.profileAuto===false){
+                                page.editRunway("roll","");page.editRunway("total","");page.editRunway("source","");page.editRunway("profileAuto",true)
+                            }else page.editRunway("profileAuto",false)
                         }
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth:true
+                        visible:(page.currentRunway.manual||!Runway.supportsAuto(page.runwayModel,page.runwayStages[page.runwayStage]))&&
+                            (!page.tableReference.available||page.currentRunway.profileAuto===false||page.currentRunway.roll!==""||page.currentRunway.total!==""||page.currentRunway.source!=="")
+                        Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("Vollständig für die aktuellen Bedingungen korrigierte Handbuchwerte ohne zusätzlichen Sicherheitszuschlag eingeben.") }
+                        NumericInput { caption:qsTr("Korrigierte Rollstrecke (m)"); currentValue:page.currentRunway.roll; onEdited:v=>page.editRunway("roll",v) }
+                        NumericInput { caption:qsTr("Korrigierte Gesamtstrecke über 15 m (m)"); currentValue:page.currentRunway.total; onEdited:v=>page.editRunway("total",v) }
+                        TextField { Layout.fillWidth:true; placeholderText:qsTr("Handbuch, Seite und Korrekturen"); text:page.currentRunway.source; onTextEdited:page.editRunway("source",text) }
                     }
                     InfoPanel { visible:page.runwayNotice.length>0; message:page.runwayNotice }
                     NumericInput {
@@ -1758,7 +1782,12 @@ Page {
                         checked: page.currentRunway.confirmed
                         onToggled: page.editRunway("confirmed",checked&&page.runwayMissing.length===0)
                     }
-                    InfoPanel { visible:page.runwayMissing.length>0; message:page.runwayMissing.join("\n") }
+                    InfoPanel {
+                        visible:page.runwayMissing.length>0
+                        message:page.tableReference.available&&page.currentRunway.profileAuto!==false&&!page.tableReference.match?
+                            qsTr("Tabellenbedingungen oben prüfen.")+"\n"+page.runwayMissing.filter(m=>!m.includes("Handbuch")).join("\n"):
+                            page.runwayMissing.join("\n")
+                    }
                     SectionTitle { text: qsTr("Streckenvergleich (Entwurf)") }
                     Label {
                         Layout.fillWidth: true
@@ -1782,9 +1811,7 @@ Page {
                     FuelResult { caption:qsTr("Reise-TAS (Profil)"); value:page.fmt(Planning.number(page.activeProfile.tas),0)+" kt" }
                     FuelResult { caption:qsTr("Reiseverbrauch (Profil)"); value:page.fmt(Planning.number(page.activeProfile.cruise),1)+" l/h" }
                     FuelResult { caption:qsTr("Streckenwind"); value:page.sharedForecastPlan&&page.sharedForecastPlan.ok?qsTr("Übernommen"):page.sharedManual?qsTr("Manuell"):qsTr("Prüfen") }
-                    Label { Layout.fillWidth:true; wrapMode:Text.Wrap; visible:!!page.activeProfile.planSource; text:qsTr("Planungsannahmen: %1").arg(page.activeProfile.planSource) }
-                    Button { Layout.fillWidth:true; visible:!!page.activeProfile.planSource; text:qsTr("Profilvorschläge übernehmen"); onClicked:page.applyProfilePlanningDefaults() }
-                    CheckBox { Layout.fillWidth:true; visible:!!page.planningCurve; text:qsTr("Planungskurve als Schätzung nutzen"); checked:page.usePlanningCurve; onToggled:page.selectPlanningCurve(checked) }
+                    CheckBox { Layout.fillWidth:true; visible:!!page.planningCurve; text:qsTr("Höhenplanung als Schätzung nutzen"); checked:page.usePlanningCurve; onToggled:page.selectPlanningCurve(checked) }
                     PhaseInputs {}
                     Button { Layout.fillWidth:true; text:page.advancedPerformance?qsTr("Erweiterte Einstellungen ausblenden"):qsTr("Erweiterte Einstellungen"); onClicked:page.advancedPerformance=!page.advancedPerformance }
                     Label { visible:page.advancedPerformance; Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("Druckhöhe aus QNH; Abschnittshöhen gelten ab Wegpunkt. ")+page.altitudeWeatherSource }
@@ -1854,7 +1881,7 @@ Page {
                     FuelResult { caption:qsTr("Sinkverbrauch"); value:page.fmt(Planning.number(page.activeProfile.descent),1)+" l/h" }
                     FuelResult { visible:!!page.activeProfile.economySource; caption:qsTr("Alternative Reise-Referenz"); value:page.fmt(Planning.number(page.activeProfile.economyTas),0)+" kt / "+page.fmt(Planning.number(page.activeProfile.economyFuel),1)+" l/h" }
                     Label { visible:!!page.activeProfile.economySource; Layout.fillWidth:true; wrapMode:Text.Wrap; text:page.activeProfile.economySource }
-                    PhaseInputs {}
+                    MenuRow { text:qsTr("Phasenwerte bearbeiten"); description:qsTr("Zusatzzeiten und Verbrauch für diesen Flug"); artwork:"/icons/material/ic_speed.svg"; onClicked:page.openSection(3) }
                     SectionTitle { text:qsTr("Handbuchreferenz") }
                     Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:page.altitudeInput.source||qsTr("Keine höhenabhängigen Leistungsdaten hinterlegt.") }
                     Button { Layout.fillWidth:true; text:qsTr("Flugzeugprofil bearbeiten"); onClicked:Global.stackView.push("AircraftPage.qml",{section:2}) }

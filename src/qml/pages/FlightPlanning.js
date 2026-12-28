@@ -639,10 +639,16 @@ function planningDefaults(profile, input) {
     if(phaseChanged)p.phaseConfirmed=false
     return p
 }
+// Source rows are for display only, even before flight-specific inputs exist.
+function runwayReferenceRows(raw,stage) {
+    if(!validRunwayTable(raw))return []
+    return JSON.parse(raw).filter(r=>r.stage===stage||(stage==="alternate"&&r.stage==="landing"))
+}
 function tableReference(raw,stage,conditions) {
-    var result={available:false,match:null,baseline:null,reasons:[]}
+    var result={available:false,match:null,baseline:null,reasons:[],rows:[]}
     if(!validRunwayTable(raw)){result.reasons.push("Keine gültige Leistungstabelle im Profil.");return result}
-    var rows=JSON.parse(raw).filter(r=>r.stage===stage||(stage==="alternate"&&r.stage==="landing"))
+    var rows=runwayReferenceRows(raw,stage)
+    result.rows=rows
     if(!rows.length){result.reasons.push("Für diese Flugphase enthält das Profil keine Tabelle.");return result}
     result.available=true
     var c=conditions
