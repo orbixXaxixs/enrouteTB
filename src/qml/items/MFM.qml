@@ -87,6 +87,11 @@ Item {
             visible: !Global.currentVAC.isValid
         }
 
+        LiveConflictPanel {
+            Layout.fillWidth: true
+            monitorActive: root.visible && Qt.application.state === Qt.ApplicationActive
+        }
+
         SplitView {
             Layout.fillWidth: true
             Layout.fillHeight: true
@@ -517,6 +522,18 @@ Item {
                     }
                 }
 
+                Loader {
+                    id: weatherLoader
+                    objectName: "weatherOverlayLoader"
+                    anchors.fill: flightMap
+                    Component.onCompleted: setSource(Qt.resolvedUrl("WeatherMapOverlays.qml"),
+                                                     { "mapView": flightMap })
+                    onStatusChanged: {
+                        if (status === Loader.Error)
+                            console.error("Weather overlays failed to load; moving map remains available")
+                    }
+                }
+
                 Pane {
                     Material.elevation: 1
                     anchors.centerIn: parent
@@ -809,6 +826,13 @@ Item {
                                 } else
                                     Global.mapBearingPolicy = Global.mapBearingRevertPolicyRect
                             }
+                        }
+
+                        MapButton {
+                            text: "WX"
+                            visible: !Global.currentVAC.isValid
+                            enabled: weatherLoader.status === Loader.Ready
+                            onClicked: weatherLoader.item.openDialog()
                         }
 
                         MapButton {

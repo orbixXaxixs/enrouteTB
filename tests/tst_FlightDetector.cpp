@@ -26,6 +26,7 @@
 #include <tuple>
 
 #include "flightlog/FlightDetector.h"
+#include "flightlog/FlightSimulation.h"
 
 using namespace Qt::Literals::StringLiterals;
 using Flightlog::FlightDetector;
@@ -212,6 +213,8 @@ private slots:
     void goAroundIsNotALanding();
     void speedsOfAircraftWithMinimumSpeed();
     void takeoffIntoHeadwind();
+    void gliderLaunchProfiles_data();
+    void gliderLaunchProfiles();
     void stopAndGoIntoHeadwind();
     void touchdownEvidenceUsesMinimumSpeed();
     void outlandingUsesMovingSpeed();
@@ -219,6 +222,7 @@ private slots:
     void takeoffAndLandingAreReportedBeforeStateChange();
     void landingCountOfFlightInProgress();
     void resumeFlight();
+    void isolatedSimulation();
 
 private:
     // Helper of touchAndGoIsOneFlight
@@ -833,6 +837,44 @@ void tst_FlightDetector::takeoffIntoHeadwind()
 }
 
 
+// Synthetic launch profiles, not flight-test evidence or a classification of
+// the launch method. Both should yield one start and one landing.
+void tst_FlightDetector::gliderLaunchProfiles_data()
+{
+    QTest::addColumn<int>("confirmationTime");
+    QTest::addColumn<double>("speedKn");
+    QTest::newRow("rapid-winch-like-climb") << 12 << 50.0;
+    QTest::newRow("slower-aerotow-like-climb") << 40 << 45.0;
+}
+
+void tst_FlightDetector::gliderLaunchProfiles()
+{
+    QFETCH(int, confirmationTime);
+    QFETCH(double, speedKn);
+    const FlightDetector::Airfield meiersberg{u"Meiersberg"_s,
+                                             QGeoCoordinate(51.299722, 6.956667, 146.0)};
+    Scenario s({meiersberg});
+    s.moveTo(meiersberg);
+    s.minimumSpeed = Units::Speed::fromKMH(70.0);
+    s.fix(0, 0, 0, 0);
+    s.fix(5, 25, 0, 50);
+    QCOMPARE(s.state(), FlightDetector::TakeoffPhase);
+    s.fix(confirmationTime, speedKn, 300, 400);
+    QCOMPARE(s.state(), FlightDetector::InFlight);
+    s.fix(90, 45, 600, 900);
+    s.fix(200, 45, 70, 300);
+    s.fix(210, 8, 0, 100);
+    s.fix(240, 2, 0, 100);
+    s.fix(270, 0, 0, 100);
+    QCOMPARE(s.state(), FlightDetector::Idle);
+    QCOMPARE(s.takeoffs.size(), 1);
+    QCOMPARE(s.takeoffs.first().time, at(5));
+    QCOMPARE(s.landings.size(), 1);
+    QCOMPARE(s.landings.first().landingCount, 1);
+    QCOMPARE(s.landings.first().time, at(200));
+}
+
+
 void tst_FlightDetector::stopAndGoIntoHeadwind()
 {
     // Minimum speed 60 kn. After a stop of 40 s on the runway, the aircraft
@@ -1055,5 +1097,39 @@ void tst_FlightDetector::resumeFlight()
 }
 
 
+void tst_FlightDetector::isolatedSimulation()
+{
+    Flightlog::FlightSimulation sim;
+    const QGeoCoordinate ref(51.3, 6.9, 500.0 * 0.3048);
+    sim.configure(ref, ref);
+    auto feed = [&](int sec, double speed, double altitude) {
+        sim.process(at(sec), ref, speed, altitude, 500.0, 50.0);
+    };
+    feed(0, 0, 500);
+    feed(10, 65, 500);
+    feed(20, 70, 750);
+    QCOMPARE(sim.state(), static_cast<int>(FlightDetector::InFlight));
+    QCOMPARE(sim.events().size(), 1);
+    feed(30, 65, 550);
+    feed(35, 40, 510);
+    feed(45, 70, 750);
+    QCOMPARE(sim.touchAndGoes(), 1);
+    feed(60, 75, 550);
+    feed(70, 75, 750);
+    QCOMPARE(sim.touchAndGoes(), 1);
+    feed(90, 60, 550);
+    feed(95, 0, 500);
+    feed(154, 0, 500);
+    QCOMPARE(sim.events().size(), 1);
+    feed(155, 0, 500);
+    QCOMPARE(sim.state(), static_cast<int>(FlightDetector::Idle));
+    QCOMPARE(sim.events().size(), 2);
+    QCOMPARE(sim.events().last().toMap().value(QStringLiteral("count")).toInt(), 2);
+    QCOMPARE(sim.events().last().toMap().value(QStringLiteral("kind")).toString(), QStringLiteral("landing"));
+    sim.reset();
+    QVERIFY(sim.events().isEmpty());
+}
+
 QTEST_GUILESS_MAIN(tst_FlightDetector)
 #include "tst_FlightDetector.moc"
+

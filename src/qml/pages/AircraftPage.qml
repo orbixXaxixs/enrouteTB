@@ -218,7 +218,7 @@ Page {
                 Layout.columnSpan: 3
                 Layout.fillWidth: true
 
-                enabled: Sensors.pressureAltitude.isFinite()
+                enabled: checked || Sensors.pressureAltitude.isFinite()
                 onClicked: {
                     PlatformAdaptor.vibrateBrief()
                     if (checked)
@@ -227,7 +227,7 @@ Page {
                         Navigator.aircraft.cabinPressureEqualsStaticPressure = false
                 }
                 checked: Navigator.aircraft.cabinPressureEqualsStaticPressure
-                text: qsTr("Use cabin pressure instead of static pressure for pressure altitude calculation.")
+                text: qsTr("Use cabin pressure instead of static pressure for pressure altitude calculation.") + "\n" + qsTr("Smartphone-Barometer · nur wenn keine externe Druckhöhe verfügbar ist.")
                 Component.onCompleted: (contentItem as Text).wrapMode = Text.WordWrap
             }
             ToolButton {

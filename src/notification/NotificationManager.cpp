@@ -134,9 +134,34 @@ void Notifications::NotificationManager::voiceTest()
 {
     auto* notification = new Notifications::Notification(tr("This is a test of the speech engine."), Notifications::Notification::Info, this);
     connect(GlobalObject::dataManager()->mapsAndData(), &DataManagement::Downloadable_MultiFile::downloadingChanged, notification, &QObject::deleteLater);
+    cancelAdvisory();
     m_voiceNotifications.append(notification);
     QQmlEngine::setObjectOwnership(notification, QQmlEngine::CppOwnership);
     speakNext();
+}
+
+bool Notifications::NotificationManager::speakAdvisory(const QString& text, int priority)
+{
+    m_voiceNotifications.removeAll(nullptr);
+    if (!m_speaker || text.isEmpty() || priority < 0 || !m_voiceNotifications.isEmpty())
+        return false;
+    if (m_advisoryPriority >= 0 && priority < m_advisoryPriority)
+        cancelAdvisory();
+    if (m_speaker->state() != QTextToSpeech::Ready || m_speechBreakTimer.isActive())
+        return false;
+    m_advisoryPriority = priority;
+    m_speaker->say(text);
+    return true;
+}
+
+void Notifications::NotificationManager::cancelAdvisory()
+{
+    if (m_advisoryPriority < 0)
+        return;
+    m_advisoryPriority = -1;
+    emit advisoryInterrupted();
+    if (m_speaker && m_speaker->state() == QTextToSpeech::Speaking)
+        m_speaker->stop();
 }
 
 void Notifications::NotificationManager::waitForSpeechEngine()
@@ -181,8 +206,9 @@ void Notifications::NotificationManager::addNotification(Notifications::Notifica
         auto vn = GlobalObject::globalSettings()->voiceNotifications();
         if ((vn & notification->importance()) != 0)
         {
-            // Append to spoken notification list
+            // Native messages preempt supplemental observations.
             m_voiceNotifications.append(notification);
+            cancelAdvisory();
             speakNext();
         }
     }
@@ -223,10 +249,12 @@ void Notifications::NotificationManager::onSpeakerStateChanged(QTextToSpeech::St
 {
     if (state == QTextToSpeech::Ready)
     {
+        m_advisoryPriority = -1;
         m_speechBreakTimer.start();
     }
     if (state == QTextToSpeech::Error)
     {
+        if (m_advisoryPriority >= 0) { m_advisoryPriority = -1; emit advisoryInterrupted(); }
         if (m_speaker != nullptr)
         {
             qWarning() << "QTextToSpeech error" << m_speaker->errorReason() << m_speaker->errorString();
@@ -446,3 +474,4 @@ void Notifications::NotificationManager::onTrafficReceiverSelfTestError()
             &QObject::deleteLater);
     addNotification(notification);
 }
+

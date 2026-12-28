@@ -139,6 +139,10 @@ Flightlog::FlightEdit::FlightEdit(const Flight& flight, const QDateTime& now)
     // A flight has at least one landing
     m_texts[Landings] = QString::number(qMax(1, flight.landingCount()));
 
+    m_texts[EngineDuration] = Flight::formatEngineMinutes(flight.engineTime().manual);
+    m_texts[EngineStart] = Flight::formatEngineMinutes(flight.engineStartMinutes());
+    m_texts[EngineEnd] = Flight::formatEngineMinutes(flight.engineEndMinutes());
+    m_texts[LaunchMethod] = flight.launchMethod();
     m_initialTexts = m_texts;
 }
 
@@ -225,6 +229,12 @@ auto Flightlog::FlightEdit::result(const QDateTime& now) const -> Result
     // field that is not acceptable; the flight cannot be saved then.
     const auto landings = parseLandings(m_texts[Landings]);
     flight.setLandingCount(landings.value_or(1));
+    const EngineTime engine {
+        EngineTime::parse(m_texts[EngineDuration].trimmed().toStdString(), true),
+        EngineTime::parse(m_texts[EngineStart].trimmed().toStdString(), false),
+        EngineTime::parse(m_texts[EngineEnd].trimmed().toStdString(), false)};
+    result.engineTimeAcceptable = flight.setEngineTime(engine);
+    flight.setLaunchMethod(m_texts[LaunchMethod]);
 
     const auto takeoff = result.flight.startTime();
     auto describe = [&now, &takeoff](const QString& text, const QDateTime& time) {
@@ -279,6 +289,9 @@ auto Flightlog::FlightEdit::result(const QDateTime& now) const -> Result
     }
     if (!result.landingsAcceptable) {
         result.errors << Error::InvalidLandingCount;
+    }
+    if (!result.engineTimeAcceptable) {
+        result.errors << Error::InvalidEngineTime;
     }
 
     //

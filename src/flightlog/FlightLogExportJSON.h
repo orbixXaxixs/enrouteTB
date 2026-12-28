@@ -51,7 +51,7 @@ public:
      *
      *  Content of a later version is not read, see fromJSON().
      */
-    static constexpr int formatVersion = 1;
+    static constexpr int formatVersion = 2;
 
     /*! \brief Outcome of reading JSON content */
     enum class ReadResult : quint8

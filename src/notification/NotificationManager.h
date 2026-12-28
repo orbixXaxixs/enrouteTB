@@ -127,6 +127,11 @@ public:
     /*! \brief Voice test */
     Q_INVOKABLE void voiceTest();
 
+    // Supplemental live observations share the native speech engine; native
+    // notifications always have precedence. Smaller priority is more urgent.
+    Q_INVOKABLE bool speakAdvisory(const QString& text, int priority);
+    Q_INVOKABLE void cancelAdvisory();
+
     /*! \brief Wait until speech engine is fully constructed */
     void waitForSpeechEngine();
 
@@ -136,6 +141,7 @@ signals:
 
     /*! \brief Notification signal */
     void speakerChanged();
+    void advisoryInterrupted();
 
     /*! \brief Indicates that the GUI should show a toast */
     void toastPosted(QString text);
@@ -203,6 +209,7 @@ private:
     // Pointer to the speaker. This is the nullpointer until adoptSpeaker() has
     // run. Written and read in the GUI thread only.
     QTextToSpeech* m_speaker {nullptr};
+    int m_advisoryPriority {-1};
 
     // Future for the worker that constructs QTextToSpeech under Linux in a
     // different thread
@@ -253,3 +260,4 @@ private:
 
 
 } // namespace Notifications
+

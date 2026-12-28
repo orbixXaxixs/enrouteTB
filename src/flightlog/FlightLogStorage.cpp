@@ -67,6 +67,10 @@ constexpr ColumnDef flightColumns[] = {
     {"arrivalLat", "REAL"},
     {"arrivalLon", "REAL"},
     {"trackFile", "TEXT"},
+    {"engineManualMinutes", "INTEGER NOT NULL DEFAULT -1"},
+    {"engineStartMinutes", "INTEGER NOT NULL DEFAULT -1"},
+    {"engineEndMinutes", "INTEGER NOT NULL DEFAULT -1"},
+    {"launchMethod", "TEXT NOT NULL DEFAULT ''"},
 };
 
 // Version of the database schema. The database file stores it as PRAGMA
@@ -75,9 +79,11 @@ constexpr ColumnDef flightColumns[] = {
 //  0: Releases 3.5.0 to 3.5.16, and all builds before versions were stored.
 //  1: Same columns as version 0. First version that is stored in the file.
 //
+//  2: Optional engine duration, meter readings and launch method.
+//
 // Increase the number with every change to flightColumns, and describe the
 // change here.
-constexpr int schemaVersion = 1;
+constexpr int schemaVersion = 2;
 
 // Result of opening the database
 enum class OpenResult : quint8 {
@@ -195,12 +201,13 @@ OpenResult prepareSchema(QSqlDatabase& db, QString& reason)
             // Version 0 → 1: the columns are the same, so there is nothing to
             // do.
             //
-            // Add the steps for later versions here, for instance
-            //
-            //   if ((version < 2) && !run(u"ALTER TABLE flights ADD COLUMN …"_s)) {
-            //       return false;
-            //   }
-            Q_UNUSED(version)
+            // Version 1 → 2: preserve all existing entries; new fields default to unknown.
+            if (version < 2) {
+                if (!run(u"ALTER TABLE flights ADD COLUMN engineManualMinutes INTEGER NOT NULL DEFAULT -1"_s)) return false;
+                if (!run(u"ALTER TABLE flights ADD COLUMN engineStartMinutes INTEGER NOT NULL DEFAULT -1"_s)) return false;
+                if (!run(u"ALTER TABLE flights ADD COLUMN engineEndMinutes INTEGER NOT NULL DEFAULT -1"_s)) return false;
+                if (!run(u"ALTER TABLE flights ADD COLUMN launchMethod TEXT NOT NULL DEFAULT ''"_s)) return false;
+            }
         } else {
             // There are no flights to keep. Drop the table, so that it is
             // created with the current columns. This is the case for every
@@ -373,6 +380,10 @@ void Flightlog::FlightLogStorage::bindFlight(QSqlQuery& query, const Flight& fli
     query.bindValue(u":aircraftCallsign"_s, flight.aircraftCallsign());
     query.bindValue(u":comments"_s, flight.comments());
     query.bindValue(u":landingCount"_s, flight.landingCount());
+    query.bindValue(u":engineManualMinutes"_s, flight.engineTime().manual);
+    query.bindValue(u":engineStartMinutes"_s, flight.engineStartMinutes());
+    query.bindValue(u":engineEndMinutes"_s, flight.engineEndMinutes());
+    query.bindValue(u":launchMethod"_s, flight.launchMethod().isNull() ? u""_s : flight.launchMethod());
     if (flight.departureCoordinate().isValid()) {
         query.bindValue(u":departureLat"_s, flight.departureCoordinate().latitude());
         query.bindValue(u":departureLon"_s, flight.departureCoordinate().longitude());
@@ -424,6 +435,13 @@ auto Flightlog::FlightLogStorage::readFlights(const QSqlDatabase& db, QList<Flig
         f.setAircraftCallsign(query.value(u"aircraftCallsign"_s).toString());
         f.setComments(query.value(u"comments"_s).toString());
         f.setLandingCount(query.value(u"landingCount"_s).toInt());
+        const auto minutes = [&query](const QString& key) {
+            bool ok = false;
+            const int value = query.value(key).toInt(&ok);
+            return ok ? value : EngineTime::unknown;
+        };
+        (void)f.setEngineTime({minutes(u"engineManualMinutes"_s), minutes(u"engineStartMinutes"_s), minutes(u"engineEndMinutes"_s)});
+        f.setLaunchMethod(query.value(u"launchMethod"_s).toString());
 
         if (!query.value(u"departureLat"_s).isNull() && !query.value(u"departureLon"_s).isNull()) {
             f.setDepartureCoordinate(QGeoCoordinate(query.value(u"departureLat"_s).toDouble(), query.value(u"departureLon"_s).toDouble()));

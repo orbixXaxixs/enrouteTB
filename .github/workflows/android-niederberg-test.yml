@@ -1,0 +1,144 @@
+name: Android NBG Vereinsflieger airfield mapping test APK
+on:
+  push:
+    branches: [test/vereinsflieger-upload]
+    paths:
+      - 'src/**'
+      - 'CMakeLists.txt'
+      - 'tests/**'
+      - '.github/qt-version'
+      - '.github/workflows/android-niederberg-test.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: niederberg-android-test-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  test-apk:
+    if: github.ref == 'refs/heads/test/vereinsflieger-upload'
+    runs-on: ubuntu-24.04
+    env:
+      ENROUTE_ANDROID_TEST_BUILD: '1'
+      ENROUTE_VF_UPLOAD_TEST: '1'
+    steps:
+    - name: Checkout enroute
+      uses: actions/checkout@v7
+      with:
+        path: enroute
+        fetch-depth: 0
+    - name: Allocate test-only version
+      run: |
+        code=$(python3 enroute/.github/scripts/android_update.py version "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_ATTEMPT")
+        echo "ENROUTE_ANDROID_VERSION_CODE=$code" >> "$GITHUB_ENV"
+    # Not left to the checkout action, which would fetch the submodules with their
+    # history as well. That of MapLibre Native alone has more than 6 GB.
+    - name: Checkout submodules
+      run: |
+        git -C enroute submodule update --init --recursive --depth 1 --jobs 8
+    - name: Test planning, wind and OPERA projection on host
+      run: |
+        node --test enroute/tests/*.test.cjs
+        node enroute/tests/tst_WindForecastMath.js
+        g++ -std=c++20 -Wall -Wextra -pedantic -Ienroute/src enroute/tests/tst_OperaProjection.cpp -o "${RUNNER_TEMP}/opera-projection-test"
+        "${RUNNER_TEMP}/opera-projection-test"
+    - name: Read Qt version
+      run: echo "QT_VERSION=$(cat enroute/.github/qt-version)" >> "$GITHUB_ENV"
+    - name: Install Qt for Android arm64
+      uses: jurplel/install-qt-action@v4
+      with:
+        aqtversion: ==3.3.*
+        cache: 'true'
+        cache-key-prefix: 'install-qt-action-android'
+        # Qt >= 6.8 ships its Android packages under the 'all_os' host, not 'linux'.
+        # install-qt-action >= 4.4.0 queries 'aqt list-qt <host> android' before
+        # installing, and that query only finds 6.8+ under 'all_os'.
+        host: 'all_os'
+        modules: 'qtconnectivity qthttpserver qtimageformats qtmultimedia qtpositioning qtsensors qtserialport qtshadertools qtspeech qttasktree qtwebsockets qtwebview'
+        target: 'android'
+        version: ${{ env.QT_VERSION }}
+        arch: 'android_arm64_v8a'
+    - name: Install Qt Location
+      run: |
+        python3 enroute/.github/install_qtlocation.py android_arm64_v8a "$QT_ROOT_DIR"
+    - name: Set up OpenJDK 21
+      uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: 21
+    - name: Install Additional Software
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ninja-build
+        echo "y" | ${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" "platform-tools" "build-tools;36.0.0"
+        echo "y" | ${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager "ndk;30.0.16248370"
+        echo ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/30.0.16248370 >> $GITHUB_ENV
+    - name: Remove Unwanted Software
+      run: |
+        # Remove whatever SDK extension and preview platforms the runner image ships,
+        # without depending on their exact names. Qt builds against the latest platform,
+        # and Gradle does not accept names such as android-37.2-beta3.
+        SDKMANAGER=${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager
+        UNWANTED=$($SDKMANAGER --list_installed | awk '$1 ~ /^platforms;/ && $1 !~ /^platforms;android-[0-9.]+$/ {print $1}')
+        if [ -n "$UNWANTED" ]; then
+          echo "y" | $SDKMANAGER --uninstall $UNWANTED
+        fi
+    - name: ccache
+      uses: hendrikmuhs/ccache-action@v1.2.26
+      with:
+        key: android
+        max-size: "500M"  # Limit cache size (default is 2G)
+    - name: Cache Gradle distribution
+      # The Gradle wrapper downloads its distribution from services.gradle.org,
+      # which occasionally fails (HTTP 504)
+      uses: actions/cache@v6
+      with:
+        path: ~/.gradle/wrapper/dists
+        key: gradle-wrapper-${{ hashFiles('enroute/src/android/gradle/wrapper/gradle-wrapper.properties') }}
+    - name: Cache Gradle dependencies
+      # Gradle downloads its plugins and libraries from Maven Central, which
+      # rate-limits the shared runner IPs (HTTP 429). The versions come from
+      # our build.gradle and from Qt's Gradle templates, hence the key.
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.gradle/caches/modules-2
+          !~/.gradle/caches/modules-2/*.lock
+        key: gradle-deps-${{ env.QT_VERSION }}-${{ hashFiles('enroute/src/android/build.gradle', 'enroute/src/android/gradle/wrapper/gradle-wrapper.properties') }}
+        restore-keys: |
+          gradle-deps-${{ env.QT_VERSION }}-
+          gradle-deps-
+    - name: Compile Enroute
+      run: |
+        export QT_HOST_PATH="$(readlink -f "$QT_ROOT_DIR/../gcc_64")"
+        $QT_ROOT_DIR/bin/qt-cmake \
+          -S enroute \
+          -B build-enroute\
+          -G Ninja\
+          -DCMAKE_BUILD_TYPE:STRING=Debug \
+          -DFLIGHTLOG=ON \
+          -DENROUTE_DIRECT_OPERA=ON \
+          -DCMAKE_C_COMPILER_LAUNCHER="ccache" \
+          -DCMAKE_CXX_COMPILER_LAUNCHER="ccache"
+        cmake --build build-enroute
+
+    - name: Verify isolated test APK
+      run: |
+        set -euo pipefail
+        APK=build-enroute/src/android-build/build/outputs/apk/debug/android-build-debug.apk
+        mkdir -p test-output
+        python3 enroute/.github/scripts/android_update.py inspect "$APK" > test-output/test-apk.json
+        jq -e --argjson code "$ENROUTE_ANDROID_VERSION_CODE" '.package == "de.akaflieg_freiburg.enroute.niederberg.vereinsflieger.airfields.test" and .versionCode == $code and .minSdk == 28 and (.abis | index("arm64-v8a") != null)' test-output/test-apk.json
+        "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt" dump badging "$APK" | grep -Fx "application-label:'Enroute NBG Vereinsflieger Flugplätze'"
+        "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml > "$RUNNER_TEMP/test-manifest.txt"
+        grep -F 'android:authorities' "$RUNNER_TEMP/test-manifest.txt" | grep -F 'de.akaflieg_freiburg.enroute.niederberg.vereinsflieger.airfields.test'
+        cp "$APK" test-output/Enroute-NBG-Vereinsflieger-FLUGPLAETZE-TEST.apk
+        echo 'Temporary Vereinsflieger upload test APK, not a release. Real club records may be created only after explicit confirmation. Test only with an authorized real, unrecorded powered flight or a designated test club, never invent a flight. No automatic upload or retry. Install alongside the normal app and the earlier read-only/upload trials. Do not rely on this APK for flight navigation.' > test-output/README.txt
+        cat test-output/test-apk.json >> "$GITHUB_STEP_SUMMARY"
+    - name: Upload separate temporary test APK
+      uses: actions/upload-artifact@v6
+      with:
+        name: Enroute-NBG-Vereinsflieger-FLUGPLAETZE-TEST-arm64
+        path: test-output/
+        if-no-files-found: error
+        retention-days: 7

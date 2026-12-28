@@ -22,6 +22,7 @@
 #include <QGeoPath>
 #include <QSet>
 #include <QStandardPaths>
+#include <QTimer>
 
 #include <limits>
 
@@ -32,6 +33,8 @@
 #include "geomaps/Waypoint.h"
 #include "flightlog/FlightDetector.h"
 #include "flightlog/FlightLog.h"
+#include "flightlog/VereinsfliegerProtocol.h"
+#include "flightlog/FlightLogExtras.h"
 #include "flightlog/FlightLogBackground.h"
 #include "flightlog/FlightLogExportForeFlight.h"
 #include "flightlog/FlightLogExportJSON.h"
@@ -66,6 +69,14 @@ Flightlog::FlightLog::FlightLog(QObject *parent)
     connect(m_model, &QAbstractItemModel::rowsRemoved, this, &FlightLog::flightsChanged);
     connect(m_model, &QAbstractItemModel::dataChanged, this, &FlightLog::flightsChanged);
     connect(m_model, &QAbstractItemModel::modelReset, this, &FlightLog::flightsChanged);
+
+    connect(this, &FlightLog::flightsChanged, this, &FlightLog::periodTotalsChanged);
+    connect(this, &FlightLog::flightInProgressUuidChanged, this, &FlightLog::periodTotalsChanged);
+    // Refresh when the UTC date changes even if the log is unchanged.
+    auto* totalsTimer = new QTimer(this);
+    totalsTimer->setInterval(60000);
+    connect(totalsTimer, &QTimer::timeout, this, &FlightLog::periodTotalsChanged);
+    totalsTimer->start();
 
     load();
 
@@ -181,6 +192,34 @@ bool Flightlog::FlightLog::save(const Flightlog::Flight& flight)
     auto f = flight;
     resolveCoordinates(f);
     return storeFlight(f, nullptr);
+}
+
+
+QString Flightlog::FlightLog::importVereinsfliegerFlight(const QVariantMap& entry)
+{
+    const auto draft = VF::parseDraft(entry);
+    if (!draft || !draft->start.isValid() || !draft->end.isValid() || draft->end < draft->start ||
+        draft->end > QDateTime::currentDateTimeUtc() || draft->callsign.isEmpty() ||
+        draft->departure.isEmpty() || draft->arrival.isEmpty() || draft->landings < 1 || draft->landings > 99)
+        return tr("Ungültiger Vereinsflieger-Datensatz.");
+    Flight imported(QUuid::fromString(draft->uuid));
+    if (findFlight(imported.uuid())) return tr("Dieser Vereinsflieger-Flug ist bereits lokal gespeichert.");
+    for (const auto& existing : m_model->flights()) {
+        VF::Draft local;
+        local.callsign = existing.aircraftCallsign();
+        local.start = existing.startTime(); local.end = existing.landingTime();
+        if (VF::localOverlap(*draft, local))
+            return tr("Möglicher lokaler Doppeleintrag. Der vorhandene GPS-Flug wird nicht überschrieben.");
+    }
+    imported.setAircraftCallsign(draft->callsign);
+    imported.setDepartureICAO(draft->departure); imported.setArrivalICAO(draft->arrival);
+    imported.setStartTime(draft->start); imported.setLandingTime(draft->end);
+    imported.setOffBlockTime(draft->offBlock); imported.setOnBlockTime(draft->onBlock);
+    imported.setPilotName(draft->pilot); imported.setComments(draft->comment);
+    imported.setLandingCount(draft->landings); imported.setLaunchMethod(draft->launch);
+    if (!imported.setEngineTime({-1, draft->meterStart, draft->meterEnd}))
+        return tr("Ungültige Motorzählerdaten.");
+    return save(imported) ? QString() : tr("Flug konnte nicht lokal gespeichert werden.");
 }
 
 
@@ -401,6 +440,32 @@ auto Flightlog::FlightLog::exportToIGC(const QString& uuid) const -> QByteArray
         return {};
     }
     return m_recorder->exportToIGC(*it);
+}
+
+
+auto Flightlog::FlightLog::periodTotals() const -> QVariantMap
+{
+    return Extras::totals(m_model->flights(), QDateTime::currentDateTimeUtc(),
+                          QUuid::fromString(flightInProgressUuid()));
+}
+
+
+auto Flightlog::FlightLog::exportToGPX(const QString& uuid) const -> QByteArray
+{
+    if (uuid.isEmpty() || QUuid::fromString(uuid) == QUuid::fromString(flightInProgressUuid())) {
+        return {};
+    }
+    const auto data = exportToIGC(uuid);
+    return Extras::toGPX(FlightRecorder::trackFromIGC(data), QStringLiteral("Enroute flight ") + uuid);
+}
+
+
+auto Flightlog::FlightLog::replayTrack(const QString& uuid) const -> QVariantList
+{
+    if (uuid.isEmpty() || QUuid::fromString(uuid) == QUuid::fromString(flightInProgressUuid())) {
+        return {};
+    }
+    return Extras::replayPoints(FlightRecorder::trackFromIGC(exportToIGC(uuid)));
 }
 
 
