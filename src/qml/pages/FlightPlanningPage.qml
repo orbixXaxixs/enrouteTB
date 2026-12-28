@@ -54,7 +54,7 @@ Page {
     property angle staticAngle
     property speed staticSpeed
     readonly property string windRouteKey: WindMath.routeKey(Navigator.flightRoute.geoPath)
-    readonly property bool sharedForecast: ForecastWindProvider.planningWindMode==="forecast" && windRouteKey.length>0
+    readonly property bool sharedForecast: windRouteKey.length>0&&(ForecastWindProvider.planningWindMode==="forecast"||(ForecastWindProvider.planningWindMode==="none"&&!!planningWeatherSnapshot&&ForecastWindProvider.planningDepartureEpoch>0))
     readonly property var planningWeatherSnapshot: WindMath.decode(ForecastWindProvider.planningSnapshot)
     readonly property var sharedForecastPlan: sharedForecast ? WindMath.planRoute(planningWeatherSnapshot,
         Navigator.flightRoute.geoPath,ForecastWindProvider.planningDepartureEpoch,ForecastWindProvider.planningAltitudeFeet,ForecastWindProvider.planningLegAltitudes,
@@ -104,6 +104,7 @@ Page {
     property bool advancedPerformance: false
     property bool usePlanningCurve: false
     property string altitudeWeatherSource: ""
+    property var manualAltitudeValues: ({})
     readonly property var planningCurve: Altitude.planningCurve(activeProfile)
     function selectPlanningCurve(enabled) {
         const a=Altitude.fromProfile(activeProfile)
@@ -156,11 +157,13 @@ Page {
             if(Number.isFinite(tc))a.cruiseTemp=tc
         }
         altitudeWeatherSource=qsTr("Druckhöhe: QNH aus METAR; Temperatur: lokale METAR, sonst Modell oder benachbarte Station (Schätzung). Vor Flug prüfen.")
+        for(let key of Object.keys(manualAltitudeValues))a[key]=manualAltitudeValues[key]
         a.confirmed=usePlanningCurve?altitudeInput.confirmed===true:activeProfile.confirmed===true&&!!a.source
         altitudeInput=a
     }
     function setPreferredHeight(v){
         preferredMslHeight=v
+        let next=Object.assign({},manualAltitudeValues);delete next.cruiseHeight;delete next.cruiseTemp;manualAltitudeValues=next
         if(Planning.positive(Planning.number(v)))ForecastWindProvider.planningAltitudeFeet=Number(v)
         applyAltitudeWeather();persistPreferences()
     }
@@ -335,6 +338,7 @@ Page {
     }
     function editAltitude(key,value) {
         let a=Planning.copy(altitudeInput)
+        if(["departure","cruiseHeight","destination","depTemp","cruiseTemp","destTemp"].includes(key)){let next=Object.assign({},manualAltitudeValues);next[key]=value;manualAltitudeValues=next}
         a[key]=value
         if(key!=="confirmed"&&!usePlanningCurve)a.confirmed=activeProfile.confirmed===true && !!a.source
         if(key==="cruiseHeight"&&initialized){cancelWind("");changeVertical("confirmed",false)}
@@ -652,6 +656,7 @@ Page {
         onlineConsent=false
         altitudeEnabled=false
         usePlanningCurve=false
+        manualAltitudeValues=({})
         advancedPerformance=false
         verticalEnabled=true
         altitudeInput=Altitude.fromProfile(activeProfile)
@@ -679,6 +684,7 @@ Page {
         onlineConsent=false
         altitudeEnabled=false
         usePlanningCurve=false
+        manualAltitudeValues=({})
         altitudeInput=Object.assign(Altitude.fromProfile(activeProfile),{cruiseHeight:""})
         verticalInput=Vertical.blank()
         resetLegWinds()
@@ -711,6 +717,7 @@ Page {
             onlineConsent=false
             altitudeEnabled=false
             usePlanningCurve=false
+            manualAltitudeValues=({})
             preferredMslHeight=""
             altitudeInput=Object.assign(Altitude.fromProfile(activeProfile),{cruiseHeight:""})
             verticalInput=Vertical.blank()
@@ -1808,7 +1815,7 @@ Page {
                         }
                     }
                     Button { visible:page.advancedPerformance&&page.routeData.length>1; Layout.fillWidth:true; text:qsTr("Gleiche Höhe für alle Abschnitte"); onClicked:{ForecastWindProvider.planningLegAltitudes=({});page.sectionTemperatures=({})} }
-                    Button { Layout.fillWidth:true; text:qsTr("Flugplatz- und Wetterdaten übernehmen"); onClicked:page.applyAltitudeWeather() }
+                    Button { Layout.fillWidth:true; text:qsTr("Flugplatz- und Wetterdaten übernehmen"); onClicked:{page.manualAltitudeValues=({});page.applyAltitudeWeather()} }
                     CheckBox { visible:page.advancedPerformance; Layout.fillWidth:true; text:qsTr("Höhenleistungsmodell verwenden"); checked:page.altitudeEnabled; onClicked:page.altitudeEnabled=checked }
                     Label { visible:page.advancedPerformance; Layout.fillWidth:true; wrapMode:Text.Wrap; text:page.altitudeInput.source?qsTr("Leistungsdaten: %1").arg(page.altitudeInput.source):qsTr("Höhenabhängige Handbuchdaten fehlen im Luftfahrzeugprofil. Basis-Reiseflugwerte sind weiterhin verfügbar.") }
                     Label { visible:page.advancedPerformance; Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("Wetter/Temperatur bei fehlenden Daten manuell ergänzen. Keine Gelände- oder Hindernisprüfung.") }
