@@ -32,6 +32,11 @@ import akaflieg_freiburg.enroute
 Map {
     id: flightMap
 
+    // Opt-in radar image from the weather Loader. No change to existing aviation styles.
+    property url radarImageUrl: ""
+    property real radarOpacity: 0.65
+    property bool radarVisible: false
+
     /*! \brief Pixel per 10 kilometer
 
     This read-only propery is set to the number of screen pixel per ten
@@ -198,7 +203,29 @@ Map {
         }
 
 
+        SourceParameter {
+            styleId: "nbg-weather-radar"
+            type: "image"
+            property string url: flightMap.radarImageUrl.toString() || "qrc:/icons/appIcon.png"
+            // Exactly the fixed Web Mercator bounds of OperaRadarDecoder.
+            property var coordinates: [[-25,73],[45,73],[45,28],[-25,28]]
+        }
+
         // Map layers, sorted according to importance, from low to high
+
+        // Above the base map, BELOW all existing aviation and navigation layers.
+        // Never paint a radar image over an approach or external raster chart.
+        LayerParameter {
+            styleId: "nbg-weather-radar-layer"
+            type: "raster"
+            property string source: "nbg-weather-radar"
+            layout: { "visibility": flightMap.radarVisible && !flightMap.rasterActive ? "visible" : "none" }
+            paint: {
+                "raster-opacity": flightMap.radarVisible && !flightMap.rasterActive ? flightMap.radarOpacity : 0,
+                "raster-resampling": "nearest",
+                "raster-fade-duration": 0
+            }
+        }
 
         LayerParameter {
             id: fis
@@ -886,6 +913,34 @@ Map {
             //Looks weird, but is necessary. geoPath is an 'object' not an array
             Navigator.flightRoute.geoPath.forEach(element => array.push(element))
             return array
+        }
+    }
+
+    // TOC/TOD are planning-only labels, never navigable waypoints.
+    MapItemView {
+        model: Global.planningMarkers
+        delegate: MapQuickItem {
+            id: phaseMarker
+            required property var modelData
+            coordinate: QtPositioning.coordinate(modelData.latitude,modelData.longitude)
+            anchorPoint.x: 8
+            anchorPoint.y: phaseDot.height/2
+            sourceItem: Row {
+                spacing: 3
+                Rectangle {
+                    id: phaseDot
+                    width: 16; height: 16; radius: 8
+                    color: phaseMarker.modelData.name==="TOC"?"#177A83":"#7050A0"
+                    border.color: "white"; border.width: 2
+                }
+                Label {
+                    text: phaseMarker.modelData.name+" · Plan"
+                    color: "black"
+                    font.bold: true
+                    padding: 3
+                    background: Rectangle { color: "white"; radius: 3; border.color: "#505050" }
+                }
+            }
         }
     }
 

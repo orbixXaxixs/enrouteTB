@@ -22,6 +22,7 @@
 #include <QGeoPath>
 #include <QSet>
 #include <QStandardPaths>
+#include <QTimer>
 
 #include <limits>
 
@@ -32,6 +33,7 @@
 #include "geomaps/Waypoint.h"
 #include "flightlog/FlightDetector.h"
 #include "flightlog/FlightLog.h"
+#include "flightlog/FlightLogExtras.h"
 #include "flightlog/FlightLogBackground.h"
 #include "flightlog/FlightLogExportForeFlight.h"
 #include "flightlog/FlightLogExportJSON.h"
@@ -66,6 +68,14 @@ Flightlog::FlightLog::FlightLog(QObject *parent)
     connect(m_model, &QAbstractItemModel::rowsRemoved, this, &FlightLog::flightsChanged);
     connect(m_model, &QAbstractItemModel::dataChanged, this, &FlightLog::flightsChanged);
     connect(m_model, &QAbstractItemModel::modelReset, this, &FlightLog::flightsChanged);
+
+    connect(this, &FlightLog::flightsChanged, this, &FlightLog::periodTotalsChanged);
+    connect(this, &FlightLog::flightInProgressUuidChanged, this, &FlightLog::periodTotalsChanged);
+    // Refresh when the UTC date changes even if the log is unchanged.
+    auto* totalsTimer = new QTimer(this);
+    totalsTimer->setInterval(60000);
+    connect(totalsTimer, &QTimer::timeout, this, &FlightLog::periodTotalsChanged);
+    totalsTimer->start();
 
     load();
 
@@ -401,6 +411,32 @@ auto Flightlog::FlightLog::exportToIGC(const QString& uuid) const -> QByteArray
         return {};
     }
     return m_recorder->exportToIGC(*it);
+}
+
+
+auto Flightlog::FlightLog::periodTotals() const -> QVariantMap
+{
+    return Extras::totals(m_model->flights(), QDateTime::currentDateTimeUtc(),
+                          QUuid::fromString(flightInProgressUuid()));
+}
+
+
+auto Flightlog::FlightLog::exportToGPX(const QString& uuid) const -> QByteArray
+{
+    if (uuid.isEmpty() || QUuid::fromString(uuid) == QUuid::fromString(flightInProgressUuid())) {
+        return {};
+    }
+    const auto data = exportToIGC(uuid);
+    return Extras::toGPX(FlightRecorder::trackFromIGC(data), QStringLiteral("Enroute flight ") + uuid);
+}
+
+
+auto Flightlog::FlightLog::replayTrack(const QString& uuid) const -> QVariantList
+{
+    if (uuid.isEmpty() || QUuid::fromString(uuid) == QUuid::fromString(flightInProgressUuid())) {
+        return {};
+    }
+    return Extras::replayPoints(FlightRecorder::trackFromIGC(exportToIGC(uuid)));
 }
 
 

@@ -898,6 +898,14 @@ void DemoRunner::runSmokeTest()
 {
     Q_ASSERT(m_engine != nullptr);
 
+    // Check the actual moving-map object, not simply that the main window
+    // exists. A dynamically loaded map can fail while the rest of the UI runs.
+    const auto roots = m_engine->rootObjects();
+    if (roots.isEmpty() || roots.constFirst()->findChild<QObject*>(u"flightMap"_s) == nullptr)
+    {
+        m_qmlProblems << u"Moving map did not instantiate during fresh startup (white-screen regression)."_s;
+    }
+
     // Seed some data, so that the lists on the pages have entries and their
     // delegates are instantiated. main() enables the QStandardPaths test mode
     // for the smoke test, so none of this reaches the user's files.

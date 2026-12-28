@@ -1,0 +1,38 @@
+{
+  "format": "enroute-aircraft-profiles",
+  "version": 1,
+  "profiles": [
+    {
+      "name": "D-TEST",
+      "source": "D-TEST: Anonymisierte Testdaten. Ausschließlich Softwaretest, nicht für den Flugbetrieb. Fehlende Werte bleiben leer.",
+      "empty": 564,
+      "moment": 227.856,
+      "maxTakeoff": 770,
+      "maxLanding": "",
+      "minMass": "",
+      "knee": "",
+      "frontLow": "",
+      "frontHigh": "",
+      "aftLow": "",
+      "aftHigh": "",
+      "frontArm": 0.143,
+      "rearArm": "",
+      "bagArm": 0.824,
+      "bagMax": 12,
+      "frontMax": 220,
+      "rearMax": 0,
+      "frontMin": "",
+      "density": "",
+      "tank1Capacity": 79,
+      "tank1Arm": 0.824,
+      "tank2Capacity": 0,
+      "tank2Arm": "",
+      "tas": 96,
+      "cruise": 15,
+      "climb": 18,
+      "descent": 10,
+      "taxi": 2,
+      "confirmed": false
+    }
+  ]
+}

@@ -286,6 +286,10 @@ public:
      */
     [[nodiscard]] auto upperBoundMaxMetric() const -> QString { return makeMetric(m_upperBoundMax); }
 
+    // Stable per-feature version key for local user acknowledgments. Not a source ID.
+    Q_PROPERTY(QString conflictID READ conflictID CONSTANT)
+    [[nodiscard]] QString conflictID() const { return m_conflictID; }
+
 private:
     // Transforms a height string such as "4500", "1500 GND" or "FL 130" into a
     // string that describes the height in meters. If the height string cannot
@@ -295,6 +299,7 @@ private:
     // Function used by estimatedLowerBoundMSL() and estimatedUpperBoundMSL()
     [[nodiscard]] static Units::Distance estimateBoundMSL(const QString& boundString, Units::Distance terrainElevation, Units::Pressure QNH, Units::Distance ownshipGeometricAltitude, Units::Distance ownshipBarometricAltitude);
 
+    QString m_conflictID;
     QString m_name;
     QString m_CAT;
     QString m_upperBound;

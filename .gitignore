@@ -37,3 +37,10 @@ generatedSources/vendor
 
 # Personal Claude Code permission grants (machine-specific)
 .claude/settings.local.json
+
+# Private aircraft exports and documents (never commit these).
+*.enroute-aircraft.json
+!tests/fixtures/D-TEST.enroute-aircraft.json
+private-aircraft/
+aircraft-documents/
+local-aircraft/
