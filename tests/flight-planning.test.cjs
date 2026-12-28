@@ -419,3 +419,35 @@ test('runway map changes invalidate old corrections but unchanged map preserves 
     const w=R.windComponents(92,92,10,15);approx(w.head,10);approx(w.cross,0);
     const tail=R.windComponents(272,92,10,15);approx(tail.head,-15);
 });
+
+
+test('missing phase rates preserve cruise, taxi, alternate and reserve but not arrival mass',()=>{
+    const profile={...p(),climb:'',descent:''}, input={...i(),climbMin:5,descMin:5};
+    const forecast={ok:true,minutes:60,rows:[{distanceNM:100,heading:90,gs:100,minutes:60,altitude:3000}]};
+    let r=P.calculate(profile,input,leg,null,forecast);
+    approx(r.totalMinutes,70);approx(r.fuel.cruise,20);approx(r.fuel.taxi,2);approx(r.fuel.reserve,10);
+    assert.ok(Number.isNaN(r.fuel.climb));assert.ok(Number.isNaN(r.fuel.required));assert.equal(r.mass.landing,null);
+    assert.ok(r.issues.some(x=>x.includes('Steigflugverbrauch')));
+    assert.ok(r.issues.some(x=>x.includes('Sinkflugverbrauch')));
+    input.climbFlow=30;input.descFlow=12;
+    assert.equal(P.calculate(profile,input,leg,null,forecast).mass.landing,null);
+    input.phaseConfirmed=true;r=P.calculate(profile,input,leg,null,forecast);
+    approx(r.fuel.trip,23.5);approx(r.fuel.climb,2.5);approx(r.fuel.descent,1);assert.ok(r.mass.landing);
+    assert.ok(r.issues.some(x=>x.includes('Planungsannahmen')));
+    assert.equal(profile.climb,'');
+    assert.equal(P.restorePlan(P.rememberPlan(P.blankRemembered(),'synthetic',input,3000,[]),'synthetic').plan.phaseConfirmed,false);
+});
+test('local AIP data is directional, date-limited and separate from map geometry',()=>{
+    const R=vm.createContext({});vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/qml/pages/RunwayPerformance.js'),'utf8').replace(/^\.pragma library\s*/,''),R);
+    const raw={airfieldKey:'synthetic-A',runwayId:'09',source:'Synthetic AIP edition',from:'2026-01-01',until:'2026-01-31',tora:500,toda:550,lda:480};
+    const rows=R.saveAipRecord([],raw);assert.equal(rows.length,1);
+    let r=R.selectAirfieldRunway(R.syncAirfield(R.blank(),{key:'synthetic-A',name:'A',elevation:100}),{id:'09',length:600});
+    assert.equal(r.tora,'');
+    r=R.syncAip(r,rows,'2026-01-10');assert.equal(r.tora,500);assert.equal(r.toda,550);assert.equal(r.lda,480);
+    assert.equal(R.syncAip(r,rows,'2026-02-01').tora,'');
+    assert.equal(R.syncAip(R.selectAirfieldRunway(r,{id:'27'}),rows,'2026-01-10').tora,'');
+    assert.equal(R.syncAip(R.syncAirfield(r,{key:'synthetic-B',name:'B'}),rows,'2026-01-10').tora,'');
+    assert.equal(R.saveAipRecord([],{...raw,toda:400}),null);
+    assert.equal(R.saveAipRecord([],{...raw,until:'2026-02-30'}),null);
+    assert.ok(R.inputIssues({...r,safety:20},'takeoff',true).some(x=>x.includes('Handbuch')));
+});

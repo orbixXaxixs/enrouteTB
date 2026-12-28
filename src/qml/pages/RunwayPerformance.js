@@ -11,7 +11,7 @@ function number(v) {
     return Number(v.trim().replace(",","."))
 }
 function positive(v){return Number.isFinite(v)&&v>0}
-function blank(){return {airport:"",airfieldKey:"",runwayId:"",runwayMapToken:"",runwayRestricted:false,weatherToken:"",manualMass:"",elevation:"",qnh:"",height:"",temp:"",runway:"",windFrom:"",wind:"",gust:"",
+function blank(){return {airport:"",airfieldKey:"",runwayId:"",runwayMapToken:"",aipToken:"",aipSource:"",aipUntil:"",runwayRestricted:false,weatherToken:"",manualMass:"",elevation:"",qnh:"",height:"",temp:"",runway:"",windFrom:"",wind:"",gust:"",
     surface:0,slope:"",grassPct:"",safety:"",tora:"",toda:"",lda:"",roll:"",total:"",source:"",
     manual:false,confirmed:false}}
 function windComponents(heading,from,speed,gust) {
@@ -146,6 +146,7 @@ function selectAirfieldRunway(input, runway) {
     var token=runway?JSON.stringify(runway):""
     if(next.runwayId===id&&next.runwayMapToken===token)return next
     next.runwayMapToken=token
+    next.aipToken="";next.aipSource="";next.aipUntil=""
     next.runwayRestricted=!!(runway&&runway.restricted)
     next.runwayId=id
     next.tora=runway&&positive(runway.tora)?runway.tora:""
@@ -173,3 +174,76 @@ function syncWeather(input, report) {
     return next
 }
 
+
+
+// Pilot-maintained local extract of published directional AIP distances.
+// No network scraping, geometry inference or reuse across runway directions.
+function validDate(s) {
+    if(typeof s!=="string"||!/^\d{4}-\d{2}-\d{2}$/.test(s))return false
+    var d=new Date(s+"T00:00:00Z")
+    return Number.isFinite(d.getTime())&&d.toISOString().slice(0,10)===s
+}
+function aipRecord(raw) {
+    if(!raw||typeof raw.airfieldKey!=="string"||!raw.airfieldKey||raw.airfieldKey.length>1000||
+        !/^(0[1-9]|[12][0-9]|3[0-6])[LCR]?$/.test(raw.runwayId)||
+        typeof raw.source!=="string"||!raw.source.trim()||raw.source.length>500||
+        !validDate(raw.from)||!validDate(raw.until)||raw.from>raw.until)return null
+    var r={airfieldKey:raw.airfieldKey,runwayId:raw.runwayId,source:raw.source.trim(),from:raw.from,until:raw.until}
+    for(var k of ["tora","toda","lda","asda"]){
+        var v=raw[k]
+        if(v===""||v===undefined||v===null){r[k]="";continue}
+        v=number(v);if(!positive(v)||v>20000)return null
+        r[k]=v
+    }
+    if(!["tora","toda","lda","asda"].some(k=>positive(r[k]))||
+        positive(r.tora)&&positive(r.toda)&&r.toda<r.tora||
+        positive(r.tora)&&positive(r.asda)&&r.asda<r.tora)return null
+    return r
+}
+function parseAipCache(raw) {
+    try {
+        if(typeof raw!=="string"||raw.length>262144)return null
+        var rows=JSON.parse(raw||"[]")
+        if(!Array.isArray(rows)||rows.length>300)return null
+        var result=[]
+        for(var row of rows){
+            var r=aipRecord(row)
+            if(!r||result.some(x=>x.airfieldKey===r.airfieldKey&&x.runwayId===r.runwayId))return null
+            result.push(r)
+        }
+        return result
+    }catch(e){return null}
+}
+function saveAipRecord(rows,raw) {
+    var r=aipRecord(raw)
+    if(!r||!Array.isArray(rows))return null
+    var next=rows.filter(x=>x.airfieldKey!==r.airfieldKey||x.runwayId!==r.runwayId)
+    if(next.length>=300)return null
+    return next.concat([r])
+}
+function syncAip(input, rows, day) {
+    var r=(rows||[]).find(x=>x.airfieldKey===input.airfieldKey&&x.runwayId===input.runwayId)
+    var live=r&&validDate(day)&&r.from<=day&&day<=r.until
+    var token=live?JSON.stringify(r):""
+    if((input.aipToken||"")===token)return input
+    var next=Object.assign({},input,{aipToken:token,aipSource:live?r.source:"",aipUntil:live?r.until:"",confirmed:false})
+    for(var k of ["tora","toda","lda"]){
+        // A missing value in the local AIP entry is not an implicit distance.
+        next[k]=live?r[k]:""
+    }
+    return next
+}
+function inputIssues(input,stage,manual) {
+    var issues=[]
+    if(!input.airport||!input.runwayId)issues.push("Flugplatz und Pistenrichtung auswählen.")
+    if(manual){
+        if(!positive(number(input.roll))||!positive(number(input.total))||number(input.total)<number(input.roll))issues.push("Rollstrecke und Gesamtstrecke aus dem Handbuch ergänzen.")
+        if(!String(input.source||"").trim())issues.push("Handbuchquelle und Korrekturen dokumentieren.")
+    }
+    if(!Number.isFinite(number(input.safety))||number(input.safety)<0||number(input.safety)>1000)issues.push("Sicherheitszuschlag eingeben.")
+    if(stage==="takeoff"){
+        if(!positive(number(input.tora))||!positive(number(input.toda))||number(input.toda)<number(input.tora))issues.push("Veröffentlichte TORA und TODA ergänzen.")
+    }else if(!positive(number(input.lda)))issues.push("Veröffentlichte LDA ergänzen.")
+    if(input.runwayRestricted)issues.push("Piste laut Kartendaten eingeschränkt.")
+    return issues
+}

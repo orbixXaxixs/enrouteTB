@@ -22,6 +22,7 @@ ColumnLayout {
     property var notices: []
     property int cursor: 0
     property bool loaded: false
+    property bool showInfoSpaces: true
     property real sampledWidth: 0
     readonly property real requestWidth: conflict.requestedWidth
     onRequestWidthChanged: if(loaded||queue.length)clear(qsTr("Korridor geändert – Profil neu laden."))
@@ -39,7 +40,7 @@ ColumnLayout {
         let map={}
         for(let s of samples)for(let a of s.spaces){
             let k=JSON.stringify([a.name,a.category,a.lower,a.upper,a.min,a.max])
-            if(!map[k])map[k]={label:a.name+" · "+a.lower+(a.min?" / min "+a.min:"")+" – "+a.upper+(a.max?" / max "+a.max:""),unknown:false}
+            if(!map[k])map[k]={category:a.category,label:a.name+" · "+a.lower+(a.min?" / min "+a.min:"")+" – "+a.upper+(a.max?" / max "+a.max:""),unknown:false}
             if(!RP.band(a,s.terrain,qnh))map[k].unknown=true
         }
         return Object.keys(map).map(k=>map[k])
@@ -183,12 +184,17 @@ ColumnLayout {
         text: view.planned.length?qsTr("Fluglinie: Steig-, Reise- und Sinkflug aus der Höhenleistungsplanung.")
              : view.levelDraft.length?qsTr("Gestrichelt: gewählte Reiseflughöhen MSL, keine berechnete Flugbahn. Korridorprüfung benötigt vollständige Flugphasen."):qsTr("Fluglinie fehlt: Reiseflughöhe wählen oder Höhenflugphasen und QNH ergänzen.")
     }
+    CheckBox { Layout.fillWidth:true; visible:view.loaded; text:qsTr("FIR/FIS im Diagramm anzeigen"); checked:view.showInfoSpaces; onToggled:view.showInfoSpaces=checked }
     Canvas {
         id: chart
         Layout.fillWidth: true
-        Layout.preferredHeight: 300
+        Layout.preferredHeight: 340
         visible: view.loaded
         property var sampleData: view.samples
+        property bool showInfoSpaces: view.showInfoSpaces
+        onShowInfoSpacesChanged: requestPaint()
+        onHeightChanged: requestPaint()
+        onAvailableChanged: if(available)requestPaint()
         property var planData: view.planned
         property var draftData: view.levelDraft
         onDraftDataChanged: requestPaint()
@@ -210,7 +216,7 @@ ColumnLayout {
             let ctx=getContext("2d");ctx.reset()
             ctx.fillStyle="#f8fafc";ctx.fillRect(0,0,width,height)
             if(!view.loaded||width<100||view.total<=0)return
-            let L=52,R=width-12,T=26,B=height-42,low=0,high=2000
+            let L=52,R=width-12,T=26,B=height-60,low=0,high=2000
             for(let s of sampleData)if(Number.isFinite(s.terrain)){low=Math.min(low,s.terrain);high=Math.max(high,s.terrain+1000)}
             for(let p of planData.concat(draftData))if(Number.isFinite(p.a)&&Number.isFinite(p.b)){low=Math.min(low,p.a,p.b);high=Math.max(high,p.a+1000,p.b+1000)}
             for(let o of obstacleData){low=Math.min(low,o.height);high=Math.max(high,o.height+500)}
@@ -224,6 +230,7 @@ ColumnLayout {
             }
             ctx.textAlign="left";ctx.fillStyle="#334155";ctx.fillText("ft MSL*",4,13)
             ctx.save();ctx.beginPath();ctx.rect(L,T,R-L,B-T);ctx.clip()
+            let placed=[], seen={}
             for(let i=0;i<sampleData.length;i++){
                 let s=sampleData[i],a=i===0?s.distance:(s.distance+sampleData[i-1].distance)/2,
                     b=i===sampleData.length-1?s.distance:(s.distance+sampleData[i+1].distance)/2
@@ -232,8 +239,21 @@ ColumnLayout {
                     if(!band)continue
                     let upper=Math.min(high,band.hi),lower=Math.max(low,band.lo)
                     if(upper<=lower)continue
-                    ctx.fillStyle=/RESTRICT|DANGER|PROHIBIT|^R$|^P$/.test(air.category.toUpperCase())?"rgba(194,65,65,0.35)":"rgba(59,130,246,0.24)"
+                    const style=RP.displayStyle(air.category)
+                    if(style.info&&!showInfoSpaces)continue
+                    ctx.fillStyle=style.fill
                     ctx.fillRect(x(a),y(upper),x(b)-x(a),y(lower)-y(upper))
+                    ctx.strokeStyle=style.line;ctx.lineWidth=.8
+                    ctx.beginPath();ctx.moveTo(x(a),y(lower));ctx.lineTo(x(b),y(lower));ctx.stroke()
+                    if(band.hi<=high){ctx.beginPath();ctx.moveTo(x(a),y(upper));ctx.lineTo(x(b),y(upper));ctx.stroke()}
+                    const key=JSON.stringify([air.name,air.category,air.lower,air.upper])
+                    if(!seen[key]){
+                        const label=String(air.name).slice(0,22)+" · "+air.lower
+                        const tx=x(a)+3,ty=Math.max(T+12,y(lower)-4),tw=ctx.measureText(label).width+5
+                        if(tx+tw<R&&!placed.some(p=>tx<p.x+p.w&&tx+tw>p.x&&Math.abs(ty-p.y)<13)){
+                            placed.push({x:tx,y:ty,w:tw,label:label,line:style.line});seen[key]=true
+                        }
+                    }
                 }
                 if(!Number.isFinite(s.terrain)){
                     ctx.fillStyle="#94a3b8";ctx.fillRect(x(a),B-8,x(b)-x(a),8)
@@ -244,6 +264,8 @@ ColumnLayout {
                     ctx.lineTo(x(s.distance),y(s.terrain));ctx.lineTo(x(s.distance),B);ctx.closePath();ctx.fill()
                 }
             }
+            ctx.font="10px sans-serif"
+            for(let p of placed){ctx.fillStyle="rgba(248,250,252,0.90)";ctx.fillRect(p.x,p.y-10,p.w,13);ctx.fillStyle=p.line;ctx.fillText(p.label,p.x+2,p.y)}
             ctx.strokeStyle="#0e7490";ctx.lineWidth=2.5
             for(let p of planData)if(Number.isFinite(p.a)&&Number.isFinite(p.b)){
                 ctx.beginPath();ctx.moveTo(x(p.start),y(p.a));ctx.lineTo(x(p.end),y(p.b));ctx.stroke()
@@ -275,12 +297,19 @@ ColumnLayout {
             for(let d of notamData)ctx.fillRect(x(d)-1,B+2,3,7)
             ctx.textAlign="center";ctx.fillStyle="#334155"
             for(let j=0;j<=4;j++)ctx.fillText((view.total*j/4).toFixed(1),x(view.total*j/4),B+22)
+            let last=-100
+            for(let wp of RP.waypointStations(view.routeData)){
+                const xx=x(wp.distance),label=String(wp.name).slice(0,16),w=ctx.measureText(label).width
+                ctx.strokeStyle="#334155";ctx.beginPath();ctx.moveTo(xx,B);ctx.lineTo(xx,B+6);ctx.stroke()
+                const tx=Math.max(L+w/2,Math.min(R-w/2,xx))
+                if(tx-w/2>last+4){ctx.fillText(label,tx,B+39);last=tx+w/2}
+            }
             ctx.textAlign="right";ctx.fillText("NM",R,height-4)
         }
     }
     Label {
         Layout.fillWidth: true; wrapMode: Text.Wrap; visible: view.loaded
-        text: qsTr("Braun Gelände · Blau/Rot Luftraum · Türkis Fluglinie · Rot Dreieck manuelles Hindernis · Grau am Fuß fehlende Geländedaten · Orange am Fuß Hindernis-NOTAM-Bezugspunkt · Am oberen Rand Stichproben-Konflikthinweise (sichtbare Listeneinträge). *Fluglinie/FL nur QNH-Näherung.")
+        text: qsTr("Braun Gelände · Luftraumkategorien: farbige Grenzlinien (Liste unten) · Türkis Fluglinie · Rot Dreieck manuelles Hindernis · Grau am Fuß fehlende Geländedaten · Orange am Fuß Hindernis-NOTAM-Bezugspunkt · Am oberen Rand Stichproben-Konflikthinweise (sichtbare Listeneinträge). *Fluglinie/FL nur QNH-Näherung.")
     }
     Label {
         Layout.fillWidth: true; wrapMode: Text.Wrap; visible: view.loaded
@@ -297,6 +326,7 @@ ColumnLayout {
         delegate: Label {
             required property var modelData
             Layout.fillWidth: true; wrapMode: Text.Wrap
+            color:RP.displayStyle(modelData.category).line
             text: modelData.label+(modelData.unknown?qsTr(" – teilweise nicht darstellbar"):"")
         }
     }
@@ -334,4 +364,5 @@ ColumnLayout {
         }
     }
 }
+
 

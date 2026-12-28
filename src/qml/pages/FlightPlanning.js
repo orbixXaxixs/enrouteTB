@@ -23,7 +23,7 @@ function blankProfile() {
 function profile(data) { return Object.assign(blankProfile(), data) }
 function blankPlan() {
     return {front:"",rear:"0",bag:"0",fuel1:"",fuel2:"0",windFrom:"",windSpeed:"",
-        climbMin:"",descMin:"",alternateMin:"",reserveMin:"",extraPct:"",burnOrder:0}
+        climbMin:"",descMin:"",climbFlow:"",descFlow:"",phaseConfirmed:false,alternateMin:"",reserveMin:"",extraPct:"",burnOrder:0}
 }
 // Wind direction is FROM true north; crosswind positive from the right.
 function windLeg(distance, track, tas, from, wind) {
@@ -194,7 +194,7 @@ function importAircraftEntries(text, allowLegacy) {
 }
 function optionalZero(v) { return v === "" || v === undefined || v === null ? 0 : number(v) }
 function calculate(p, i, route, vertical, forecastRoute) {
-    var r={issues:[], legs:[], fuel:null, tripFuel:NaN, mass:null, cg:null, routeMinutes:NaN, landingFuel:NaN}
+    var r={issues:[], legs:[], fuel:null, tripFuel:NaN, mass:null, cg:null, routeMinutes:NaN, totalMinutes:NaN, landingFuel:NaN}
     function issue(s) { if (r.issues.indexOf(s)<0) r.issues.push(s) }
     var n=function(k){return number(p[k])}, v=function(k){return number(i[k])}
     if (p.name==="D-TEST" || (typeof p.source==="string" && p.source.indexOf("D-TEST:")===0)) issue("D-TEST: ausschließlich Testprofil, nicht für den Flugbetrieb.")
@@ -229,25 +229,36 @@ function calculate(p, i, route, vertical, forecastRoute) {
     if (!tanksOK) issue("Tankmengen oder bestätigte ausfliegbare Tankkapazitäten fehlen bzw. sind überschritten.")
     var taxi=n("taxi"), cruise=n("cruise"), climb=n("climb"), desc=n("descent")
     var cm=optionalZero(i.climbMin),dm=optionalZero(i.descMin),am=optionalZero(i.alternateMin),rm=v("reserveMin"),pct=optionalZero(i.extraPct)
-    var phaseOK=nonnegative(taxi)&&positive(cruise)&&nonnegative(cm)&&nonnegative(dm)&&
-        (cm===0||positive(climb))&&(dm===0||positive(desc))
-    if (!phaseOK && !vertical) issue("Flugverbrauch und Phasendauern prüfen.")
-    if(!vertical&&(i.climbMin===""||i.descMin===""))issue("Reiseflug-Schätzung: nicht eingegebene Steig-/Sinkzeiten sind nicht enthalten.")
-    // Trip and destination mass do not depend on end-reserve or contingency input.
-    if(routeOK&&((vertical&&vertical.ready&&nonnegative(vertical.fuel))||phaseOK)) {
-        var trip=vertical?vertical.fuel:minutes*cruise/60+(cm===0?0:cm*climb/60)+(dm===0?0:dm*desc/60)
-        if(nonnegative(trip)&&nonnegative(taxi)){
-            r.tripFuel=trip
-            r.landingFuel=tanksOK?f1+f2-taxi-trip:NaN
-            if(r.landingFuel<0)issue("Kraftstoff reicht rechnerisch nicht bis zum Ziel.")
-            var contingency=nonnegative(pct)?trip*pct/100:NaN, alternate=nonnegative(am)&&positive(cruise)?am*cruise/60:NaN,
-                reserve=positive(rm)&&positive(cruise)?rm*cruise/60:NaN
-            var required=taxi+trip+contingency+alternate+reserve
-            r.fuel={taxi:taxi,trip:trip,contingency:contingency,alternate:alternate,reserve:reserve,required:required,
-                landing:r.landingFuel,margin:tanksOK&&Number.isFinite(required)?f1+f2-required:NaN}
-            if(!Number.isFinite(required))issue("Positive Endreserve und gültige Zuschläge erforderlich; Gesamtbedarf offen.")
-            if(tanksOK&&r.fuel.margin<0)issue("Kraftstoffbedarf einschließlich eingegebener Reserven überschreitet Vorrat.")
-        }
+    var manualClimb=i.climbFlow!==undefined&&i.climbFlow!=="",manualDesc=i.descFlow!==undefined&&i.descFlow!==""
+    if(!vertical){
+        if(manualClimb)climb=i.phaseConfirmed===true?v("climbFlow"):NaN
+        if(manualDesc)desc=i.phaseConfirmed===true?v("descFlow"):NaN
+        if((manualClimb||manualDesc)&&i.phaseConfirmed===true)issue("Manuelle Phasenverbräuche: Planungsannahmen, nicht automatisch bestätigte Handbuchwerte.")
+        if(!nonnegative(cm)||!nonnegative(dm))issue("Flugverbrauch: gültige Steig-/Sinkzeiten eingeben.")
+        if(cm>0&&!positive(climb))issue("Flugverbrauch: Steigflugverbrauch (l/h) ergänzen und manuelle Werte bestätigen.")
+        if(dm>0&&!positive(desc))issue("Flugverbrauch: Sinkflugverbrauch (l/h) ergänzen und manuelle Werte bestätigen.")
+        if(!positive(cruise))issue("Flugverbrauch: Reiseverbrauch aus Profil fehlt.")
+        if(i.climbMin===""||i.descMin==="")issue("Reiseflug-Schätzung: nicht eingegebene Steig-/Sinkzeiten sind nicht enthalten.")
+    }
+    if(!nonnegative(taxi)){issue("Flugverbrauch: Rollverbrauch aus Profil fehlt.");taxi=NaN}
+    if(routeOK){
+        r.totalMinutes=vertical?minutes:nonnegative(cm)&&nonnegative(dm)?minutes+cm+dm:NaN
+        function phaseFuel(name){return Array.isArray(vertical.legs)&&vertical.legs.every(l=>nonnegative(l.fuel)&&["Reise","Steigen","Sinken"].includes(l.phase))?vertical.legs.filter(l=>l.phase===name).reduce((sum,l)=>sum+l.fuel,0):NaN}
+        var cruiseFuel=vertical?phaseFuel("Reise"):positive(cruise)?minutes*cruise/60:NaN
+        var climbFuel=vertical?phaseFuel("Steigen"):cm===0?0:nonnegative(cm)&&positive(climb)?cm*climb/60:NaN
+        var descentFuel=vertical?phaseFuel("Sinken"):dm===0?0:nonnegative(dm)&&positive(desc)?dm*desc/60:NaN
+        var trip=vertical?vertical.fuel:cruiseFuel+climbFuel+descentFuel
+        if(nonnegative(trip))r.tripFuel=trip;else trip=NaN
+        r.landingFuel=tanksOK&&nonnegative(taxi)&&nonnegative(trip)?f1+f2-taxi-trip:NaN
+        if(r.landingFuel<0)issue("Kraftstoff reicht rechnerisch nicht bis zum Ziel.")
+        var contingency=nonnegative(pct)&&nonnegative(trip)?trip*pct/100:NaN,
+            alternate=nonnegative(am)&&positive(cruise)?am*cruise/60:NaN,
+            reserve=positive(rm)&&positive(cruise)?rm*cruise/60:NaN
+        var required=taxi+trip+contingency+alternate+reserve
+        r.fuel={taxi:taxi,cruise:cruiseFuel,climb:climbFuel,descent:descentFuel,trip:trip,contingency:contingency,alternate:alternate,reserve:reserve,
+            required:required,landing:r.landingFuel,margin:tanksOK&&Number.isFinite(required)?f1+f2-required:NaN}
+        if(!positive(rm)||!nonnegative(pct)||!nonnegative(am))issue("Positive Endreserve und gültige Zuschläge erforderlich; Gesamtbedarf offen.")
+        if(tanksOK&&r.fuel.margin<0)issue("Kraftstoffbedarf einschließlich eingegebener Reserven überschreitet Vorrat.")
     }
     var em=n("empty"), mo=n("moment"), density=n("density"), mt=n("maxTakeoff"), ml=n("maxLanding")
     var front=v("front"),rear=optionalZero(i.rear),bag=optionalZero(i.bag)
@@ -270,7 +281,7 @@ function calculate(p, i, route, vertical, forecastRoute) {
     function point(a,b,label) {
         var mass=dryMass+(a+b)*density
         var moment=dryMoment+(a>0?a*density*arm1:0)+(b>0?b*density*arm2:0)
-        return {name:label,mass:mass,cg:moment/mass,moment:moment}
+        return {name:label,mass:mass,cg:moment/mass,moment:moment,fuel:a+b}
     }
     function after(burn,label) {
         if (!nonnegative(burn)||burn>f1+f2) return null
@@ -289,7 +300,7 @@ function calculate(p, i, route, vertical, forecastRoute) {
     if (ramp.mass>mt) issue("Beladene Masse vor Rollen über maximaler Abflugmasse (Rampenlimit separat prüfen).")
     if (!takeoff) issue("Startmasse nicht berechenbar: Rollverbrauch prüfen.")
     else if (takeoff.mass>mt) issue("Maximale Abflugmasse überschritten.")
-    if (!landing) issue(Number.isFinite(r.tripFuel)?"Landemasse nicht berechenbar: Kraftstoffvorrat reicht nicht.":"Landemasse offen: Flugkraftstoffbedarf mangels Route, Wind oder Leistungsdaten nicht berechenbar.")
+    if (!landing) issue(Number.isFinite(r.tripFuel)&&nonnegative(taxi)?"Landemasse nicht berechenbar: Kraftstoffvorrat reicht nicht.":"Landemasse offen: fehlende Kraftstoff-Teildaten ergänzen.")
     else if (landing.mass>ml) issue("Maximale Landemasse überschritten.")
     if (final&&final.mass>ml) issue("Maximale Landemasse nach Ausweichflug überschritten.")
     // CG limits: piecewise-linear forward/aft limits in MASS/CG coordinates.
@@ -352,7 +363,7 @@ var aircraftLoadKeys = ["rear","bag","fuel1","fuel2","burnOrder"]
 var planLoadKeys = generalPlanKeys.concat(aircraftLoadKeys)
 function emptyPlanningInputs() {
     var p=blankPlan()
-    Object.keys(p).forEach(function(k){p[k]=k==="burnOrder"?0:""})
+    Object.keys(p).forEach(function(k){p[k]=k==="burnOrder"?0:k==="phaseConfirmed"?false:""})
     return p
 }
 function blankRemembered() { return {version:1, general:{}, aircraft:[]} }
@@ -412,7 +423,7 @@ function migrateRemembered(raw,oldKey,currentKey) {
 }
 function resetPlanningSection(plan,section) {
     var result=copy(plan), empty=emptyPlanningInputs()
-    var keys=section==="load"?planLoadKeys:section==="route"?["windFrom","windSpeed","climbMin","descMin"]:[]
+    var keys=section==="load"?planLoadKeys:section==="route"?["windFrom","windSpeed","climbMin","descMin","climbFlow","descFlow","phaseConfirmed"]:[]
     keys.forEach(function(k){result[k]=empty[k]})
     return result
 }
@@ -588,7 +599,7 @@ function cgChartGeometry(result, keys) {
     for(var j=0;j<keys.length;j++){
         var p=result.mass[keys[j]]
         if(p&&Number.isFinite(p.cg)&&positive(p.mass)){
-            xs.push(p.cg);ys.push(p.mass);points.push({cg:p.cg,mass:p.mass,index:j+1})
+            xs.push(p.cg);ys.push(p.mass);points.push({cg:p.cg,mass:p.mass,index:j+1,name:p.name,fuel:p.fuel})
         }
     }
     var tr=result.cg.trajectory||[]
@@ -602,7 +613,14 @@ function cgChartGeometry(result, keys) {
     }
     var x0=Math.min.apply(null,xs),x1=Math.max.apply(null,xs),y0=Math.min.apply(null,ys),y1=Math.max.apply(null,ys)
     var dx=Math.max(.01,x1-x0),dy=Math.max(1,y1-y0)
-    return {xmin:x0-dx*.15,xmax:x1+dx*.15,ymin:y0-dy*.15,ymax:y1+dy*.15,
+    function axis(lo,hi,span,base){
+        var step=base
+        while(span/step>7)step*=2
+        return {lo:Math.floor((lo-span*.08)/step)*step,hi:Math.ceil((hi+span*.08)/step)*step,step:step}
+    }
+    var ax=axis(x0,x1,dx,.025),ay=axis(y0,y1,dy,50)
+    return {xmin:ax.lo,xmax:ax.hi,ymin:ay.lo,ymax:ay.hi,xstep:ax.step,ystep:ay.step,
         polygon:poly,points:points,trajectory:trajectory,out:result.cg.out}
 }
+
 

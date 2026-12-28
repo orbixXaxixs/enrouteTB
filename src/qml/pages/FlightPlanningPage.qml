@@ -33,7 +33,7 @@ Page {
         if(section===index)return
         sectionTrail=sectionTrail.concat([section])
         section=index
-        if(index===2)refreshPlanningWeather()
+        if(index===2){runwayNotice="";applyRunwayData()}
         if(index===3){if(sharedForecast)preferredMslHeight=ForecastWindProvider.planningAltitudeFeet;applyAltitudeWeather()}
     }
     function showRunwayTab() { openSection(2) }
@@ -60,8 +60,10 @@ Page {
         Navigator.flightRoute.geoPath,ForecastWindProvider.planningDepartureEpoch,ForecastWindProvider.planningAltitudeFeet,ForecastWindProvider.planningLegAltitudes,
         activeProfile.tas,activeProfile.cruise,planningWeatherSnapshot?planningWeatherSnapshot.downloaded:0) : null
     readonly property string planningWindNotice: sharedForecast?WindMath.planningWarnings(planningWeatherSnapshot,ForecastWindProvider.planningDepartureEpoch,forecastClock/1000).map(WindMath.planningWarningText).join("\n"):""
+    readonly property string staleWindNotice: sharedForecast&&WindMath.planningWarnings(planningWeatherSnapshot,ForecastWindProvider.planningDepartureEpoch,forecastClock/1000).includes("stale")?WindMath.planningWarningText("stale"):""
     function effectiveInputs() {
         let p=Object.assign({},effectivePlan.plan)
+        if(altitudeEnabled&&!baseCruiseFallback){p.climbFlow="";p.descFlow="";p.phaseConfirmed=false}
         if(ForecastWindProvider.planningWindMode==="manual"&&ForecastWindProvider.planningRouteKey===windRouteKey){
             const d=Navigator.wind.directionFrom.toDEG(),v=Navigator.wind.speed.toKN()
             p.windFrom=Number.isFinite(d)?d:"";p.windSpeed=Number.isFinite(v)?v:""
@@ -83,6 +85,9 @@ Page {
     property var planData: Planning.blankPlan()
     property bool initialized: false
     property string notice: ""
+    property string runwayNotice: ""
+    property var aipRows: []
+    readonly property string aipDay: new Date(Math.max(forecastClock, sharedForecast&&Number.isFinite(ForecastWindProvider.planningDepartureEpoch)?ForecastWindProvider.planningDepartureEpoch*1000:0)).toISOString().slice(0,10)
     readonly property var activeProfile: Planning.fromAircraft(Navigator.aircraft)
     readonly property var routeData: {
         const legs = Navigator.flightRoute.legs
@@ -90,7 +95,7 @@ Page {
         for (let k=0; k<legs.length; k++) {
             const l = legs[k]
             result.push({name: l.startPoint.shortName + " → " + l.endPoint.shortName,
-                         distance: l.distance.toNM(), track: l.TC.toDEG(), a: l.startPoint.coordinate, b: l.endPoint.coordinate})
+                         startName:l.startPoint.shortName,endName:l.endPoint.shortName, distance: l.distance.toNM(), track: l.TC.toDEG(), a: l.startPoint.coordinate, b: l.endPoint.coordinate})
         }
         return result
     }
@@ -404,6 +409,7 @@ Page {
                 else if(r.runwayId&&distances.length>0)r=Runway.selectAirfieldRunway(r,null)
                 if(!r.runwayId&&distances.length===1&&!distances[0].restricted)
                     r=Runway.selectAirfieldRunway(r,distances[0])
+                r=Runway.syncAip(r,aipRows,aipDay)
                 r=Runway.syncWeather(r,weatherAt(wp))
             }
             const mass=runwayMass(stage);r.calculationMass=Number.isFinite(mass)?mass:null
@@ -419,6 +425,7 @@ Page {
         let a=Planning.copy(runwayInputs)
         a[stage]=Runway.selectAirfieldRunway(Runway.syncAirfield(a[stage],airfieldIdentity(wp)),rows[index]||null)
         runwayInputs=a
+        applyRunwayData()
     }
     function selectAlternate(wp){
         alternateWaypoint=wp?wp.copy():null
@@ -440,7 +447,7 @@ Page {
         target:WeatherDataProvider
         function onDownloadingChanged(){page.weatherTick++;page.applyRunwayData()}
     }
-    onRunwayStageChanged: if(initialized&&!restoring){runwayDetailsExpanded=false;applyRunwayData()}
+    onRunwayStageChanged: if(initialized&&!restoring){runwayNotice="";runwayDetailsExpanded=false;applyRunwayData()}
     onRunwayWeatherChanged: if(initialized&&!restoring&&section===2)applyRunwayData()
     function runwayMass(index) {
         const m=calculation.mass
@@ -459,10 +466,25 @@ Page {
         const computed=runwayMass(runwayStage)
         return currentRunway.manualMass!=="" ? (Number.isFinite(manual) && manual>0 && (!Number.isFinite(computed)||manual>=computed)) : (Number.isFinite(computed)&&computed>0)
     }
+    readonly property var runwayMissing: Runway.inputIssues(currentRunway,runwayStages[runwayStage],
+        currentRunway.manual||!Runway.supportsAuto(runwayModel,runwayStages[runwayStage]))
+    function saveLocalAip(source,from,until) {
+        const r=currentRunway
+        const previous=aipRows.find(x=>x.airfieldKey===r.airfieldKey&&x.runwayId===r.runwayId&&x.source===source.trim()&&x.from===from&&x.until===until)
+        // Do not silently re-date distances from a different edition.
+        const data=Runway.saveAipRecord(aipRows,{airfieldKey:r.airfieldKey,runwayId:r.runwayId,source:source,from:from,until:until,
+            tora:runwayStage===0?r.tora:previous?previous.tora:"",toda:runwayStage===0?r.toda:previous?previous.toda:"",lda:runwayStage>0?r.lda:previous?previous.lda:""})
+        if(!data||from>aipDay||until<aipDay||(runwayStage===0&&(!Runway.positive(Runway.number(r.tora))||!Runway.positive(Runway.number(r.toda))))||(runwayStage>0&&!Runway.positive(Runway.number(r.lda)))){runwayNotice=qsTr("AIP-Quelle, gültigen Zeitraum und veröffentlichte Strecken prüfen.");return false}
+        if(Runway.parseAipCache(saved.aipDistancesJson)===null){runwayNotice=qsTr("Vorhandener AIP-Speicher ungültig; keine Daten überschrieben.");return false}
+        aipRows=data;saved.aipDistancesJson=JSON.stringify(data);saved.sync()
+        applyRunwayData();runwayNotice=qsTr("AIP-Eintrag lokal gespeichert. Gültigkeit und aktuelle NOTAM prüfen.");return true
+    }
     function editRunway(key,value) {
         const a=Planning.copy(runwayInputs)
         if(key==="runwayId"){a[runwayStage]=Runway.selectAirfieldRunway(a[runwayStage],{id:value})}
         else a[runwayStage][key]=value
+        if(["tora","toda","lda"].includes(key)){a[runwayStage].aipSource="";a[runwayStage].aipUntil=""}
+        if(key!=="confirmed")runwayNotice=""
         if(key==="qnh"||key==="elevation"){const r=a[runwayStage],h=Runway.pressureAltitude(Runway.number(r.elevation),Runway.number(r.qnh));r.height=Number.isFinite(h)?h:""}
         if(key!=="confirmed"){
             a[runwayStage].confirmed=false
@@ -519,6 +541,7 @@ Page {
         property string planAircraftSignature: ""
         property string rememberedJson: ""
         property string heightReference: ""
+        property string aipDistancesJson: ""
     }
     FlightPlanningReport { id: pdfReport }
     Component.onCompleted: {
@@ -531,6 +554,9 @@ Page {
                     if (migration.count) notice=qsTr("Bisherige Profile in die Luftfahrzeugbibliothek kopiert. Bitte das passende Luftfahrzeug auswählen.")
                 } else notice=qsTr("Profilübernahme nicht abgeschlossen; alte Daten bleiben erhalten: %1").arg(migration.error)
             }
+            const localAip=Runway.parseAipCache(saved.aipDistancesJson)
+            if(localAip)aipRows=localAip
+            else notice=qsTr("Lokale AIP-Daten ungültig; ursprüngliche Daten bleiben erhalten.")
             const existing=Planning.parseRemembered(saved.rememberedJson)
             if(!existing) {
                 notice=qsTr("Gespeicherte Planungsvorgaben konnten nicht geladen werden.")
@@ -543,7 +569,7 @@ Page {
         initialized = true
         section = Math.max(0, Math.min(3, initialTab))
         applyRunwayData()
-        if(section===2)refreshPlanningWeather()
+        if(section===2)applyRunwayData()
         // Legacy fields are retired only after the new local record is written.
         if(!saved.rememberedJson.length)persistPreferences()
     }
@@ -651,6 +677,7 @@ Page {
     function setPlan(key, value) {
         let next=Planning.copy(planData)
         next[key]=value
+        if(["climbFlow","descFlow","climbMin","descMin"].includes(key))next.phaseConfirmed=false
         planData=next
         if(Planning.planLoadKeys.includes(key))persistPreferences()
     }
@@ -669,6 +696,7 @@ Page {
         t += qsTr("Planungswerte vor dem Flug mit der tatsächlichen Beladung und Kraftstoffmenge abgleichen.") + "\n"
         t += "EINGABEN\n"
         for (let d of planFields) t += d.label + ": " + (effectivePlan.plan[d.key] === "" ? "—" : effectivePlan.plan[d.key]) + "\n"
+        t += "Flugzeit inkl. eingegebener Phasen (min): "+fmt(c.totalMinutes,1)+"\n"
         t += "Tankreihenfolge: " + ["nicht festgelegt","Tank 1 zuerst","Tank 2 zuerst"][Number(planData.burnOrder)] + "\n"
         t += "\nFLUGZEUGDATEN\n"
         for (let d of profileFields) t += d.label + ": " + (effectivePlan.profile[d.key] === "" ? "—" : effectivePlan.profile[d.key]) + "\n"
@@ -707,7 +735,7 @@ Page {
         t += "\nSTART / LANDUNG (Entwurf) – " + Runway.names[Runway.types.indexOf(runwayModel)]+"\n"
         for(let k=0;k<runwayStages.length;k++) {
             t += ["Start","Ziel","Ausweichplatz"][k]+": "+runwayInputs[k].airport+" "+runwayInputs[k].runwayId+"\n"
-            for(let key of ["manualMass","elevation","qnh","height","temp","runway","windFrom","wind","gust","surface","slope","grassPct","safety","tora","toda","lda","manual","roll","total","source","confirmed"])
+            for(let key of ["manualMass","elevation","qnh","height","temp","runway","windFrom","wind","gust","surface","slope","grassPct","safety","tora","toda","lda","manual","roll","total","source","aipSource","aipUntil","confirmed"])
                 if(runwayInputs[k][key]!=="")t+=key+": "+runwayInputs[k][key]+"\n"
             t+=runwayText(runwayResults[k])+"\n"
         }
@@ -726,10 +754,24 @@ Page {
         {key:"windSpeed",label:qsTr("Windgeschwindigkeit (kt)")},
         {key:"climbMin",label:qsTr("Zusätzliche Steigflugzeit (min)")},
         {key:"descMin",label:qsTr("Zusätzliche Sinkflugzeit (min)")},
+        {key:"climbFlow",label:qsTr("Manueller Steigverbrauch (l/h)")},
+        {key:"descFlow",label:qsTr("Manueller Sinkverbrauch (l/h)")},
+        {key:"phaseConfirmed",label:qsTr("Manuelle Phasenwerte bestätigt")},
         {key:"extraPct",label:qsTr("Verbrauchszuschlag auf Flugbedarf (%)")},
         {key:"alternateMin",label:qsTr("Ausweichflug (min bei Reiseflugverbrauch)")},
         {key:"reserveMin",label:qsTr("Endreserve (min bei Reiseflugverbrauch)")}
     ]
+    component PhaseInputs: ColumnLayout {
+        Layout.fillWidth:true
+        visible:!page.altitudeEnabled||page.baseCruiseFallback
+        NumericInput { caption:qsTr("Steigverbrauch für diesen Flug (l/h)"); currentValue:page.planData.climbFlow; onEdited:v=>page.setPlan("climbFlow",v) }
+        NumericInput { caption:qsTr("Sinkverbrauch für diesen Flug (l/h)"); currentValue:page.planData.descFlow; onEdited:v=>page.setPlan("descFlow",v) }
+        CheckBox { Layout.fillWidth:true; visible:page.planData.climbFlow!==""||page.planData.descFlow!==""
+            text:qsTr("Manuelle Verbrauchswerte als Schätzung verwenden")
+            enabled:(page.planData.climbFlow===""||Planning.positive(Planning.number(page.planData.climbFlow)))&&(page.planData.descFlow===""||Planning.positive(Planning.number(page.planData.descFlow)))
+            checked:page.planData.phaseConfirmed===true; onToggled:page.setPlan("phaseConfirmed",checked) }
+        Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("Leer = Profilwert. Manuelle Werte gelten nur für diese Planung.") }
+    }
     readonly property var profileFields: [
         {key:"empty",label:qsTr("Leermasse inkl. nicht ausfliegbaren Kraftstoffs (kg)")},
         {key:"moment",label:qsTr("Leermoment (kg·m)")},
@@ -761,6 +803,9 @@ Page {
     ]
     readonly property var fuelRows: [
         {key:"taxi",label:qsTr("Anlassen und Rollen")},
+        {key:"cruise",label:qsTr("Reiseflug")},
+        {key:"climb",label:qsTr("Steigflug")},
+        {key:"descent",label:qsTr("Sinkflug")},
         {key:"trip",label:qsTr("Flugbedarf bis Ziel")},
         {key:"contingency",label:qsTr("Verbrauchszuschlag")},
         {key:"alternate",label:qsTr("Ausweichflug")},
@@ -777,6 +822,22 @@ Page {
         {key:"emptyFuel",label:qsTr("Ohne ausfliegbaren Kraftstoff")}
     ]
 
+    Dialog {
+        id:aipDialog
+        title:qsTr("AIP-Strecken speichern")
+        modal:true
+        width:Math.min(page.width-24,440)
+        anchors.centerIn:parent
+        standardButtons:Dialog.Cancel
+        contentItem:ColumnLayout {
+            Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("Nur tatsächlich veröffentlichte, für diese Pistenrichtung geprüfte Strecken speichern. Quelle und Gültigkeit angeben.") }
+            TextField { id:aipSourceField; Layout.fillWidth:true; placeholderText:qsTr("AIP-Ausgabe / Seite / Quelle") }
+            TextField { id:aipFromField; Layout.fillWidth:true; placeholderText:qsTr("Gültig ab (JJJJ-MM-TT)") }
+            TextField { id:aipUntilField; Layout.fillWidth:true; placeholderText:qsTr("Gültig bis (JJJJ-MM-TT)") }
+            Label { Layout.fillWidth:true; wrapMode:Text.Wrap; visible:page.runwayNotice.length>0; text:page.runwayNotice }
+            Button { Layout.fillWidth:true; text:qsTr("Lokal speichern"); onClicked:if(page.saveLocalAip(aipSourceField.text,aipFromField.text,aipUntilField.text))aipDialog.close() }
+        }
+    }
     Dialog {
         id:alternateSearch
         title:qsTr("Ausweichflugplatz auswählen")
@@ -1023,7 +1084,7 @@ Page {
                     textFormat:Text.PlainText; font.bold:true; color:page.actionColor; wrapMode:Text.Wrap
                 }
                 Label {
-                    visible: page.notice.length > 0 && (page.section===0||page.section===2||page.section===4||page.section===5)
+                    visible: page.notice.length > 0 && (page.section===0)
                     Layout.fillWidth: true
                     Layout.leftMargin:12; Layout.rightMargin:12
                     text: page.notice
@@ -1073,10 +1134,11 @@ Page {
                         model:page.planFields.filter(f=>["climbMin","descMin"].includes(f.key))
                         delegate:NumericInput {
                             required property var modelData
-                            visible:!page.altitudeEnabled
+                            visible:!page.altitudeEnabled||page.baseCruiseFallback
                             caption:modelData.label;currentValue:page.planData[modelData.key];onEdited:newValue=>page.setPlan(modelData.key,newValue)
                         }
                     }
+                    PhaseInputs {}
                     MenuRow { text:qsTr("Höhenprofil und Flugleistung"); description:qsTr("Höhenwind und getrennte Flugphasen"); artwork:"/icons/material/ic_speed.svg"; onClicked:page.openSection(3) }
                     Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:page.altitudeEnabled&&page.verticalEnabled?qsTr("Strecke und Kraftstoff getrennt nach Flugphasen. Höhenwind im Bereich Höhe eingeben."):qsTr("Reiseflug für die gesamte Strecke; Steig- und Sinkzeiten werden zusätzlich angesetzt.") }
                     Button { Layout.fillWidth:true; text:qsTr("Bereich zurücksetzen"); onClicked:page.askReset("route") }
@@ -1138,8 +1200,9 @@ Page {
                     RowLayout {
                         Layout.fillWidth:true
                         Metric { caption:qsTr("Strecke"); value:page.routeData.length?page.fmt(page.routeDistance,1)+" NM":"—" }
-                        Metric { caption:page.detailedPhasesReady?qsTr("Gesamtflugzeit"):qsTr("Reisezeit"); value:Number.isFinite(page.calculation.routeMinutes)?page.fmt(page.calculation.routeMinutes,1)+" min":"—" }
+                        Metric { caption:qsTr("Flugzeit (Entwurf)"); value:Number.isFinite(page.calculation.totalMinutes)?page.fmt(page.calculation.totalMinutes,1)+" min":"—" }
                     }
+                    Label { Layout.fillWidth:true; wrapMode:Text.Wrap; visible:!page.detailedPhasesReady&&Number.isFinite(page.calculation.routeMinutes); text:qsTr("Reiseflug: %1 min · zusätzliche Flugphasen gemäß Eingabe").arg(page.fmt(page.calculation.routeMinutes,1)) }
                     SectionTitle { text:qsTr("Kraftstoff") }
                     FuelResult { caption:qsTr("Vorrat"); value:Planning.number(page.planData.fuel1)>=0&&Planning.number(page.planData.fuel2)>=0?page.fmt(Planning.number(page.planData.fuel1)+Planning.number(page.planData.fuel2),1)+" l":"—" }
                     FuelResult { caption:qsTr("Gesamtbedarf inkl. Reserven"); value:page.calculation.fuel?page.fmt(page.calculation.fuel.required,1)+" l":"—" }
@@ -1175,7 +1238,9 @@ Page {
                     Layout.rightMargin: 12
                     spacing: 8
                     SectionTitle { text: qsTr("Kraftstoff") }
-                    InfoPanel { visible:page.planningWindNotice.length>0; message:page.planningWindNotice }
+                    InfoPanel { visible:page.calculation.issues.some(x=>x.indexOf("Flugverbrauch")>=0); message:page.calculation.issues.filter(x=>x.indexOf("Flugverbrauch")>=0).join("\n") }
+                    Button { Layout.fillWidth:true; text:qsTr("Flugphasen und Verbrauch ergänzen"); onClicked:page.openSection(4) }
+                    InfoPanel { visible:page.staleWindNotice.length>0; message:page.staleWindNotice }
                     InfoPanel { visible:page.baseCruiseFallback; message:qsTr("Basis-Reiseflug-Schätzung: fehlende Flugphasen berücksichtigen.") }
                     Repeater {
                         model: page.fuelRows
@@ -1196,10 +1261,11 @@ Page {
                     spacing: 8
 
                     InfoPanel { visible:!page.loadValuesComplete; message:qsTr("Fehlende Pflichtangaben; Teilergebnisse sind weiterhin sichtbar.") }
-                    InfoPanel { visible:page.planningWindNotice.length>0; message:page.planningWindNotice }
+                    InfoPanel { visible:page.staleWindNotice.length>0; message:page.staleWindNotice }
                     InfoPanel { visible:page.baseCruiseFallback; message:qsTr("Landemasse aus Basis-Reiseflug-Schätzung; fehlende Flugphasen berücksichtigen.") }
                     InfoPanel { visible:!page.calculation.mass||!page.calculation.mass.landing; message:page.calculation.issues.filter(s=>s.indexOf("Landemasse")>=0||s.indexOf("Wind")>=0||s.indexOf("Flugverbrauch")>=0).join("\n")||qsTr("Landemasse fehlt: Route, Leistungsdaten und Kraftstoff prüfen.") }
                     Label { Layout.fillWidth:true; visible:Number.isFinite(page.calculation.landingFuel); text:qsTr("Kraftstoff am Ziel: %1 l").arg(page.fmt(page.calculation.landingFuel,1)) }
+                    Button { Layout.fillWidth:true; visible:!Number.isFinite(page.calculation.tripFuel); text:qsTr("Flugphasen und Verbrauch ergänzen"); onClicked:page.openSection(4) }
                     Button { Layout.fillWidth:true; text:qsTr("Beladung bearbeiten"); onClicked:page.openSection(5) }
                     SectionTitle { text: qsTr("Masse und Schwerpunkt") }
                     Repeater {
@@ -1220,6 +1286,7 @@ Page {
                         Layout.preferredHeight:300
                         visible:chartGeometry!==null
                         readonly property var chartGeometry:Planning.cgChartGeometry(page.calculation,page.massRows.map(d=>d.key))
+                        property int chosenPoint: -1
                         property bool rendered:false
                         property bool paintFailed:false
                         function repaint(){rendered=false;paintFailed=false;if(available&&visible)requestPaint()}
@@ -1240,18 +1307,31 @@ Page {
                                 const y=v=>height-42-(height-65)*(v-e.ymin)/(e.ymax-e.ymin)
                                 ctx.font="12px sans-serif";ctx.lineWidth=1;ctx.fillStyle=ink
                                 ctx.fillText("kg",8,15);ctx.fillText("Schwerpunkt (mm)",Math.max(50,width/2-55),height-4)
-                                for(let t=0;t<=4;t++){
-                                    const vx=e.xmin+(e.xmax-e.xmin)*t/4,vy=e.ymin+(e.ymax-e.ymin)*t/4
-                                    ctx.strokeStyle=grid;ctx.beginPath();ctx.moveTo(x(vx),23);ctx.lineTo(x(vx),height-42);ctx.moveTo(48,y(vy));ctx.lineTo(width-22,y(vy));ctx.stroke()
-                                    ctx.fillText((vx*1000).toFixed(0),x(vx)-12,height-25);ctx.fillText(vy.toFixed(0),4,y(vy)+4)
+                                for(let v=e.xmin;v<=e.xmax+1e-8;v+=e.xstep){
+                                    const xx=x(v);ctx.strokeStyle=grid;ctx.beginPath();ctx.moveTo(xx,23);ctx.lineTo(xx,height-42);ctx.stroke()
+                                    ctx.fillText((v*1000).toFixed(0),xx-12,height-25)
+                                }
+                                for(let v=e.ymin;v<=e.ymax+1e-8;v+=e.ystep){
+                                    const yy=y(v);ctx.strokeStyle=grid;ctx.beginPath();ctx.moveTo(48,yy);ctx.lineTo(width-22,yy);ctx.stroke()
+                                    ctx.fillText(v.toFixed(0),4,yy+4)
                                 }
                                 ctx.strokeStyle=ink;ctx.beginPath();ctx.moveTo(48,23);ctx.lineTo(48,height-42);ctx.lineTo(width-22,height-42);ctx.stroke()
                                 ctx.fillStyle="rgba(55,155,160,0.22)";ctx.strokeStyle="#36a9aa";ctx.lineWidth=2;ctx.beginPath()
                                 for(let k=0;k<e.polygon.length;k++){const p=e.polygon[k];if(k===0)ctx.moveTo(x(p.cg),y(p.mass));else ctx.lineTo(x(p.cg),y(p.mass))}
                                 ctx.closePath();ctx.fill();ctx.stroke()
-                                ctx.strokeStyle=e.out?"#e47b42":"#387fce";ctx.lineWidth=2;ctx.beginPath()
+                                // Full tank depletion is hypothetical (grey). Highlight only the known planned path.
+                                ctx.strokeStyle=e.out?"#e47b42":"#899599";ctx.lineWidth=1.5;ctx.beginPath()
                                 for(let k=0;k<e.trajectory.length;k++){const p=e.trajectory[k];if(k===0)ctx.moveTo(x(p.cg),y(p.mass));else ctx.lineTo(x(p.cg),y(p.mass))}
                                 ctx.stroke()
+                                const start=page.calculation.mass.takeoff,end=page.calculation.mass.landing
+                                if(start&&end){
+                                    const planned=e.trajectory.filter(p=>p.mass<start.mass&&p.mass>end.mass)
+                                    ctx.strokeStyle="#198c80";ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(x(start.cg),y(start.mass))
+                                    for(let p of planned)ctx.lineTo(x(p.cg),y(p.mass))
+                                    ctx.lineTo(x(end.cg),y(end.mass));ctx.stroke()
+                                }
+                                ctx.fillStyle=ink;ctx.font="10px sans-serif"
+                                ctx.fillText(qsTr("Profilgrenze")+" "+e.polygon[e.polygon.length/2-1].mass+" kg",48,15)
                                 const colors=["#65747a","#387fce","#198c80","#b77b13","#778088"]
                                 for(let k=0;k<e.points.length;k++){
                                     const p=e.points[k];ctx.fillStyle=colors[p.index-1];ctx.beginPath();ctx.arc(x(p.cg),y(p.mass),4.5,0,Math.PI*2);ctx.fill()
@@ -1259,18 +1339,33 @@ Page {
                                 rendered=true;paintFailed=false
                             }catch(error){console.warn("CG chart rendering:",error);paintFailed=true;rendered=false}
                         }
+                        TapHandler {
+                            onTapped:eventPoint=>{
+                                const e=cgChart.chartGeometry;if(!e)return
+                                const x=v=>48+(cgChart.width-70)*(v-e.xmin)/(e.xmax-e.xmin)
+                                const y=v=>cgChart.height-42-(cgChart.height-65)*(v-e.ymin)/(e.ymax-e.ymin)
+                                let list=e.points.map(p=>({p:p,d:Math.hypot(x(p.cg)-eventPoint.position.x,y(p.mass)-eventPoint.position.y)})).filter(a=>a.d<28).sort((a,b)=>a.d-b.d)
+                                if(list.length){let k=list.findIndex(a=>a.p.index===cgChart.chosenPoint);cgChart.chosenPoint=list[(k+1)%list.length].p.index}
+                            }
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth:true; wrapMode:Text.Wrap
+                        readonly property var point:cgChart.chartGeometry?cgChart.chartGeometry.points.find(p=>p.index===cgChart.chosenPoint):null
+                        visible:!!point
+                        text:point?qsTr("%1: %2 kg · %3 mm · %4 l").arg(point.name).arg(page.fmt(point.mass,1)).arg(page.fmt(point.cg*1000,0)).arg(page.fmt(point.fuel,1)):""
                     }
                     InfoPanel { visible:!!page.calculation.mass&&!cgChart.rendered; message:cgChart.paintFailed?qsTr("Schwerpunktdiagramm konnte nicht gezeichnet werden. Zahlenwerte prüfen."):!cgChart.chartGeometry?qsTr("Keine gültigen Schwerpunktgrenzen für das Diagramm."):qsTr("Schwerpunktdiagramm wird vorbereitet.") }
                     RowLayout {
                         visible:cgChart.rendered
                         Layout.fillWidth:true
                         Label { Layout.fillWidth:true; wrapMode:Text.Wrap; color:"#387fce"; text:qsTr("● Start") }
-                        Label { Layout.fillWidth:true; wrapMode:Text.Wrap; color:"#198c80"; text:qsTr("● Ziel") }
-                        Label { Layout.fillWidth:true; wrapMode:Text.Wrap; color:"#b77b13"; text:qsTr("● Ausweich") }
+                        Label { Layout.fillWidth:true; wrapMode:Text.Wrap; color:"#198c80"; text:page.calculation.mass&&page.calculation.mass.landing?qsTr("● Ziel"):qsTr("Ziel: fehlt") }
+                        Label { Layout.fillWidth:true; wrapMode:Text.Wrap; color:"#b77b13"; text:page.calculation.mass&&page.calculation.mass.final?qsTr("● Ausweich"):qsTr("Ausweich: fehlt") }
                     }
                     Label {
                         Layout.fillWidth:true;visible:cgChart.rendered;wrapMode:Text.Wrap
-                        text:(page.calculation.cg&&page.calculation.cg.out?qsTr("Tankentleerung überschreitet hinterlegte Grenzen."):qsTr("Tankentleerung innerhalb hinterlegter Grenzen."))+" "+qsTr("Fläche: Profilgrenzen · Linie: Kraftstoffverlauf · Graue Punkte: vor Rollen/ohne Kraftstoff. Keine amtliche Freigabe.")
+                        text:(page.calculation.cg&&page.calculation.cg.out?qsTr("Tankentleerung überschreitet hinterlegte Grenzen."):qsTr("Tankentleerung innerhalb hinterlegter Grenzen."))+" "+qsTr("Fläche: Profilgrenzen · Grün: geplante Strecke Start–Ziel · Grau: hypothetische Tankentleerung. Punkte antippen. Keine amtliche Freigabe.")
                     }
                     Button {
                         Layout.fillWidth: true
@@ -1339,7 +1434,7 @@ Page {
                     Layout.leftMargin: 12
                     Layout.rightMargin: 12
                     SectionTitle { text: qsTr("Start- und Landestrecken") }
-                    InfoPanel { visible:page.planningWindNotice.length>0; message:page.planningWindNotice }
+                    InfoPanel { visible:page.staleWindNotice.length>0; message:page.staleWindNotice }
                     InfoPanel { visible:page.baseCruiseFallback; message:qsTr("Landemasse nur aus Basis-Reiseflug-Schätzung. Gültige Handbuchwerte und Flugphasen prüfen.") }
                     Label {
                         Layout.fillWidth: true
@@ -1403,8 +1498,8 @@ Page {
                             const r=page.selectedMapRunway
                             if(!r)return page.publishedRunways.length?qsTr("Pistenrichtung auswählen."):qsTr("Keine Pistendaten in der lokalen Karte.")
                             const fields=page.runwayStage===0?["tora","toda"]:["lda"]
-                            const missing=fields.filter(k=>!Number.isFinite(r[k])).map(k=>k.toUpperCase())
-                            return missing.length?qsTr("Nicht in Kartendaten: %1. Aus AIP ergänzen. Pistenlänge ist keine veröffentlichte Strecke.").arg(missing.join(", ")):qsTr("Veröffentlichte Strecken aus Kartendaten übernommen; AIP/NOTAM prüfen.")
+                            const missing=fields.filter(k=>!Runway.positive(Runway.number(page.currentRunway[k]))).map(k=>k.toUpperCase())
+                            return missing.length?qsTr("Nicht in Kartendaten: %1. Aus AIP ergänzen. Pistenlänge ist keine veröffentlichte Strecke.").arg(missing.join(", ")):qsTr("Strecken vorhanden: Quelle und aktuelle AIP/NOTAM prüfen.")
                         }
                     }
                     Button {
@@ -1421,7 +1516,7 @@ Page {
                         visible:!!page.routeAirfield
                         message:page.runwayWeather?qsTr("%1 · %2 km · %3 UTC · QNH %4 hPa%5").arg(page.runwayWeather.station)
                             .arg(page.fmt(page.runwayWeather.distance/1000,1)).arg(page.runwayWeather.time.slice(0,16).replace("T"," "))
-                            .arg(page.runwayWeather.qnh).arg(page.runwayWeather.exact?"":qsTr(" · Fremdplatz: lokale Temperatur und Pistenwind prüfen.")):qsTr("Keine gültige METAR-Station im Umkreis von 150 km verfügbar.")
+                            .arg(page.fmt(page.runwayWeather.qnh,0)).arg(page.runwayWeather.exact?"":qsTr(" · Fremdplatz: lokale Temperatur und Pistenwind prüfen.")):qsTr("Keine gültige METAR-Station im Umkreis von 150 km verfügbar.")
                     }
                     Label {
                         visible:!!page.runwayWeather; Layout.fillWidth:true; wrapMode:Text.Wrap
@@ -1540,19 +1635,30 @@ Page {
                     }
                     Button {
                         Layout.fillWidth:true
-                        text:qsTr("Passende Flughandbuchwerte aus Profil übernehmen")
+                        text:qsTr("Handbuchwerte übernehmen")
                         visible:!!page.activeProfile.runwayTableJson
                         onClicked:{
                             const r=page.currentRunway, w=Runway.windComponents(Runway.number(r.runway),Runway.number(r.windFrom),Runway.number(r.wind),Runway.number(r.gust))
                             const mass=Runway.number(r.manualMass)>0?Runway.number(r.manualMass):page.runwayMass(page.runwayStage)
                             const h=Runway.number(r.height)
-                            if(!page.runwayMassReviewed){page.notice=qsTr("Masse prüfen.");return}
+                            if(!page.runwayMassReviewed){page.runwayNotice=qsTr("Masse prüfen.");return}
                             const match=Planning.selectRunwayPoint(page.activeProfile.runwayTableJson,page.runwayStages[page.runwayStage],
                                 {mass:mass,height:h,temp:Runway.number(r.temp),head:w&&w.cross<1e-8&&Runway.number(r.gust)===Runway.number(r.wind)?w.head:NaN,surface:Number(r.surface),slope:Runway.number(r.slope),referenceMass:Runway.number(page.activeProfile.maxTakeoff),minMass:Runway.number(page.activeProfile.empty)})
-                            if(!match){page.notice=qsTr("Keine anwendbare Handbuchreferenz. Korrigierte Werte manuell eingeben.");return}
-                            page.editRunway("manual",true);page.editRunway("roll",match.roll);page.editRunway("total",match.total);page.editRunway("source",match.source);page.notice=qsTr("Handbuchreferenz übernommen. Bedingungen, Korrekturen und Sicherheitszuschlag prüfen.")
+                            if(!match){
+                                let missing=[]
+                                if(!Number.isFinite(h))missing.push(qsTr("Druckhöhe"))
+                                if(!Number.isFinite(Runway.number(r.temp)))missing.push(qsTr("lokale Temperatur"))
+                                if(!w)missing.push(qsTr("lokaler Wind"))
+                                else {if(w.cross>1e-8)missing.push(qsTr("Seitenwindkorrektur"));if(w.head<0)missing.push(qsTr("Rückenwindkorrektur"));if(Runway.number(r.gust)!==Runway.number(r.wind))missing.push(qsTr("Böenkorrektur"))}
+                                if(Number(r.surface)!==1)missing.push(qsTr("Belag / Gras-Korrektur"))
+                                if(Runway.number(r.slope)!==0)missing.push(qsTr("Gefälle"))
+                                page.runwayNotice=missing.length?qsTr("Keine passende Handbuchreferenz: %1. Fehlende Angaben oder Korrekturen prüfen.").arg(missing.join(", ")):qsTr("Keine passende Tabellenstützstelle für Masse, Druckhöhe, Temperatur und Wind. Korrigierte Werte eingeben.")
+                                return
+                            }
+                            page.editRunway("manual",true);page.editRunway("roll",match.roll);page.editRunway("total",match.total);page.editRunway("source",match.source);page.runwayNotice=qsTr("Handbuchreferenz übernommen. Bedingungen, Korrekturen und Sicherheitszuschlag prüfen.")
                         }
                     }
+                    InfoPanel { visible:page.runwayNotice.length>0; message:page.runwayNotice }
                     NumericInput {
                         caption: qsTr("Zusätzlicher Sicherheitszuschlag (%)")
                         currentValue: page.currentRunway.safety
@@ -1576,6 +1682,11 @@ Page {
                         currentValue: page.currentRunway.lda
                         onEdited: newValue => page.editRunway("lda",newValue)
                     }
+                    Label { Layout.fillWidth:true; wrapMode:Text.Wrap; visible:!!page.currentRunway.aipSource
+                        text:qsTr("Lokale AIP-Quelle: %1 · gültig bis %2").arg(page.currentRunway.aipSource).arg(page.currentRunway.aipUntil) }
+                    Button { Layout.fillWidth:true; visible:!!page.currentRunway.airfieldKey&&!!page.currentRunway.runwayId
+                        text:qsTr("Geprüfte AIP-Strecken lokal speichern")
+                        onClicked:{aipSourceField.text=page.currentRunway.aipSource;const existing=page.aipRows.find(x=>x.airfieldKey===page.currentRunway.airfieldKey&&x.runwayId===page.currentRunway.runwayId);aipFromField.text=existing?existing.from:page.aipDay;aipUntilField.text=page.currentRunway.aipUntil;aipDialog.open()} }
                     InfoPanel {
                         visible: !page.runwayMassReviewed
                         message: qsTr("Masse in der Beladung bestätigen oder geprüfte manuelle Masse eingeben.")
@@ -1583,10 +1694,11 @@ Page {
                     CheckBox {
                         Layout.fillWidth: true
                         text: qsTr("Bedingungen und Handbuchwerte geprüft")
-                        enabled: page.runwayMassReviewed
+                        enabled: page.runwayMassReviewed && page.runwayMissing.length===0
                         checked: page.currentRunway.confirmed
-                        onToggled: page.editRunway("confirmed",checked)
+                        onToggled: page.editRunway("confirmed",checked&&page.runwayMissing.length===0)
                     }
+                    InfoPanel { visible:page.runwayMissing.length>0; message:page.runwayMissing.join("\n") }
                     SectionTitle { text: qsTr("Streckenvergleich (Entwurf)") }
                     Label {
                         Layout.fillWidth: true
@@ -1672,6 +1784,7 @@ Page {
                     FuelResult { caption:qsTr("Reiseverbrauch"); value:page.fmt(Planning.number(page.activeProfile.cruise),1)+" l/h" }
                     FuelResult { caption:qsTr("Steigverbrauch"); value:page.fmt(Planning.number(page.activeProfile.climb),1)+" l/h" }
                     FuelResult { caption:qsTr("Sinkverbrauch"); value:page.fmt(Planning.number(page.activeProfile.descent),1)+" l/h" }
+                    PhaseInputs {}
                     SectionTitle { text:qsTr("Handbuchreferenz") }
                     Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:page.altitudeInput.source||qsTr("Keine höhenabhängigen Leistungsdaten hinterlegt.") }
                     Button { Layout.fillWidth:true; text:qsTr("Flugzeugprofil bearbeiten"); onClicked:Global.stackView.push("AircraftPage.qml",{section:2}) }
@@ -1851,4 +1964,5 @@ Page {
         }
     }
 }
+
 

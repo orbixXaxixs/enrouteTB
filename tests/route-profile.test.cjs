@@ -48,3 +48,14 @@ test('selected MSL levels are independent horizontal draft segments, not an inve
     assert.equal(rows.length,2);near(rows[0].a,3000);near(rows[0].b,3000);near(rows[1].start,5);near(rows[1].end,12);near(rows[1].a,4500)
     assert.equal(P.planningLevels([{distance:5}],NaN,{}).length,0)
 })
+
+
+test('profile visual categories stay distinct and waypoint labels keep cumulative distances',()=>{
+    assert.notEqual(P.displayStyle('CTR').line,P.displayStyle('C').line)
+    assert.notEqual(P.displayStyle('RESTRICTED').line,P.displayStyle('C').line)
+    assert.equal(P.displayStyle('FIR').info,true)
+    assert.equal(P.displayStyle('CTR').info,false)
+    const w=P.waypointStations([{startName:'A',endName:'B',distance:7},{startName:'B',endName:'C',distance:9}])
+    assert.equal(w.map(p=>p.name).join(','),'A,B,C')
+    assert.equal(w.map(p=>p.distance).join(','),'0,7,16')
+})

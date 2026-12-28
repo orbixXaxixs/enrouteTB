@@ -62,3 +62,21 @@ function planningLevels(route, common, overrides) {
     }
     return rows
 }
+
+
+// Visual categories only; no effect on the underlying airspace conflict evaluation.
+function displayStyle(category) {
+    var c=String(category||"").toUpperCase()
+    if(/RESTRICT|DANGER|PROHIBIT|^R$|^P$/.test(c))return {fill:"rgba(220,38,38,0.12)",line:"#b91c1c",label:"R/P/D",info:false}
+    if(/FIR|FIS|^G$|^E$|^F$|RMZ|TMZ|^AREA$/.test(c))return {fill:"rgba(100,116,139,0.04)",line:"#64748b",label:c,info:/FIR|FIS/.test(c)}
+    if(/CTR|^D$/.test(c))return {fill:"rgba(147,51,234,0.12)",line:"#7e22ce",label:c,info:false}
+    if(/^C$|^B$|^A$|TMA/.test(c))return {fill:"rgba(37,99,235,0.12)",line:"#2563eb",label:c,info:false}
+    if(/PARA|GLID|SPORT|TRA|TSA/.test(c))return {fill:"rgba(234,88,12,0.12)",line:"#c2410c",label:c,info:false}
+    return {fill:"rgba(13,148,136,0.09)",line:"#0f766e",label:c||"?",info:false}
+}
+function waypointStations(route) {
+    if(!route||!route.length)return []
+    var result=[{distance:0,name:route[0].startName||"Start"}],d=0
+    for(var l of route){if(!Number.isFinite(l.distance)||l.distance<=0)return [];d+=l.distance;result.push({distance:d,name:l.endName||"WP"})}
+    return result
+}
