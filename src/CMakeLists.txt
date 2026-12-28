@@ -105,6 +105,9 @@ set(SOURCES
     navigation/BaroCache.h
     navigation/Clock.h
     navigation/FlightRoute.h
+    flightlog/EngineTime.h
+    flightlog/VereinsfliegerProtocol.h
+    flightlog/VereinsfliegerClient.h
     flightlog/Flight.h
     flightlog/FlightDetector.h
     flightlog/FlightEdit.h
@@ -118,6 +121,7 @@ set(SOURCES
     flightlog/FlightRecorder.h
     flightlog/FlightSession.h
     flightlog/FlightTrack.h
+    flightlog/FlightLogExtras.h
     navigation/Leg.h
     navigation/Navigator.h
     navigation/RemainingRouteInfo.h
@@ -178,6 +182,10 @@ set(SOURCES
     weather/ObserverList.h
     weather/TAF.h
     weather/WeatherDataProvider.h
+    weather/OperaProjection.h
+    weather/OperaRadarDecoder.h
+    weather/OperaRadarProvider.h
+    weather/ForecastWindProvider.h
     weather/Wind.h
 
     # C++ files
@@ -222,6 +230,8 @@ set(SOURCES
     navigation/Atmosphere.cpp
     navigation/BaroCache.cpp
     navigation/Clock.cpp
+    flightlog/VereinsfliegerProtocol.cpp
+    flightlog/VereinsfliegerClient.cpp
     flightlog/Flight.cpp
     flightlog/FlightDetector.cpp
     flightlog/FlightEdit.cpp
@@ -297,6 +307,9 @@ set(SOURCES
     weather/ObserverList.cpp
     weather/TAF.cpp
     weather/WeatherDataProvider.cpp
+    weather/OperaRadarDecoder.cpp
+    weather/OperaRadarProvider.cpp
+    weather/ForecastWindProvider.cpp
     weather/Wind.cpp
 )
 
@@ -326,6 +339,7 @@ set(ENROUTE_COMMON_LIBRARIES
     Qt6::Concurrent
     Qt6::Core
     Qt6::HttpServer
+    Qt6::Network
     Qt6::Positioning
     Qt6::Quick
     Qt6::QuickControls2
@@ -336,6 +350,11 @@ set(ENROUTE_COMMON_LIBRARIES
     enrouteOGN
     libzip::zip
 )
+if(ENROUTE_DIRECT_OPERA)
+    list(APPEND ENROUTE_COMMON_LIBRARIES hdf5-static)
+    add_compile_definitions(ENROUTE_HAVE_HDF5)
+endif()
+
 
 #
 # Generate Android executable
@@ -677,6 +696,10 @@ qt_add_qml_module(${PROJECT_NAME}
     qml/items/ExportFormatMenu.qml
     qml/items/FilterField.qml
     qml/items/FlightMap.qml
+    qml/items/OperaRadarOverlay.qml
+    qml/items/WindMapOverlay.qml
+    qml/items/WindForecastDialog.qml
+    qml/items/WindForecastMath.js
     qml/items/FlightVector.qml
     qml/items/Footer.qml
     qml/items/Global.qml
@@ -687,6 +710,8 @@ qt_add_qml_module(${PROJECT_NAME}
     qml/items/MapSet.qml
     qml/items/MenuToolButton.qml
     qml/items/MFM.qml
+    qml/items/LiveConflictPanel.qml
+    qml/items/LiveConflictMath.js
     qml/items/NavBar.qml
     qml/items/NotificationArea.qml
     qml/items/PixelFilteredCoordinate.qml
@@ -717,7 +742,18 @@ qt_add_qml_module(${PROJECT_NAME}
     qml/pages/ConnectionManager.qml
     qml/pages/DonatePage.qml
     qml/pages/FlightLogPage.qml
+    qml/dialogs/FlightReplayDialog.qml
     qml/pages/FlightRouteEditor.qml
+    qml/pages/FlightPlanningPage.qml
+    qml/pages/FlightPlanning.js
+    qml/pages/RunwayPerformance.js
+    qml/pages/AltitudePerformance.js
+    qml/pages/VerticalRoute.js
+    qml/pages/RouteProfile.js
+    qml/pages/RouteProfileView.qml
+    qml/pages/RouteConflicts.js
+    qml/pages/ConflictReview.qml
+    qml/pages/IconWind.js
     qml/pages/FlightRouteLibrary.qml
     qml/pages/InfoPage.qml
     qml/pages/Manual.qml
@@ -733,6 +769,10 @@ qt_add_qml_module(${PROJECT_NAME}
     qml/pages/WaypointLibraryPage.qml
     qml/pages/Weather.qml
     SOURCES
+    ui/FlightPlanningReport.h
+    ui/FlightPlanningReport.cpp
+    ui/ObstacleFile.h
+    ui/ObstacleFile.cpp
     ui/DistanceSortProxyModel.h
     ui/DistanceSortProxyModel.cpp
     ui/NameFilterProxyModel.h

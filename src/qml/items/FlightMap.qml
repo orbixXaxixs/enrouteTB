@@ -889,6 +889,34 @@ Map {
         }
     }
 
+    // TOC/TOD are planning-only labels, never navigable waypoints.
+    MapItemView {
+        model: Global.planningMarkers
+        delegate: MapQuickItem {
+            id: phaseMarker
+            required property var modelData
+            coordinate: QtPositioning.coordinate(modelData.latitude,modelData.longitude)
+            anchorPoint.x: 8
+            anchorPoint.y: phaseDot.height/2
+            sourceItem: Row {
+                spacing: 3
+                Rectangle {
+                    id: phaseDot
+                    width: 16; height: 16; radius: 8
+                    color: phaseMarker.modelData.name==="TOC"?"#177A83":"#7050A0"
+                    border.color: "white"; border.width: 2
+                }
+                Label {
+                    text: phaseMarker.modelData.name+" · Plan"
+                    color: "black"
+                    font.bold: true
+                    padding: 3
+                    background: Rectangle { color: "white"; radius: 3; border.color: "#505050" }
+                }
+            }
+        }
+    }
+
     MapPolyline {
         id: recordedTrack
         visible: false

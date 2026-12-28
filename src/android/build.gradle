@@ -88,6 +88,8 @@ android {
     }
 
     defaultConfig {
+        // Independent installed app; retain the Qt/JNI namespace.
+        applicationId "de.akaflieg_freiburg.enroute.niederberg"
         resConfig "en"
         minSdkVersion qtMinSdkVersion
         targetSdkVersion qtTargetSdkVersion

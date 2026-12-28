@@ -65,7 +65,6 @@ public class MobileAdaptor extends de.akaflieg_freiburg.enroute.ShareActivity {
   private OnBackInvokedCallback m_backInvokedCallback;
 
   // reference Authority as defined in AndroidManifest.xml
-  private static String AUTHORITY = "de.akaflieg_freiburg.enroute";
   private static String TAG = "IntentLauncher";
 
   private static final int PICK_FILE_REQUEST = 1;
@@ -765,12 +764,11 @@ public class MobileAdaptor extends de.akaflieg_freiburg.enroute.ShareActivity {
 
     File fileToShare = new File(filePath);
 
-    // Using FileProvider you must get the URI from FileProvider using your
-    // AUTHORITY
+    // The provider authority is the installed application ID, not the Java namespace.
     // Uri uri = Uri.fromFile(imageFileToShare);
     Uri uri;
     try {
-      return FileProvider.getUriForFile(m_instance, AUTHORITY, fileToShare);
+      return FileProvider.getUriForFile(m_instance, m_instance.getPackageName(), fileToShare);
     } catch (IllegalArgumentException e) {
       Log.d(TAG, "error" + e.getMessage());
       return null;
