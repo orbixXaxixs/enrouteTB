@@ -13,7 +13,7 @@ function number(v) {
 function positive(v){return Number.isFinite(v)&&v>0}
 function blank(){return {airport:"",airfieldKey:"",runwayId:"",runwayMapToken:"",aipToken:"",aipSource:"",aipUntil:"",runwayRestricted:false,weatherToken:"",manualMass:"",elevation:"",qnh:"",height:"",temp:"",runway:"",windFrom:"",wind:"",gust:"",
     surface:0,slope:"",grassPct:"",safety:"",tora:"",toda:"",lda:"",roll:"",total:"",source:"",
-    manual:false,confirmed:false}}
+    manual:false,confirmed:false,profileAuto:true}}
 function windComponents(heading,from,speed,gust) {
     if(!Number.isFinite(speed)||speed<0||!Number.isFinite(gust)||gust<speed) return null
     if(gust===0)return {head:0,cross:0}

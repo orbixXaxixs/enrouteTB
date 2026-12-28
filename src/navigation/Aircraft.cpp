@@ -50,15 +50,15 @@ bool normalizePlanningData(const QVariantMap& input, QVariantMap& output)
         u"climb"_s,u"descent"_s,u"taxi"_s,u"maxHeight"_s,u"cLow"_s,u"cHigh"_s,
         u"cTasLow"_s,u"cTasHigh"_s,u"cFuelLow"_s,u"cFuelHigh"_s,u"sLow"_s,u"sHigh"_s,
         u"sRateLow"_s,u"sRateHigh"_s,u"sFuelLow"_s,u"sFuelHigh"_s,u"dRate"_s,u"dFuel"_s,
-        u"climbTas"_s,u"descentTas"_s
+        u"climbTas"_s,u"descentTas"_s,u"planClimbMin"_s,u"planDescMin"_s,u"planClimbFlow"_s,u"planDescFlow"_s,u"planReserveMin"_s,u"planTakeoffSafety"_s,u"planLandingSafety"_s,u"vyIAS"_s,u"approachIAS"_s,u"vneIAS"_s,u"demonstratedCrosswind"_s,u"grassRollMinPct"_s,u"economyTas"_s,u"economyFuel"_s
     };
     for (auto it=input.cbegin(); it!=input.cend(); ++it)
     {
         const auto key=it.key();
         const auto value=QJsonValue::fromVariant(it.value());
-        if (key==u"model"_s || key==u"source"_s || key==u"perfSource"_s || key==u"perfBasis"_s || key==u"cgEnvelopeJson"_s || key==u"runwayTableJson"_s || key==u"referenceNotes"_s)
+        if (key==u"model"_s || key==u"source"_s || key==u"perfSource"_s || key==u"perfBasis"_s || key==u"cgEnvelopeJson"_s || key==u"runwayTableJson"_s || key==u"referenceNotes"_s || key==u"planningCurveJson"_s || key==u"planSource"_s || key==u"economySource"_s)
         {
-            if (!value.isString() || value.toString().size()>(key==u"model"_s?120:(key==u"cgEnvelopeJson"_s||key==u"runwayTableJson"_s||key==u"referenceNotes"_s?24000:1000)))
+            if (!value.isString() || value.toString().size()>(key==u"model"_s?120:(key==u"cgEnvelopeJson"_s||key==u"runwayTableJson"_s||key==u"referenceNotes"_s||key==u"planningCurveJson"_s?24000:1000)))
                 return false;
             output.insert(key,value.toString());
         }

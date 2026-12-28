@@ -296,6 +296,7 @@ function errorText(reason) {
 
 function germanProviderStatus(status) {
     var s=String(status||"")
+    if(s.indexOf("Cached forecast")===0)return "Gespeicherte Vorhersage – Alter und Gültigkeit prüfen.";
     if(s.indexOf("Forecast downloaded")===0)return s.indexOf("cache not saved")>=0?"Winddaten geladen – Offline-Cache nicht gespeichert.":"Winddaten geladen."
     if(s.indexOf("Downloading forecast")===0)return "Winddaten werden geladen…"
     if(s.indexOf("Wait one minute")===0)return "Bitte eine Minute bis zum nächsten Abruf warten."
@@ -309,3 +310,40 @@ function germanProviderStatus(status) {
     return s
 }
 
+
+
+// Temperature from the same UTC/grid/height forecast; unknown units, missing
+// samples or extrapolation return NaN. feet=0 explicitly means model 2 m AGL.
+function temperatureColumn(location,index,feet,model) {
+    var units=location.hourly_units||{},h=location.hourly
+    function read(name,unit){return units[name]===unit&&Array.isArray(h[name])&&number(h[name][index])?h[name][index]:NaN}
+    var surface=read("temperature_2m","°C")
+    if(feet===0)return surface
+    var z=feet*0.3048,base=location.elevation+2
+    if(!number(base)||z<base)return NaN
+    var prev={z:base,t:surface}
+    var lev=model==="icon_eu"?levels:ecmwfLevels
+    for(var l of lev){
+        var suffix=l+"hPa",height=read("geopotential_height_"+suffix,"m")
+        if(!number(height))return NaN
+        if(height<=base)continue
+        if(height<=prev.z)return NaN
+        var t=read("temperature_"+suffix,"°C")
+        if(z<=height)return number(t)&&number(prev.t)?prev.t+(t-prev.t)*(z-prev.z)/(height-prev.z):NaN
+        prev={z:height,t:t}
+    }
+    return NaN
+}
+function temperatureAt(data,epoch,feet,lat,lon){
+    if(!data||!number(epoch)||!number(feet)||feet<0)return NaN
+    var t=Math.floor(epoch/hour)*hour
+    function at(utc){
+        var values=data.locations.map(l=>{
+            var i=Array.isArray(l.hourly.time)?l.hourly.time.indexOf(utc):-1,v=i<0?NaN:temperatureColumn(l,i,feet,data.model)
+            return number(v)?{u:v,v:0}:null
+        })
+        return sample(data,values,lat,lon)
+    }
+    var a=at(t),w=epoch===t?a:mix(a,at(t+hour),(epoch-t)/hour)
+    return w?w.u:NaN
+}

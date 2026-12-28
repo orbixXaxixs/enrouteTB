@@ -1055,7 +1055,7 @@ Page {
                     ["sLow",qsTr("Steigen: untere Stützhöhe (ft)")],["sRateLow",qsTr("Steigrate unten (ft/min)")],["sFuelLow",qsTr("Steigverbrauch unten (l/h)")],
                     ["sHigh",qsTr("Steigen: obere Stützhöhe (ft)")],["sRateHigh",qsTr("Steigrate oben (ft/min)")],["sFuelHigh",qsTr("Steigverbrauch oben (l/h)")],
                     ["dRate",qsTr("Sinkrate (ft/min)")],["dFuel",qsTr("Sinkverbrauch (l/h)")],
-                    ["climbTas",qsTr("Steigflug-TAS (kt)")],["descentTas",qsTr("Sinkflug-TAS (kt)")]
+                    ["climbTas",qsTr("Steigflug-TAS (kt)")],["descentTas",qsTr("Sinkflug-TAS (kt)")],["vyIAS",qsTr("Vy (kt IAS)")],["approachIAS",qsTr("Anflug (kt IAS)")],["vneIAS",qsTr("VNE (kt IAS)")],["demonstratedCrosswind",qsTr("Nachgewiesener Seitenwind (kt)")],["grassRollMinPct",qsTr("Dokumentierter Mindest-Graszuschlag Rollstrecke (%)")]
                 ]
             }
 
@@ -1067,6 +1067,35 @@ Page {
         id: fuelForm
         GridLayout {
             columns: 4
+            Label { Layout.columnSpan:4; Layout.fillWidth:true; wrapMode:Text.Wrap; font.bold:true; text:qsTr("Separate Planungsannahmen (keine Handbuchwerte)") }
+            TextField { Layout.columnSpan:4; Layout.fillWidth:true; placeholderText:qsTr("Quelle der Planungsannahmen"); text:aircraftPage.planningData.planSource||""; onEditingFinished:aircraftPage.setPlanningField("planSource",text.trim()) }
+            PlanningFields {
+                Layout.columnSpan:4
+                entries:[["planClimbMin",qsTr("Zusatzzeit Steigen (min)")],["planDescMin",qsTr("Zusatzzeit Sinken (min)")],
+                    ["planClimbFlow",qsTr("Steigverbrauch (l/h)")],["planDescFlow",qsTr("Sinkverbrauch (l/h)")],
+                    ["planReserveMin",qsTr("Vorschlag Endreserve (min)")],["planTakeoffSafety",qsTr("Vorschlag Startzuschlag (%)")],["planLandingSafety",qsTr("Vorschlag Landezuschlag (%)")]]
+            }
+            Label { Layout.columnSpan:4; Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("Optionale lokale Leistungskurve als JSON, mit Höhenbezug und CAS. Nur je Flug ausdrücklich als Schätzung verwenden.") }
+            TextArea { Layout.columnSpan:4; Layout.fillWidth:true; Layout.preferredHeight:100; wrapMode:Text.Wrap; text:aircraftPage.planningData.planningCurveJson||""; onActiveFocusChanged: if(!activeFocus){
+                    if(text.length<=24000)aircraftPage.setPlanningField("planningCurveJson",text.trim())
+                } }
+            Label { Layout.columnSpan:4; Layout.fillWidth:true; wrapMode:Text.Wrap; font.bold:true; text:qsTr("Alternative Reiseflugreferenz") }
+            PlanningFields { Layout.columnSpan:4; entries:[["economyTas",qsTr("Alternative TAS (kt)")],["economyFuel",qsTr("Alternativer Verbrauch (l/h)")]] }
+            TextField { Layout.columnSpan:4; Layout.fillWidth:true; placeholderText:qsTr("Quelle und Leistungsbedingungen"); text:aircraftPage.planningData.economySource||""; onEditingFinished:aircraftPage.setPlanningField("economySource",text.trim()) }
+            Button { Layout.columnSpan:4; Layout.fillWidth:true; text:qsTr("Alternative als Basiswert übernehmen")
+                enabled:Planning.positive(Planning.number(aircraftPage.planningData.economyTas))&&Planning.positive(Planning.number(aircraftPage.planningData.economyFuel))&&!!aircraftPage.planningData.economySource
+                onClicked:{
+                    Navigator.aircraft.cruiseSpeed=aircraftPage.staticSpeed.fromKN(Planning.number(aircraftPage.planningData.economyTas))
+                    Navigator.aircraft.fuelConsumption=aircraftPage.staticVolumeFlow.fromLPH(Planning.number(aircraftPage.planningData.economyFuel))
+                }
+            }
+            Button { Layout.columnSpan:4; Layout.fillWidth:true; text:qsTr("Primäre FHB-Referenz als Basiswert")
+                enabled:Planning.positive(Planning.number(aircraftPage.planningData.cTasLow))&&Planning.positive(Planning.number(aircraftPage.planningData.cFuelLow))&&!!aircraftPage.planningData.perfSource
+                onClicked:{
+                    Navigator.aircraft.cruiseSpeed=aircraftPage.staticSpeed.fromKN(Planning.number(aircraftPage.planningData.cTasLow))
+                    Navigator.aircraft.fuelConsumption=aircraftPage.staticVolumeFlow.fromLPH(Planning.number(aircraftPage.planningData.cFuelLow))
+                }
+            }
             // Fuel Consumption
             Label {
                 text: qsTr("Fuel Consumption")
@@ -1361,3 +1390,4 @@ Page {
     }
 
 } // Page
+

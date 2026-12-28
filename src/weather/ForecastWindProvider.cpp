@@ -132,7 +132,7 @@ void ForecastWindProvider::requestInternal(double latitude, double longitude, do
             grid.append(QJsonArray{lat, lon});
         }
     }
-    variables << QStringLiteral("wind_speed_10m") << QStringLiteral("wind_direction_10m");
+    variables << QStringLiteral("wind_speed_10m") << QStringLiteral("wind_direction_10m") << QStringLiteral("temperature_2m");
     // ECMWF Open Data does not contain all ICON-EU pressure levels.
     // 500 hPa is needed to bracket the 15,000 ft selection in both models.
     const QList<int> levels = model == QStringLiteral("icon_eu")
@@ -142,7 +142,8 @@ void ForecastWindProvider::requestInternal(double latitude, double longitude, do
         const auto suffix = QString::number(level) + QStringLiteral("hPa");
         variables << QStringLiteral("wind_speed_") + suffix
                   << QStringLiteral("wind_direction_") + suffix
-                  << QStringLiteral("geopotential_height_") + suffix;
+                  << QStringLiteral("geopotential_height_") + suffix
+                  << QStringLiteral("temperature_") + suffix;
     }
     QUrl url(QStringLiteral("https://api.open-meteo.com/v1/forecast"));
     QUrlQuery query;
@@ -151,6 +152,7 @@ void ForecastWindProvider::requestInternal(double latitude, double longitude, do
     query.addQueryItem(QStringLiteral("hourly"), variables.join(','));
     query.addQueryItem(QStringLiteral("models"), model);
     query.addQueryItem(QStringLiteral("wind_speed_unit"), QStringLiteral("kn"));
+    query.addQueryItem(QStringLiteral("temperature_unit"), QStringLiteral("celsius"));
     query.addQueryItem(QStringLiteral("timezone"), QStringLiteral("GMT"));
     query.addQueryItem(QStringLiteral("timeformat"), QStringLiteral("unixtime"));
     query.addQueryItem(QStringLiteral("forecast_days"), model == QStringLiteral("dwd_icon_d2") ? QStringLiteral("2") : QStringLiteral("4"));
@@ -212,6 +214,7 @@ void ForecastWindProvider::requestInternal(double latitude, double longitude, do
                 return;
             }
             for (const auto &variable : variables) {
+                if (variable.startsWith(QStringLiteral("temperature_"))) continue; // optional for backwards-compatible wind forecasts
                 if (!hourly.value(variable).isArray() || hourly.value(variable).toArray().size() != times.size()) {
                     setStatus(tr("Missing forecast series: %1 — previous cache unchanged").arg(variable));
                     return;

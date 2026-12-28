@@ -18,7 +18,7 @@ function blankProfile() {
         tas:"", cruise:"", climb:"", descent:"", taxi:"", confirmed:false,
         perfSource:"",perfBasis:"",maxHeight:"",cLow:"",cHigh:"",cTasLow:"",cTasHigh:"",
         cFuelLow:"",cFuelHigh:"",sLow:"",sHigh:"",sRateLow:"",sRateHigh:"",sFuelLow:"",sFuelHigh:"",
-        dRate:"",dFuel:"",climbTas:"",descentTas:"",cgEnvelopeJson:"",runwayTableJson:"",referenceNotes:"" }
+        dRate:"",dFuel:"",climbTas:"",descentTas:"",cgEnvelopeJson:"",runwayTableJson:"",referenceNotes:"", planSource:"", planningCurveJson:"", planClimbMin:"", planDescMin:"", planClimbFlow:"", planDescFlow:"", planReserveMin:"", planTakeoffSafety:"", planLandingSafety:"", vyIAS:"", approachIAS:"", vneIAS:"", demonstratedCrosswind:"", grassRollMinPct:"", economyTas:"", economyFuel:"", economySource:"" }
 }
 function profile(data) { return Object.assign(blankProfile(), data) }
 function blankPlan() {
@@ -41,8 +41,8 @@ function validProfile(raw) {
     var p=blankProfile()
     Object.keys(p).forEach(function(k) {
         if (k==="confirmed") return
-        if (["name","source","perfSource","perfBasis","cgEnvelopeJson","runwayTableJson","referenceNotes"].includes(k)) {
-            if (typeof raw[k]==="string") p[k]=raw[k].slice(0,["cgEnvelopeJson","runwayTableJson","referenceNotes"].includes(k)?24000:1000)
+        if (["name","source","perfSource","perfBasis","cgEnvelopeJson","runwayTableJson","referenceNotes","planningCurveJson","planSource","economySource"].includes(k)) {
+            if (typeof raw[k]==="string") p[k]=raw[k].slice(0,["cgEnvelopeJson","runwayTableJson","referenceNotes","planningCurveJson"].includes(k)?24000:1000)
         } else if (raw[k]!==undefined && raw[k]!==null && raw[k]!=="") {
             if (!Number.isFinite(number(raw[k]))) p[k]=""
             else p[k]=number(raw[k])
@@ -62,8 +62,8 @@ function strictProfile(raw) {
     for (var k of keys) {
         if (!Object.prototype.hasOwnProperty.call(p,k)) return null
         var v=raw[k]
-        if (["name","source","perfSource","perfBasis","cgEnvelopeJson","runwayTableJson","referenceNotes"].includes(k)) {
-            if (typeof v!=="string" || v.length>(k==="name"?120:["cgEnvelopeJson","runwayTableJson","referenceNotes"].includes(k)?24000:1000)) return null
+        if (["name","source","perfSource","perfBasis","cgEnvelopeJson","runwayTableJson","referenceNotes","planningCurveJson","planSource","economySource"].includes(k)) {
+            if (typeof v!=="string" || v.length>(k==="name"?120:["cgEnvelopeJson","runwayTableJson","referenceNotes","planningCurveJson"].includes(k)?24000:1000)) return null
         } else if (k==="confirmed") {
             if (typeof v!=="boolean") return null
         } else if (v!=="" && !Number.isFinite(number(v))) return null
@@ -209,7 +209,7 @@ function calculate(p, i, route, vertical, forecastRoute) {
         if(routeOK){r.legs=vertical.legs;r.routeMinutes=vertical.minutes;r.distance=vertical.distance;minutes=vertical.minutes}
         else vertical.issues.forEach(issue)
     } else if (forecastRoute) {
-        routeOK=forecastRoute.ok===true && forecastRoute.rows.length===route.length
+        routeOK=forecastRoute.ok===true && Array.isArray(forecastRoute.rows) && forecastRoute.rows.length===route.length
         if(routeOK){
             r.legs=forecastRoute.rows.map((row,index)=>({name:route[index].name,distance:row.distanceNM,track:route[index].track,
                 heading:row.heading,gs:row.gs,minutes:row.minutes,altitude:row.altitude}))
@@ -233,7 +233,7 @@ function calculate(p, i, route, vertical, forecastRoute) {
     if(!vertical){
         if(manualClimb)climb=i.phaseConfirmed===true?v("climbFlow"):NaN
         if(manualDesc)desc=i.phaseConfirmed===true?v("descFlow"):NaN
-        if((manualClimb||manualDesc)&&i.phaseConfirmed===true)issue("Manuelle Phasenverbräuche: Planungsannahmen, nicht automatisch bestätigte Handbuchwerte.")
+        if((manualClimb||manualDesc)&&i.phaseConfirmed===true)issue("Bestätigte Planungsannahmen für Flugphasen, keine automatisch bestätigten Handbuchleistungen.")
         if(!nonnegative(cm)||!nonnegative(dm))issue("Flugverbrauch: gültige Steig-/Sinkzeiten eingeben.")
         if(cm>0&&!positive(climb))issue("Flugverbrauch: Steigflugverbrauch (l/h) ergänzen und manuelle Werte bestätigen.")
         if(dm>0&&!positive(desc))issue("Flugverbrauch: Sinkflugverbrauch (l/h) ergänzen und manuelle Werte bestätigen.")
@@ -624,3 +624,44 @@ function cgChartGeometry(result, keys) {
 }
 
 
+
+// Planning defaults are intentionally separate from AFM performance and never
+// confer approval. Confirm per flight; do not overwrite explicit inputs.
+function planningDefaults(profile, input) {
+    var p=Object.assign({},input), source=profile.planSource
+    if(typeof source!=="string"||!source.trim())return p
+    var names={climbMin:"planClimbMin",descMin:"planDescMin",climbFlow:"planClimbFlow",descFlow:"planDescFlow",reserveMin:"planReserveMin"}
+    var phaseChanged=false
+    for(var k of Object.keys(names)){
+        var v=number(profile[names[k]])
+        if((p[k]===""||p[k]===undefined)&&positive(v)){p[k]=v;if(k!=="reserveMin")phaseChanged=true}
+    }
+    if(phaseChanged)p.phaseConfirmed=false
+    return p
+}
+function tableReference(raw,stage,conditions) {
+    var result={available:false,match:null,baseline:null,reasons:[]}
+    if(!validRunwayTable(raw)){result.reasons.push("Keine gültige Leistungstabelle im Profil.");return result}
+    var rows=JSON.parse(raw).filter(r=>r.stage===stage||(stage==="alternate"&&r.stage==="landing"))
+    if(!rows.length){result.reasons.push("Für diese Flugphase enthält das Profil keine Tabelle.");return result}
+    result.available=true
+    var c=conditions
+    if(!positive(c.mass))result.reasons.push("Masse fehlt.")
+    if(!Number.isFinite(c.height))result.reasons.push("Druckhöhe fehlt.")
+    if(!Number.isFinite(c.temp))result.reasons.push("Lokale Temperatur fehlt.")
+    if(!Number.isFinite(c.head))result.reasons.push("Bestätigter Pistenwind fehlt.")
+    if(c.head<0)result.reasons.push("Rückenwindkorrektur nicht hinterlegt.")
+    if(c.cross>1e-8)result.reasons.push("Seitenwindkorrektur nicht hinterlegt.")
+    if(c.gustDifferent)result.reasons.push("Böenkorrektur nicht hinterlegt.")
+    if(c.surface!==1)result.reasons.push(c.surface===2?"Graskorrektur für Roll- und Hindernisstrecke prüfen.":"Pistenbelag/Zustand bestätigen.")
+    if(c.slope!==0)result.reasons.push("Gefälle fehlt oder Korrektur nicht hinterlegt.")
+    if(!result.reasons.length)result.match=selectRunwayPoint(raw,stage,c)
+    if(!result.match&&!result.reasons.length)result.reasons.push("Außerhalb der dokumentierten Tabellenbedingungen.")
+    // Show an explicitly hypothetical level asphalt reference, never use it
+    // as corrected distances when the actual conditions differ.
+    if(stage==="takeoff")result.baseline=selectRunwayPoint(raw,stage,Object.assign({},c,{surface:1,slope:0,head:Number.isFinite(c.head)&&c.head>=0&&!c.gustDifferent&&!(c.cross>1e-8)?c.head:0}))
+    return result
+}
+function grassRollReference(base,minimum) {
+    return base&&positive(base.roll)&&positive(number(minimum))?base.roll*(1+number(minimum)/100):NaN
+}

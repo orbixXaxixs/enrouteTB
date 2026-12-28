@@ -451,3 +451,27 @@ test('local AIP data is directional, date-limited and separate from map geometry
     assert.equal(R.saveAipRecord([],{...raw,until:'2026-02-30'}),null);
     assert.ok(R.inputIssues({...r,safety:20},'takeoff',true).some(x=>x.includes('Handbuch')));
 });
+
+test('profile planning assumptions fill blank fields only and require per-flight confirmation',()=>{
+    const profile=p();profile.planSource='Synthetic example only';profile.planClimbMin=7;profile.planDescMin=8;profile.planClimbFlow=26;profile.planDescFlow=14;profile.planReserveMin=35;
+    const input=Object.assign(i(),{climbMin:'',descMin:4,climbFlow:'',descFlow:'',phaseConfirmed:true,reserveMin:42});
+    const filled=P.planningDefaults(profile,input);
+    assert.equal(filled.climbMin,7);assert.equal(filled.descMin,4);assert.equal(filled.climbFlow,26);
+    assert.equal(filled.reserveMin,42);assert.equal(filled.phaseConfirmed,false);
+    assert.equal(P.calculate(profile,filled,leg).mass.landing,null);
+    filled.phaseConfirmed=true;
+    assert.ok(P.calculate(profile,filled,leg).mass.landing);
+    assert.equal(P.planningDefaults({...profile,planSource:''},input).climbMin,'');
+});
+test('table availability, hypothetical baseline and documented roll-only correction',()=>{
+    const row={stage:'takeoff',mass:800,height:0,temp:10,head:0,surface:1,slope:0,roll:123,total:234,source:'Synthetic test',reference:true};
+    const raw=JSON.stringify([row]),c={...row,referenceMass:800,minMass:500,cross:0,gustDifferent:false};
+    const good=P.tableReference(raw,'takeoff',c);
+    assert.ok(good.match);assert.equal(good.match.roll,123);
+    const grass=P.tableReference(raw,'takeoff',{...c,surface:2});
+    assert.equal(grass.match,null);assert.ok(grass.baseline);approx(P.grassRollReference(grass.baseline,25),153.75);
+    assert.equal(P.tableReference(raw,'landing',c).available,false);
+    assert.equal(P.tableReference(raw,'takeoff',{...c,cross:2}).match,null);
+    assert.equal(P.tableReference(raw,'takeoff',{...c,head:-1}).match,null);
+    assert.ok(Number.isNaN(P.grassRollReference(grass.baseline,'')));
+});

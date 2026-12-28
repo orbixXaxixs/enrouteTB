@@ -25,3 +25,14 @@ test('single published cruise point is not extrapolated; incomplete climb remain
     assert.equal(A.calculate({...p,cruiseHeight:2499,departure:2499,destination:2499},name).cruise,null);
     assert.equal(A.calculate({...p,departure:0},name).ready,false);
 });
+
+test('separate estimated profile curve is never implicitly confirmed or extrapolated',()=>{
+    const c={basis:'pressure',maxHeight:4000,cLow:0,cHigh:4000,cTasLow:81,cTasHigh:91,cFuelLow:12,cFuelHigh:14,sLow:0,sHigh:4000,sRateLow:700,sRateHigh:400,sFuelLow:19,sFuelHigh:17,dRate:500,dFuel:9,climbCas:62,descentCas:80};
+    const p={planSource:'Synthetic estimate only',planningCurveJson:JSON.stringify(c)};
+    const v=A.planningCurve(p);assert.ok(v);assert.equal(v.confirmed,false);
+    assert.equal(A.planningCurve({...p,planSource:''}),null);
+    assert.equal(A.planningCurve({...p,planningCurveJson:JSON.stringify({...c,sHigh:0})}),null);
+    near(A.estimatedTas(80,0,15),80);
+    assert.ok(A.estimatedTas(80,3000,15)>80);
+    assert.ok(Number.isNaN(A.estimatedTas(80,'',15)));
+});

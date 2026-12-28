@@ -138,3 +138,21 @@ function section(profile, start, cruise, end, startTemp, cruiseTemp, endTemp) {
     }
     return {startPressure:start,model:model,initialDescent:descent}
 }
+
+
+function planningCurve(profile) {
+    if(typeof profile.planSource!=="string"||!profile.planSource.trim()||typeof profile.planningCurveJson!=="string")return null
+    try {
+        var c=JSON.parse(profile.planningCurveJson)
+        if(!c||!["density","pressure"].includes(c.basis))return null
+        var keys=["maxHeight","cLow","cHigh","cTasLow","cTasHigh","cFuelLow","cFuelHigh","sLow","sHigh","sRateLow","sRateHigh","sFuelLow","sFuelHigh","dRate","dFuel","climbCas","descentCas"]
+        if(!keys.every(k=>Number.isFinite(c[k]))||c.cHigh<=c.cLow||c.sHigh<=c.sLow||c.maxHeight<=0||!keys.filter(k=>!["cLow","cHigh","sLow","sHigh"].includes(k)).every(k=>positive(c[k])))return null
+        return Object.assign({},c,{source:profile.planSource,confirmed:false})
+    }catch(e){return null}
+}
+// CAS approximately EAS at low speeds; explicitly an estimated horizontal
+// TAS, not an AFM speed conversion or a certified performance calculation.
+function estimatedTas(cas,pressure,temp) {
+    var a=atmosphere(num(pressure),num(temp))
+    return positive(num(cas))&&a&&positive(a.sigma)?num(cas)/Math.sqrt(a.sigma):NaN
+}

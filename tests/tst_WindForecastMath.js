@@ -166,3 +166,20 @@ assert.equal(ctx.modelName(d2),"DWD ICON-D2")
 near(ctx.polar(ctx.field(d2,t0,3000)[12]).speed,20)
 console.log("ICON-D2 supported pressure surfaces: all assertions passed")
 
+
+// Optional temperature series use exactly the shared forecast grid/time.
+const tempData=JSON.parse(JSON.stringify(routeData))
+for(const l of tempData.locations){
+    l.hourly_units.temperature_2m="°C";l.hourly.temperature_2m=[10,14,18,22]
+    for(const level of ctx.levels){
+        l.hourly_units["temperature_"+level+"hPa"]="°C"
+        l.hourly["temperature_"+level+"hPa"]=[2,6,10,14]
+    }
+}
+near(ctx.temperatureAt(tempData,t0+1800,0,50.5,7.5),12)
+near(ctx.temperatureAt(tempData,t0+1800,3000,50.5,7.5),4)
+assert.ok(Number.isNaN(ctx.temperatureAt(routeData,t0+1800,3000,50.5,7.5)))
+assert.ok(Number.isNaN(ctx.temperatureAt(tempData,t0+1800,3000,52,7.5)))
+assert.ok(Number.isNaN(ctx.temperatureAt(tempData,t0+1800,50000,50.5,7.5)))
+assert.equal(ctx.germanProviderStatus("Cached forecast — check age and validity"),"Gespeicherte Vorhersage – Alter und Gültigkeit prüfen.")
+console.log("Shared temperature: all assertions passed")

@@ -1231,7 +1231,8 @@ Page {
                 id: summary
 
                 Layout.fillWidth: true
-                text: Navigator.flightRoute.summary
+                text: sv.currentIndex===1&&windTab.automatic ?
+                    (windTab.forecastPlan.ok?qsTr("Insgesamt: %1 nm · Reise %2 min · %3 l").arg(windTab.forecastPlan.rows.reduce((sum,row)=>sum+row.distanceNM,0).toLocaleString(Qt.locale(),"f",1)).arg(windTab.forecastPlan.minutes.toLocaleString(Qt.locale(),"f",1)).arg(windTab.forecastPlan.fuelL===null?"—":windTab.forecastPlan.fuelL.toLocaleString(Qt.locale(),"f",1)):qsTr("Reiseflug-Schätzung nicht verfügbar")) : Navigator.flightRoute.summary
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap
                 textFormat: Text.StyledText
