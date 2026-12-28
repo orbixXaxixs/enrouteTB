@@ -760,6 +760,23 @@ qt_add_qml_module(${PROJECT_NAME}
     qml/dialogs/FlightReplayDialog.qml
     qml/pages/FlightRouteEditor.qml
     qml/pages/FlightPlanningPage.qml
+    qml/pages/nbgtrial/NbgTrialPage.qml
+    qml/pages/nbgtrial/NbgTrialBridge.js
+    qml/pages/nbgtrial/NbgProfileAdapter.js
+    qml/pages/nbgtrial/NbgRouteAdapter.js
+    qml/pages/nbgtrial/SimpleFlightPlan.js
+    qml/pages/nbgtrial/RunwayReference.js
+    qml/pages/nbgtrial/TrialPresentation.js
+    qml/pages/nbgtrial/PlanningState.js
+    qml/pages/nbgtrial/PlanningWorkspace.qml
+    qml/pages/nbgtrial/Theme.qml
+    qml/pages/nbgtrial/RoutePanel.qml
+    qml/pages/nbgtrial/BriefingPanel.qml
+    qml/pages/nbgtrial/PerformancePanel.qml
+    qml/pages/nbgtrial/NavigationLog.qml
+    qml/pages/nbgtrial/DemoProfile.qml
+    qml/pages/nbgtrial/TrialInputDialog.qml
+    qml/pages/nbgtrial/TrialRunwayDialog.qml
     qml/pages/FlightPlanning.js
     qml/pages/RunwayPerformance.js
     qml/pages/AltitudePerformance.js

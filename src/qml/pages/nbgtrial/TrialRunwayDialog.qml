@@ -1,0 +1,79 @@
+import QtQuick
+import QtQuick.Controls
+import QtQuick.Layouts
+import "RunwayReference.js" as Reference
+Dialog {
+    id: root
+    required property var input
+    required property var calculation
+    property string stage: "takeoff"
+    property bool synthetic: true
+    property var draft: ({})
+    property var errors: []
+    signal applyReference(string stage,var draft)
+    title:stage==="takeoff"?"Startstrecke · geprüfte Referenz":"Landestrecke · geprüfte Referenz"
+    modal:true;standardButtons:Dialog.Close
+    anchors.centerIn:Overlay.overlay
+    width:Math.min(650,Overlay.overlay ? Overlay.overlay.width-24:650)
+    height:Math.min(780,Overlay.overlay ? Overlay.overlay.height-24:780)
+    function init(s) {
+        stage=s
+        let m=Reference.stageMass(calculation,s)
+        draft={planKey:input.context.planKey,massKg:m?m.massKg:null,runwayId:"",source:"",conditions:"",distanceBasis:"",
+            rollM:"",totalM:"",safetyPct:"",declaredSource:"",toraM:"",todaM:"",ldaM:"",corrected:false,declaredReviewed:false}
+        errors=[]
+        open()
+    }
+    function edit(k,v) {
+        let d=Object.assign({},draft)
+        d[k]=v
+        if(k!=="corrected"&&k!=="declaredReviewed"){d.corrected=false;d.declaredReviewed=false}
+        draft=d;errors=[]
+    }
+    function value(k){let v=draft[k];return v===null||v===undefined?"":String(v)}
+    ScrollView{
+        id:scroll
+        anchors.fill:parent;clip:true;contentWidth:availableWidth
+        ColumnLayout{
+            width:scroll.availableWidth;spacing:7
+            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;font.bold:true
+                text:"Masse für Referenz: "+(Number.isFinite(root.draft.massKg)?root.draft.massKg.toFixed(2)+" kg":"nicht verfügbar")}
+            Label{Layout.fillWidth:true;wrapMode:Text.Wrap
+                text:"Nur bereits mit Flughandbuch für diese Masse, Piste, Wetter und Oberfläche korrigierte Werte eingeben. Keine automatische Handbuchinterpolation."}
+            Button{visible:root.synthetic;Layout.fillWidth:true;text:"Synthetische Beispielwerte laden (nicht bestätigt)"
+                onClicked:{root.draft=Reference.syntheticDraft(root.stage,root.input.context.planKey,Reference.stageMass(root.calculation,root.stage));root.errors=[]}}
+            Repeater{
+                model:[["Piste / Richtung","runwayId"],["Handbuchquelle / Ausgabe","source"],
+                    ["Bedingungen (Höhe, Temperatur, Wind, Oberfläche, Neigung usw.)","conditions"],
+                    ["Bezugs-/Hindernishöhe und Konfiguration","distanceBasis"],
+                    ["Rollstrecke bereits korrigiert (m)","rollM"],["Gesamtstrecke bereits korrigiert (m)","totalM"],
+                    ["Zusätzlicher Sicherheitszuschlag (%)","safetyPct"],["Quelle der erklärten Pistenstrecken","declaredSource"]]
+                delegate:ColumnLayout{
+                    required property var modelData
+                    Layout.fillWidth:true
+                    Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:modelData[0]}
+                    TextField{Layout.fillWidth:true;text:root.value(modelData[1]);onEditingFinished:root.edit(modelData[1],text)}
+                }
+            }
+            Repeater{
+                model:root.stage==="takeoff"?[["TORA (m)","toraM"],["TODA (m)","todaM"]]:[["LDA (m)","ldaM"]]
+                delegate:RowLayout{
+                    required property var modelData
+                    Layout.fillWidth:true
+                    Label{Layout.fillWidth:true;text:modelData[0]}
+                    TextField{Layout.preferredWidth:120;text:root.value(modelData[1]);inputMethodHints:Qt.ImhFormattedNumbersOnly;onEditingFinished:root.edit(modelData[1],text)}
+                }
+            }
+            CheckBox{Layout.fillWidth:true;checked:root.draft.corrected===true
+                text:"Handbuchwerte und Anwendbarkeit geprüft";onToggled:root.edit("corrected",checked)}
+            CheckBox{Layout.fillWidth:true;checked:root.draft.declaredReviewed===true
+                text:"Erklärte Strecken und Quelle geprüft";onToggled:root.edit("declaredReviewed",checked)}
+            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;visible:root.errors.length>0;color:"#ad463b";text:root.errors.join("\n")}
+            Button{Layout.fillWidth:true;text:"Geprüfte Referenz vergleichen"
+                onClicked:{
+                    root.errors=Reference.validate(root.draft,root.stage,root.input.context.planKey,Reference.stageMass(root.calculation,root.stage))
+                    if(!root.errors.length){root.applyReference(root.stage,root.draft);root.close()}
+                }}
+        }
+    }
+}

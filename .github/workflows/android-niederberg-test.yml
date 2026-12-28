@@ -1,8 +1,8 @@
-name: Android NBG temporary test APK
+name: Android NBG A-B-B isolated test APK
 # Keep the existing workflow filename to preserve test-build version numbering.
 on:
   push:
-    branches: [nbg]
+    branches: [nbg-planning-abb-test]
     paths:
       - 'src/**'
       - 'CMakeLists.txt'
@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: true
 jobs:
   test-apk:
-    if: github.ref == 'refs/heads/nbg' && (vars.ANDROID_SIGNING_CERT_SHA256 == '' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/nbg-planning-abb-test'
     runs-on: ubuntu-24.04
     env:
       ENROUTE_ANDROID_TEST_BUILD: '1'
@@ -39,6 +39,7 @@ jobs:
     - name: Test planning, wind and OPERA projection on host
       run: |
         node --test enroute/tests/*.test.cjs
+        node --test enroute/tests/nbgtrial/*.test.cjs
         node enroute/tests/tst_WindForecastMath.js
         g++ -std=c++20 -Wall -Wextra -pedantic -Ienroute/src enroute/tests/tst_OperaProjection.cpp -o "${RUNNER_TEMP}/opera-projection-test"
         "${RUNNER_TEMP}/opera-projection-test"
@@ -138,7 +139,7 @@ jobs:
     - name: Upload separate temporary test APK
       uses: actions/upload-artifact@v6
       with:
-        name: Enroute-NBG-TEST-arm64
+        name: Enroute-NBG-ABB-TEST-arm64
         path: test-output/
         if-no-files-found: error
         retention-days: 7

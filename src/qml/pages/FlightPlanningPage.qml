@@ -1200,6 +1200,12 @@ Page {
                         artwork:"/icons/material/ic_map.svg"
                         onClicked:Global.stackView.push("FlightRouteEditor.qml")
                     }
+                    MenuRow {
+                        text:qsTr("Neue Flugplanung (TEST)")
+                        description:qsTr("Getrennter A–B–B-Testrechner; bisherige Planung bleibt erhalten")
+                        artwork:"/icons/material/ic_timeline.svg"
+                        onClicked:Global.stackView.push("nbgtrial/NbgTrialPage.qml",{initialPlan:page.planData})
+                    }
                     MenuRow { text:qsTr("Route und Wind"); description:qsTr("Streckenabschnitte, Kurs, Winddaten"); artwork:"/icons/material/ic_timeline.svg"; onClicked:page.openSection(4) }
                     MenuRow { text:qsTr("Beladung und Kraftstoff"); description:page.loadValuesComplete?qsTr("Besatzung, Tanks und Reserven"):qsTr("Pflichtwerte fehlen"); symbol:"⛽"; onClicked:page.openSection(5) }
                     MenuRow { text:qsTr("Höhenprofil und Flugleistung"); description:qsTr("Reisehöhe, Steigflug, Höhenwind"); artwork:"/icons/material/ic_speed.svg"; onClicked:page.openSection(3) }
