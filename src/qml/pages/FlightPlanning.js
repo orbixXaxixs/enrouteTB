@@ -18,7 +18,7 @@ function blankProfile() {
         tas:"", cruise:"", climb:"", descent:"", taxi:"", confirmed:false,
         perfSource:"",perfBasis:"",maxHeight:"",cLow:"",cHigh:"",cTasLow:"",cTasHigh:"",
         cFuelLow:"",cFuelHigh:"",sLow:"",sHigh:"",sRateLow:"",sRateHigh:"",sFuelLow:"",sFuelHigh:"",
-        dRate:"",dFuel:"",climbTas:"",descentTas:"",cgEnvelopeJson:"",runwayTableJson:"" }
+        dRate:"",dFuel:"",climbTas:"",descentTas:"",cgEnvelopeJson:"",runwayTableJson:"",referenceNotes:"" }
 }
 function profile(data) { return Object.assign(blankProfile(), data) }
 function blankPlan() {
@@ -41,8 +41,8 @@ function validProfile(raw) {
     var p=blankProfile()
     Object.keys(p).forEach(function(k) {
         if (k==="confirmed") return
-        if (["name","source","perfSource","perfBasis","cgEnvelopeJson","runwayTableJson"].includes(k)) {
-            if (typeof raw[k]==="string") p[k]=raw[k].slice(0,["cgEnvelopeJson","runwayTableJson"].includes(k)?24000:1000)
+        if (["name","source","perfSource","perfBasis","cgEnvelopeJson","runwayTableJson","referenceNotes"].includes(k)) {
+            if (typeof raw[k]==="string") p[k]=raw[k].slice(0,["cgEnvelopeJson","runwayTableJson","referenceNotes"].includes(k)?24000:1000)
         } else if (raw[k]!==undefined && raw[k]!==null && raw[k]!=="") {
             if (!Number.isFinite(number(raw[k]))) p[k]=""
             else p[k]=number(raw[k])
@@ -62,8 +62,8 @@ function strictProfile(raw) {
     for (var k of keys) {
         if (!Object.prototype.hasOwnProperty.call(p,k)) return null
         var v=raw[k]
-        if (["name","source","perfSource","perfBasis","cgEnvelopeJson","runwayTableJson"].includes(k)) {
-            if (typeof v!=="string" || v.length>(k==="name"?120:["cgEnvelopeJson","runwayTableJson"].includes(k)?24000:1000)) return null
+        if (["name","source","perfSource","perfBasis","cgEnvelopeJson","runwayTableJson","referenceNotes"].includes(k)) {
+            if (typeof v!=="string" || v.length>(k==="name"?120:["cgEnvelopeJson","runwayTableJson","referenceNotes"].includes(k)?24000:1000)) return null
         } else if (k==="confirmed") {
             if (typeof v!=="boolean") return null
         } else if (v!=="" && !Number.isFinite(number(v))) return null
@@ -488,16 +488,42 @@ function validRunwayTable(raw) {
             r&&["takeoff","landing","alternate"].includes(r.stage)&&positive(r.mass)&&
             ["height","temp","head","surface","slope","roll","total"].every(k=>Number.isFinite(r[k]))&&
             [1,2].includes(r.surface)&&positive(r.roll)&&r.total>=r.roll&&
+            (r.reference===undefined||typeof r.reference==="boolean")&&
             typeof r.source==="string"&&r.source.trim()&&r.source.length<=500)
     }catch(e){return false}
 }
 function selectRunwayPoint(raw,stage,conditions) {
     if(!validRunwayTable(raw))return null
     var candidates=JSON.parse(raw).filter(r=>r.stage===stage || (stage==="alternate"&&r.stage==="landing"))
-    // Very small numerical tolerance only; no nearest point, no extrapolation.
-    var matching=candidates.filter(r=>["mass","height","temp","head","surface","slope"].every(k=>
-        Number.isFinite(conditions[k])&&Math.abs(r[k]-conditions[k])<1e-6))
-    return matching.length===1?matching[0]:null
+    var keys=["mass","height","temp","head","surface","slope"]
+    if(!keys.every(k=>Number.isFinite(conditions[k]))||!positive(conditions.mass))return null
+    var exact=candidates.filter(r=>keys.every(k=>Math.abs(r[k]-conditions[k])<1e-6))
+    if(exact.length)return exact.length===1?exact[0]:null
+    // Opt-in published maximum-mass takeoff grid, unchanged distances.
+    // No interpolation, extrapolation or correction for other conditions.
+    // Only select the next higher altitude/temperature and lower headwind
+    // when the profile explicitly marks the grid as suitable for this rule.
+    if(stage!=="takeoff"||!positive(conditions.referenceMass)||!positive(conditions.minMass)||
+        conditions.mass<conditions.minMass||conditions.mass>conditions.referenceMass||
+        conditions.surface!==1||conditions.slope!==0)return null
+    var grid=candidates.filter(r=>r.reference===true&&r.mass===conditions.referenceMass&&r.surface===1&&r.slope===0)
+    if(!grid.length)return null
+    function axis(k,up){
+        var values=grid.map(r=>r[k]).sort((a,b)=>a-b), x=conditions[k]
+        if(x<values[0]-1e-6||x>values[values.length-1]+1e-6)return NaN
+        if(up)return values.find(v=>v>=x-1e-6)
+        return values.reverse().find(v=>v<=x+1e-6)
+    }
+    var h=axis("height",true),t=axis("temp",true),w=axis("head",false)
+    var selected=grid.filter(r=>r.height===h&&r.temp===t&&r.head===w)
+    if(selected.length!==1)return null
+    // Refuse incomplete or contradictory grids; do not assume monotonicity.
+    var hs=[...new Set(grid.map(r=>r.height))],ts=[...new Set(grid.map(r=>r.temp))],ws=[...new Set(grid.map(r=>r.head))]
+    if(grid.length!==hs.length*ts.length*ws.length||
+        hs.some(h=>ts.some(t=>ws.some(w=>grid.filter(r=>r.height===h&&r.temp===t&&r.head===w).length!==1))))return null
+    if(grid.some(a=>grid.some(b=>a.height<=b.height&&a.temp<=b.temp&&a.head>=b.head&&(a.roll>b.roll||a.total>b.total))))return null
+    var r=selected[0]
+    return Object.assign({},r,{source:r.source+" | Tabellenreferenz unverändert: "+r.mass+" kg, "+r.height+" m Druckhöhe, "+r.temp+" °C, "+r.head+" kt Gegenwind. Keine Verkürzung bei geringerer Masse; Anwendbarkeit prüfen."})
 }
 
 // Preserve the pre-extension preference identity when optional new fields are added.

@@ -46,7 +46,10 @@ function calculate(p, name) {
     var alt=function(a){return p.basis==="pressure"?a.pressure:a.density}
     var tas,flow
     if(p.cruiseMode==="manual"){
-        if(positive(n("cTasLow"))&&positive(n("cTasHigh"))&&positive(n("cFuelLow"))&&positive(n("cFuelHigh"))){
+        if(p.cHigh===""&&p.cTasHigh===""&&p.cFuelHigh===""&&
+            Math.abs(alt(ac)-n("cLow"))<1e-6&&positive(n("cTasLow"))&&positive(n("cFuelLow"))){
+            tas=n("cTasLow");flow=n("cFuelLow")
+        }else if(positive(n("cTasLow"))&&positive(n("cTasHigh"))&&positive(n("cFuelLow"))&&positive(n("cFuelHigh"))){
             tas=lerp(alt(ac),n("cLow"),n("cHigh"),n("cTasLow"),n("cTasHigh"))
             flow=lerp(alt(ac),n("cLow"),n("cHigh"),n("cFuelLow"),n("cFuelHigh"))
         }

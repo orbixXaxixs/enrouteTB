@@ -17,3 +17,11 @@ test('generic climb integral and zero phases with synthetic local inputs',()=>{
 test('no extrapolation, no unconfirmed source or ceiling, no reversed heights',()=>{const p=r();p.confirmed=false;assert.equal(A.calculate(p,name).ready,false);p.confirmed=true;p.maxHeight='';assert.equal(A.calculate(p,name).ready,false);p.maxHeight=5000;p.cruiseHeight=5100;assert.equal(A.calculate(p,name).ready,false);p.cruiseHeight=3250;p.departure=4000;assert.equal(A.calculate(p,name).ready,false)})
 test('only exact test profile prefilled; stale modes or data not reused',()=>{for(const n of ["LOCAL AIRCRAFT","D-TEST (2)","D-TEST · Other",""]){const p=A.blank(n);assert.equal(p.cTasLow,"");assert.equal(p.source,"");assert.equal(A.calculate(p,n).ready,false)}assert.equal(A.calculate(r(),"LOCAL AIRCRAFT").ready,false);const p=r();p.cruiseMode="obsolete";assert.equal(A.calculate(p,name).ready,false);for(const n of ['',null,'Infinity',true])assert.ok(Number.isNaN(A.num(n)))})
 test('effective values feed route/fuel and block when invalid; originals untouched',()=>{const a=r();const result=A.calculate(a,name);const profile=Object.assign(P.blankProfile(),{tas:100,cruise:20,taxi:0,climb:20,descent:20});const plan=Object.assign(P.blankPlan(),{windSpeed:0,climbMin:0,descMin:0,extraPct:0,alternateMin:0,reserveMin:30});const route=[{distance:100,track:90}];let e=A.effective(profile,plan,result,true);let c=P.calculate(e.profile,e.plan,route);near(c.routeMinutes,60);near(c.fuel.trip,15+result.climb.fuel+result.descent.fuel);assert.equal(profile.tas,100);a.confirmed=false;e=A.effective(profile,plan,A.calculate(a,name),true);c=P.calculate(e.profile,e.plan,route);assert.equal(c.fuel,null);e=A.effective(profile,plan,result,false);near(e.profile.tas,100)})
+
+test('single published cruise point is not extrapolated; incomplete climb remains unavailable',()=>{
+    const name='LOCAL AIRCRAFT';
+    const p=Object.assign(A.blank(name),{source:'Synthetic AFM',basis:'pressure',departure:2500,cruiseHeight:2500,destination:2500,depTemp:10,cruiseTemp:10,destTemp:10,maxHeight:2500,cLow:2500,cTasLow:105,cFuelLow:22,confirmed:true});
+    assert.equal(A.calculate(p,name).ready,true);
+    assert.equal(A.calculate({...p,cruiseHeight:2499,departure:2499,destination:2499},name).cruise,null);
+    assert.equal(A.calculate({...p,departure:0},name).ready,false);
+});

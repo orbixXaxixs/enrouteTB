@@ -56,9 +56,9 @@ bool normalizePlanningData(const QVariantMap& input, QVariantMap& output)
     {
         const auto key=it.key();
         const auto value=QJsonValue::fromVariant(it.value());
-        if (key==u"model"_s || key==u"source"_s || key==u"perfSource"_s || key==u"perfBasis"_s || key==u"cgEnvelopeJson"_s || key==u"runwayTableJson"_s)
+        if (key==u"model"_s || key==u"source"_s || key==u"perfSource"_s || key==u"perfBasis"_s || key==u"cgEnvelopeJson"_s || key==u"runwayTableJson"_s || key==u"referenceNotes"_s)
         {
-            if (!value.isString() || value.toString().size()>(key==u"model"_s?120:(key==u"cgEnvelopeJson"_s||key==u"runwayTableJson"_s?24000:1000)))
+            if (!value.isString() || value.toString().size()>(key==u"model"_s?120:(key==u"cgEnvelopeJson"_s||key==u"runwayTableJson"_s||key==u"referenceNotes"_s?24000:1000)))
                 return false;
             output.insert(key,value.toString());
         }

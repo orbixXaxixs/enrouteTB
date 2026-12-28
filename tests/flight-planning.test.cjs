@@ -358,3 +358,25 @@ test('route endpoint selection uses explicit stage, not delayed reactive tab dat
     assert.ok(!page.includes('onRouteDataChanged: if'));
     assert.ok(page.includes('WeatherDataProvider.requestPlanningWeather(wp)'));
 });
+
+test('opt-in published maximum-mass grid uses unchanged conservative reference only within bounds',()=>{
+    const rows=[];
+    for(const height of [0,1000])for(const temp of [10,20])for(const head of [0,8]){
+        const roll=200+height/10+temp*2-head*3;
+        rows.push({stage:'takeoff',mass:900,height,temp,head,surface:1,slope:0,roll,total:roll+100,reference:true,source:'Synthetic AFM'});
+    }
+    const raw=JSON.stringify(rows), c={mass:850,referenceMass:900,minMass:500,height:400,temp:12,head:3,surface:1,slope:0};
+    const m=P.selectRunwayPoint(raw,'takeoff',c);
+    assert.equal(m.roll,340);assert.ok(m.source.includes('900 kg'));
+    for(const changes of [{mass:901},{mass:499},{height:1001},{temp:9},{head:-1},{head:9},{slope:1},{surface:2},{referenceMass:901}]){
+        assert.equal(P.selectRunwayPoint(raw,'takeoff',Object.assign({},c,changes)),null);
+    }
+    assert.equal(P.selectRunwayPoint(raw,'landing',c),null);
+    assert.equal(P.selectRunwayPoint(JSON.stringify(rows.slice(1)),'takeoff',c),null);
+    assert.equal(P.selectRunwayPoint(JSON.stringify(rows.map(r=>({...r,reference:false}))),'takeoff',c),null);
+});
+test('historical reference notes round trip but cannot authorize a profile',()=>{
+    const q={...P.blankProfile(),name:'LOCAL AIRCRAFT',referenceNotes:'Historical assumptions only',confirmed:true};
+    const result=P.parseProfileDocument(P.encodeProfileDocument([q]),false)[0];
+    assert.equal(result.referenceNotes,q.referenceNotes);assert.equal(result.confirmed,false);
+});

@@ -409,3 +409,8 @@ Switching aircraft clears flight-specific load/fuel inputs to prevent stale
 values from being used on a different aircraft. Runway and altitude model
 session inputs and AFM verification remain separate; this is not operational
 approval. All individual aircraft documents stay local.
+
+Local aircraft profile extensions:
+- A single cruise reference point can be used only at its recorded height, with the upper point left blank. Incomplete climb or descent data remain unavailable; no invented performance.
+- A complete published maximum-mass takeoff grid may explicitly opt into conservative reference selection with `reference: true` on each row. Within its axes, the unchanged row at the next higher pressure altitude and OAT and next lower headwind is offered for review; for lower mass no distance reduction is applied. No crosswind, gust, slope, other surface or out-of-range correction is inferred. Untagged rows still require exact conditions. The user must verify applicability and confirm the original handbook.
+- `referenceNotes` stores historical planning values and additional sources as non-computational private documentation. Import still resets confirmation. Real aircraft profiles are local only and never included in the repository or build artifacts.

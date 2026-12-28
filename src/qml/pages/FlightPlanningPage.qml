@@ -426,7 +426,7 @@ Page {
     readonly property bool runwayMassReviewed: {
         const manual=Runway.number(currentRunway.manualMass)
         const computed=runwayMass(runwayStage)
-        return (Number.isFinite(computed)&&computed>0) || (Number.isFinite(manual) && manual>0 && (!Number.isFinite(computed)||manual>=computed))
+        return currentRunway.manualMass!=="" ? (Number.isFinite(manual) && manual>0 && (!Number.isFinite(computed)||manual>=computed)) : (Number.isFinite(computed)&&computed>0)
     }
     function editRunway(key,value) {
         const a=Planning.copy(runwayInputs)
@@ -1383,7 +1383,7 @@ Page {
                     Button { visible:!!page.routeAirfield; Layout.fillWidth:true; text:page.runwayDetailsExpanded?qsTr("Wetter- und Pistendetails ausblenden"):qsTr("Wetter- und Pistendetails bearbeiten"); onClicked:page.runwayDetailsExpanded=!page.runwayDetailsExpanded }
                     ColumnLayout {
                         Layout.fillWidth:true
-                        visible:!!page.routeAirfield&&page.runwayDetailsExpanded
+                        visible:!page.routeAirfield||page.runwayDetailsExpanded
                         Label {
                             Layout.fillWidth: true
                             text: qsTr("Druckhöhe in Metern (nicht Dichtehöhe). Wetterdaten für diese Piste manuell prüfen.")
@@ -1465,10 +1465,11 @@ Page {
                             const r=page.currentRunway, w=Runway.windComponents(Runway.number(r.runway),Runway.number(r.windFrom),Runway.number(r.wind),Runway.number(r.gust))
                             const mass=Runway.number(r.manualMass)>0?Runway.number(r.manualMass):page.runwayMass(page.runwayStage)
                             const h=Runway.number(r.height)
+                            if(!page.runwayMassReviewed){page.notice=qsTr("Masse prüfen.");return}
                             const match=Planning.selectRunwayPoint(page.activeProfile.runwayTableJson,page.runwayStages[page.runwayStage],
-                                {mass:mass,height:h,temp:Runway.number(r.temp),head:w&&w.cross<1e-8&&Runway.number(r.gust)===Runway.number(r.wind)?w.head:NaN,surface:Number(r.surface),slope:Runway.number(r.slope)})
-                            if(!match){page.notice=qsTr("Kein exakt passender Handbuchpunkt. Korrigierte Werte manuell eingeben.");return}
-                            page.editRunway("manual",true);page.editRunway("roll",match.roll);page.editRunway("total",match.total);page.editRunway("source",match.source)
+                                {mass:mass,height:h,temp:Runway.number(r.temp),head:w&&w.cross<1e-8&&Runway.number(r.gust)===Runway.number(r.wind)?w.head:NaN,surface:Number(r.surface),slope:Runway.number(r.slope),referenceMass:Runway.number(page.activeProfile.maxTakeoff),minMass:Runway.number(page.activeProfile.empty)})
+                            if(!match){page.notice=qsTr("Keine anwendbare Handbuchreferenz. Korrigierte Werte manuell eingeben.");return}
+                            page.editRunway("manual",true);page.editRunway("roll",match.roll);page.editRunway("total",match.total);page.editRunway("source",match.source);page.notice=qsTr("Handbuchreferenz übernommen. Bedingungen, Korrekturen und Sicherheitszuschlag prüfen.")
                         }
                     }
                     NumericInput {

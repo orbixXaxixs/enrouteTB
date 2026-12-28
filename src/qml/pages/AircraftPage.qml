@@ -1229,7 +1229,7 @@ Page {
         ColumnLayout {
             Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Start- und Landestrecken werden mit den aktuellen Bedingungen im Bereich Piste der Flugplanung berechnet. Muster, AFM/STC und Eingaben dort prüfen.") }
 
-            Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("Optional veröffentlichte AFM-Tabellenwerte lokal im Profil hinterlegen. Nur exakt passende dokumentierte Bedingungen werden automatisch ausgewertet; keine Extrapolation.") }
+            Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("Optional veröffentlichte AFM-Tabellenwerte lokal im Profil hinterlegen. Exakte Handbuchpunkte oder ausdrücklich gekennzeichnete Höchstmassen-Referenztabellen (reference: true). Keine Interpolation oder Extrapolation; Anwendbarkeit prüfen.") }
             TextArea {
                 Layout.fillWidth:true; Layout.preferredHeight:110; wrapMode:Text.Wrap
                 placeholderText:'[{"stage":"takeoff","mass":...,"height":...,"temp":...,"head":...,"surface":...,"slope":...,"roll":...,"total":...,"source":"..."}]'
@@ -1270,6 +1270,18 @@ Page {
                         aircraftPage.planningNotice=qsTr("Quelle darf maximal 1000 Zeichen umfassen.")
                         text=Qt.binding(()=>aircraftPage.planningData.source || "")
                     }
+                }
+            }
+            Label {
+                Layout.columnSpan: 4; Layout.fillWidth: true; wrapMode: Text.Wrap
+                text: qsTr("Zusatzquellen und historische Planungswerte (nur Dokumentation, keine Berechnung)")
+            }
+            TextArea {
+                Layout.columnSpan: 4; Layout.fillWidth: true; Layout.preferredHeight: 160; wrapMode: Text.Wrap
+                text: aircraftPage.planningData.referenceNotes || ""
+                onActiveFocusChanged: if(!activeFocus) {
+                    if(text.length<=24000) aircraftPage.setPlanningField("referenceNotes",text)
+                    else { aircraftPage.planningNotice=qsTr("Maximal 24000 Zeichen."); text=Qt.binding(()=>aircraftPage.planningData.referenceNotes || "") }
                 }
             }
             CheckBox {
