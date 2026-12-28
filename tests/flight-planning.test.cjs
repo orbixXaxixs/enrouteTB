@@ -178,3 +178,31 @@ test('single anonymized public test aircraft fixture imports as an unconfirmed d
     const registrations=fixture.match(/\bD-[A-Z]{4}\b/g)||[];
     assert.ok(registrations.every(s=>s==='D-TEST'));
 });
+
+test('aircraft overview exposes every original field group through dedicated pages',()=>{
+    const page=fs.readFileSync(path.join(__dirname,'../src/qml/pages/AircraftPage.qml'),'utf8');
+    for(let i=1;i<=8;i++) assert.ok(page.includes('aircraftPage.openSection('+i+')'),'missing section '+i);
+    for(const name of ['overview','generalForm','performanceForm','fuelForm','massForm','runwayForm','documentationForm','armsForm','envelopeForm'])
+        assert.match(page,new RegExp('id: '+name+'\\b'));
+    for(const field of ['empty','moment','maxTakeoff','maxLanding','frontArm','rearArm','bagArm','frontMax','rearMax','frontMin','bagMax','density','tank1Capacity','tank1Arm','tank2Capacity','tank2Arm','climb','descent','taxi','minMass','knee','frontLow','frontHigh','aftLow','aftHigh'])
+        assert.equal(page.split('["'+field+'",qsTr(').length,2,'missing or duplicated '+field);
+    for(const action of ['openAircraftProfilePicker','exportAircraftProfiles','aircraftLibraryDocument','saveAircraftCopy','openSaveDialog','pressureWarning.open','initialProfileDocument'])
+        assert.ok(page.includes(action),action);
+    assert.ok(page.includes('planningGroups[0].fields.slice(0,4)'));
+    assert.ok(page.includes('planningGroups[0].fields.slice(4)'));
+    assert.ok(page.includes('planningGroups[1].fields'));
+    assert.ok(page.includes('planningGroups[2].fields'));
+    assert.ok(page.includes('Global.stackView.push("AircraftPage.qml", {section:index})'));
+    assert.ok(page.includes('if (section === 0 && !legacySettings.migratedToAircraftLibrary)'));
+});
+
+test('piste entry reuses the active flight-planning instance or opens its runway tab',()=>{
+    const aircraft=fs.readFileSync(path.join(__dirname,'../src/qml/pages/AircraftPage.qml'),'utf8');
+    const planning=fs.readFileSync(path.join(__dirname,'../src/qml/pages/FlightPlanningPage.qml'),'utf8');
+    assert.ok(aircraft.includes('existing.showRunwayTab()'));
+    assert.ok(aircraft.includes('Global.stackView.pop(existing)'));
+    assert.ok(aircraft.includes('Global.stackView.push("FlightPlanningPage.qml", {initialTab:2})'));
+    assert.ok(planning.includes('objectName: "nbgFlightPlanning"'));
+    assert.ok(planning.includes('function showRunwayTab() { tabs.currentIndex = 2 }'));
+    assert.ok(planning.includes('tabs.currentIndex = Math.max(0, Math.min(3, initialTab))'));
+});

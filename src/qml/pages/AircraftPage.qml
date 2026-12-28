@@ -32,7 +32,49 @@ import "FlightPlanning.js" as Planning
 
 Page {
     id: aircraftPage
-    title: qsTr("Aircraft")
+    title: section === 0 ? qsTr("Aircraft") : sectionTitles[section]
+    // A real application stack entry for every detail screen, including Android Back.
+    property int section: 0
+    readonly property var sectionTitles: [qsTr("Aircraft"), qsTr("Allgemein"),
+        qsTr("Flugleistung"), qsTr("Kraftstoff"), qsTr("Masse und Schwerpunkt"),
+        qsTr("Start- und Landeleistung"), qsTr("Dokumentation"),
+        qsTr("Hebelarme und Zuladung"), qsTr("Schwerpunktgrenzen")]
+    readonly property color tileColor: Material.theme === Material.Dark ? "#273a3b" : "#ffffff"
+    readonly property color softColor: Material.theme === Material.Dark ? "#34494a" : "#eaf3f2"
+    readonly property color edgeColor: Material.theme === Material.Dark ? "#496061" : "#dce6e5"
+    readonly property color actionColor: Material.theme === Material.Dark ? "#b3dfdb" : "#236064"
+    function openSection(index) {
+        PlatformAdaptor.vibrateBrief()
+        Global.stackView.push("AircraftPage.qml", {section:index})
+    }
+    function handleBack() {
+        goBack()
+        return true
+    }
+    function goBack() {
+        aircraftPage.forceActiveFocus()
+        PlatformAdaptor.vibrateBrief()
+        Global.stackView.pop()
+    }
+    function openLibrary() {
+        Global.stackView.push("AircraftLibrary.qml")
+    }
+    function openImport() {
+        if (Qt.platform.os === "ios")
+            planningNotice=qsTr("Dateien-App oder Zwischenablage verwenden.")
+        else FileExchange.openAircraftProfilePicker()
+    }
+    function openRunwayPlanning() {
+        // If the aircraft menu was opened from an existing flight plan, reuse
+        // that page instead of creating a second instance with its own settings.
+        const existing=Global.stackView.find(item => item.objectName === "nbgFlightPlanning")
+        if (existing) {
+            existing.showRunwayTab()
+            Global.stackView.pop(existing)
+        } else {
+            Global.stackView.push("FlightPlanningPage.qml", {initialTab:2})
+        }
+    }
 
     // Required Properties
 
@@ -51,7 +93,7 @@ Page {
         property bool migratedToAircraftLibrary: false
     }
     Component.onCompleted: {
-        if (!legacySettings.migratedToAircraftLibrary) {
+        if (section === 0 && !legacySettings.migratedToAircraftLibrary) {
             let migration=Planning.migrateLegacyProfiles(legacySettings.profileJson,p =>
                 Librarian.saveAircraftCopy(Navigator.aircraft.fromLegacyPlanningProfile(p),p.name))
             if (migration.ok) {
@@ -59,7 +101,7 @@ Page {
                 if(migration.count) planningNotice=qsTr("Bisherige Profile in die Luftfahrzeugbibliothek kopiert. Aktives Luftfahrzeug unverändert.")
             } else planningNotice=qsTr("Profilübernahme offen; alte Daten bleiben erhalten: %1").arg(migration.error)
         }
-        if (initialProfileDocument.length) {
+        if (section === 0 && initialProfileDocument.length) {
             let document=initialProfileDocument
             initialProfileDocument=""
             receiveAircraftProfiles(document,false)
@@ -123,7 +165,7 @@ Page {
     }
     readonly property var planningGroups: [
         {title:qsTr("Masse und Zuladung"),fields:[
-            ["empty",qsTr("Leermasse inkl. nicht ausfliegbarem Kraftstoff (kg)")],["moment",qsTr("Leermoment (kg·m)")],
+            ["empty",qsTr("Leermasse (kg)")],["moment",qsTr("Leermoment (kg·m)")],
             ["maxTakeoff",qsTr("Max. Startmasse (kg)")],["maxLanding",qsTr("Max. Landemasse (kg)")],
             ["frontArm",qsTr("Hebelarm vordere Sitzgruppe (m)")],["rearArm",qsTr("Hebelarm hintere Sitzgruppe (m)")],
             ["bagArm",qsTr("Hebelarm Gepäck (m)")],["frontMax",qsTr("Max. vordere Sitzgruppe (kg)")],
@@ -139,78 +181,186 @@ Page {
             ["frontLow",qsTr("Vordere CG-Grenze bis Knickpunkt (m)")],["frontHigh",qsTr("Vordere CG-Grenze bei MTOM (m)")],
             ["aftLow",qsTr("Hintere CG-Grenze bis Knickpunkt (m)")],["aftHigh",qsTr("Hintere CG-Grenze bei MTOM (m)")]]}
     ]
-    header: PageHeader {
 
+    header: PageHeader {
         height: 60 + SafeInsets.top
         leftPadding: SafeInsets.left
         rightPadding: SafeInsets.right
         topPadding: SafeInsets.top
-
         ToolButton {
-                id: backButton
-
-                anchors.left: parent.left
-                anchors.verticalCenter: parent.verticalCenter
-
-                icon.source: "/icons/material/ic_arrow_back.svg"
-
-                onClicked: {
-                    PlatformAdaptor.vibrateBrief()
-                    Global.stackView.pop()
-                }
-            }
-
+            id: backButton
+            anchors.left: parent.left
+            anchors.verticalCenter: parent.verticalCenter
+            icon.source: "/icons/material/ic_arrow_back.svg"
+            onClicked: aircraftPage.goBack()
+        }
         Label {
-                id: lbl
-
-                anchors.verticalCenter: parent.verticalCenter
-
-                anchors.left: parent.left
-                anchors.leftMargin: 72
-                anchors.right: headerMenuToolButton.left
-
-                text: (Global.stackView.currentItem as T.Page).title
-                elide: Label.ElideRight
-                font.pixelSize: 20
-                verticalAlignment: Qt.AlignVCenter
-            }
-
+            anchors.left: backButton.right
+            anchors.leftMargin: 12
+            anchors.right: aircraftPage.section === 0 ? headerMenuToolButton.left : parent.right
+            anchors.rightMargin: 8
+            anchors.verticalCenter: parent.verticalCenter
+            text: aircraftPage.title
+            elide: Label.ElideRight
+            font.pixelSize: 20
+        }
         ToolButton {
-                id: headerMenuToolButton
+            id: headerMenuToolButton
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            visible: aircraftPage.section === 0
+            icon.source: "/icons/material/ic_more_vert.svg"
+            onClicked: headerMenu.open()
+            AutoSizingMenu {
+                id: headerMenu
+                MenuItem { text: qsTr("Neues Luftfahrzeug"); onTriggered: newAircraftDialog.open() }
+                MenuItem { text: qsTr("View Library…"); onTriggered: aircraftPage.openLibrary() }
+                MenuItem { text: qsTr("Save to library…"); onTriggered: aircraftPage.openSaveDialog() }
+                MenuItem { text: qsTr("JSON kopieren"); onTriggered:
+                    aircraftPage.planningNotice=PlatformAdaptor.setClipboardText(Navigator.aircraft.toJSONString())?qsTr("Kopiert."):qsTr("Zwischenablage nicht verfügbar.") }
+                MenuItem { text: qsTr("JSON einfügen"); onTriggered: aircraftPage.receiveAircraftProfiles(PlatformAdaptor.clipboardText(),true) }
+            }
+        }
+    }
 
-                anchors.right: parent.right
-                anchors.verticalCenter: parent.verticalCenter
-
-                icon.source: "/icons/material/ic_more_vert.svg"
+    footer: Pane {
+        leftPadding: 16 + SafeInsets.left
+        rightPadding: 16 + SafeInsets.right
+        topPadding: 8
+        bottomPadding: 8 + SafeInsets.bottom
+        // When the keyboard is displayed, the form gets the full available height.
+        visible: !Qt.inputMethod.visible
+        height: visible ? implicitHeight : 0
+        ColumnLayout {
+            anchors.fill: parent
+            spacing: 2
+            Button {
+                Layout.fillWidth: true
+                Layout.minimumHeight: 48
+                highlighted: aircraftPage.section === 0
+                Material.accent: "#246466"
+                icon.source: aircraftPage.section === 0 ? "/icons/material/ic_save.svg" : "/icons/material/ic_arrow_back.svg"
+                text: aircraftPage.section === 0 ? qsTr("In Bibliothek speichern") : (aircraftPage.section > 6 ? qsTr("Zurück zu Masse und Schwerpunkt") : qsTr("Zurück zur Übersicht"))
                 onClicked: {
-                    PlatformAdaptor.vibrateBrief()
-                    headerMenuX.open()
+                    if (aircraftPage.section === 0) aircraftPage.openSaveDialog()
+                    else aircraftPage.goBack()
                 }
+            }
+            Label {
+                Layout.fillWidth: true
+                horizontalAlignment: Text.AlignHCenter
+                font.pixelSize: 12
+                wrapMode: Text.Wrap
+                opacity: 0.8
+                text: aircraftPage.section === 0 ? qsTr("Das aktive Luftfahrzeug wird lokal gespeichert.") : qsTr("Änderungen werden lokal gespeichert.")
+            }
+        }
+    }
 
-                AutoSizingMenu {
-                    id: headerMenuX
-                    cascade: true
+    // Large, keyboard-accessible navigation rows; icon art uses bundled resources.
+    component NavigationRow: ItemDelegate {
+        id: tile
+        property string description: ""
+        property string symbol: ""
+        property string artwork: ""
+        Layout.fillWidth: true
+        padding: 10
+        implicitHeight: Math.max(66, contentItem.implicitHeight + 20)
+        background: Rectangle {
+            radius: 10
+            color: tile.down ? aircraftPage.softColor : aircraftPage.tileColor
+            border.color: aircraftPage.edgeColor
+            border.width: 1
+        }
+        contentItem: RowLayout {
+            spacing: 12
+            Rectangle {
+                Layout.preferredWidth: 42
+                Layout.preferredHeight: 42
+                radius: 9
+                color: "#eaf3f2"
+                Image {
+                    anchors.centerIn: parent
+                    width: 24; height: 24
+                    source: tile.artwork
+                    visible: tile.artwork.length > 0
+                    fillMode: Image.PreserveAspectFit
+                }
+                Label {
+                    anchors.centerIn: parent
+                    text: tile.symbol
+                    visible: tile.artwork.length === 0
+                    color: "#236064"
+                    font.pixelSize: 23
+                }
+            }
+            ColumnLayout {
+                Layout.fillWidth: true
+                spacing: 3
+                Label {
+                    Layout.fillWidth: true
+                    text: tile.text
+                    font.bold: true
+                    wrapMode: Text.Wrap
+                }
+                Label {
+                    Layout.fillWidth: true
+                    text: tile.description
+                    font.pixelSize: 12
+                    opacity: 0.8
+                    wrapMode: Text.Wrap
+                }
+            }
+            Label { text: "›"; font.pixelSize: 25; color: aircraftPage.actionColor }
+        }
+        Accessible.description: description
+    }
 
-                    MenuItem {
-                        text: qsTr("View Library…")
-                        onTriggered: {
-                            PlatformAdaptor.vibrateBrief()
-                            highlighted = false
-                            Global.stackView.push("AircraftLibrary.qml")
+    component PlanningFields: ColumnLayout {
+        id: fields
+        property var entries: []
+        Layout.fillWidth: true
+        spacing: 0
+        Repeater {
+            model: fields.entries
+            delegate: Rectangle {
+                required property var modelData
+                id: field
+                Layout.fillWidth: true
+                implicitHeight: Math.max(58, row.implicitHeight+12)
+                color: aircraftPage.tileColor
+                border.color: aircraftPage.edgeColor
+                radius: 5
+                RowLayout {
+                    id: row
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    Label {
+                        Layout.fillWidth: true
+                        text: field.modelData[1]
+                        wrapMode: Text.Wrap
+                    }
+                    TextField {
+                        id: entry
+                        Layout.preferredWidth: Math.min(125, field.width*0.38)
+                        Layout.minimumWidth: 70
+                        horizontalAlignment: Text.AlignRight
+                        inputMethodHints: Qt.ImhFormattedNumbersOnly
+                        placeholderText: "—"
+                        Accessible.name: field.modelData[1]
+                        text: aircraftPage.planningData[field.modelData[0]]===undefined?"":String(aircraftPage.planningData[field.modelData[0]])
+                        onEditingFinished: {
+                            const value=Planning.number(text)
+                            if(text.trim()==="") aircraftPage.setPlanningField(field.modelData[0],"")
+                            else if(Number.isFinite(value)) aircraftPage.setPlanningField(field.modelData[0],value)
+                            else {
+                                aircraftPage.planningNotice=qsTr("Ungültiger Zahlenwert; bisheriger Wert bleibt erhalten.")
+                                text=Qt.binding(()=>aircraftPage.planningData[field.modelData[0]]===undefined?"":String(aircraftPage.planningData[field.modelData[0]]))
+                            }
                         }
                     }
-
-                    MenuItem {
-                        text: qsTr("Save to library…")
-                        onTriggered: {
-                            PlatformAdaptor.vibrateBrief()
-                            highlighted = false
-                            dlgLoader.active = false
-                            dlgLoader.source = "../dialogs/AircraftSaveDialog.qml"
-                            dlgLoader.active = true
-                        }
-                    }
                 }
+            }
         }
     }
 
@@ -219,87 +369,150 @@ Page {
         anchors.fill: parent
         anchors.leftMargin: SafeInsets.left
         anchors.rightMargin: SafeInsets.right
-        anchors.bottomMargin: SafeInsets.bottom
-
         contentWidth: width
         clip: true
-
-        // If virtual keyboard come up, make sure that the focused element is visible
         onHeightChanged: {
-            if (ApplicationWindow.activeFocusControl != null) {
-                (contentItem as Flickable).contentY = ApplicationWindow.activeFocusControl.y - font.pixelSize
+            const focused=ApplicationWindow.activeFocusControl
+            const flick=contentItem as Flickable
+            if (focused && flick && Qt.inputMethod.visible) {
+                const pos=focused.mapToItem(flick.contentItem,0,0)
+                if (pos.y+focused.height>flick.contentY+height)
+                    flick.contentY=Math.max(0,pos.y+focused.height-height+16)
             }
         }
-
-        GridLayout {
-            id: aircraftTab
-            anchors.left: parent.left
-            anchors.leftMargin: acftTab.font.pixelSize
-            anchors.right: parent.right
-            anchors.rightMargin: acftTab.font.pixelSize
-
-            columns: 4
-
-            Button {
-                Layout.columnSpan: 2
+        ColumnLayout {
+            width: acftTab.width - 32
+            x: 16
+            spacing: 10
+            Item { Layout.preferredHeight: 4 }
+            Rectangle {
+                visible: aircraftPage.section === 0
                 Layout.fillWidth: true
-                text: qsTr("Bibliothek öffnen")
-                onClicked: Global.stackView.push("AircraftLibrary.qml")
-            }
-            Button {
-                Layout.columnSpan: 2
-                Layout.fillWidth: true
-                text: qsTr("Speichern")
-                onClicked: aircraftPage.openSaveDialog()
-            }
-            Button {
-                Layout.columnSpan: 4
-                Layout.fillWidth: true
-                text: qsTr("Neues Luftfahrzeug")
-                onClicked: newAircraftDialog.open()
-            }
-            Button {
-                Layout.columnSpan: 4
-                Layout.fillWidth: true
-                text: qsTr("Luftfahrzeug-Datei importieren")
-                onClicked: {
-                    if (Qt.platform.os==="ios") aircraftPage.planningNotice=qsTr("Dateien-App oder Zwischenablage verwenden.")
-                    else FileExchange.openAircraftProfilePicker()
+                implicitHeight: activeRow.implicitHeight+24
+                radius: 12
+                color: aircraftPage.softColor
+                border.color: aircraftPage.edgeColor
+                RowLayout {
+                    id: activeRow
+                    anchors.fill: parent
+                    anchors.margins: 12
+                    Image {
+                        Layout.preferredWidth: 36
+                        Layout.preferredHeight: 36
+                        source: "/icons/material/ic_airplanemode_active.svg"
+                        fillMode: Image.PreserveAspectFit
+                    }
+                    ColumnLayout {
+                        Layout.fillWidth: true
+                        Label {
+                            Layout.fillWidth: true
+                            font.pixelSize: 21
+                            font.bold: true
+                            text: Navigator.aircraft.name || qsTr("Unbenannt")
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                        }
+                        Label {
+                            Layout.fillWidth: true
+                            text: aircraftPage.planningData.model || qsTr("Aktives Luftfahrzeug")
+                            textFormat: Text.PlainText
+                            wrapMode: Text.Wrap
+                        }
+                    }
+                    Button {
+                        text: qsTr("Wechseln")
+                        Material.foreground: aircraftPage.actionColor
+                        flat: true
+                        onClicked: aircraftPage.openLibrary()
+                    }
                 }
             }
-            Button {
-                Layout.columnSpan: 2
+            Label {
+                visible: aircraftPage.section !== 0
                 Layout.fillWidth: true
-                text: qsTr("Aktives exportieren")
-                onClicked: FileExchange.exportAircraftProfiles(Navigator.aircraft.toJSONString())
-            }
-            Button {
-                Layout.columnSpan: 2
-                Layout.fillWidth: true
-                text: qsTr("Bibliothek exportieren")
-                onClicked: aircraftPage.exportLibrary()
-            }
-            Button {
-                Layout.columnSpan: 2
-                Layout.fillWidth: true
-                text: qsTr("JSON kopieren")
-                onClicked: aircraftPage.planningNotice=PlatformAdaptor.setClipboardText(Navigator.aircraft.toJSONString())?qsTr("Kopiert."):qsTr("Zwischenablage nicht verfügbar.")
-            }
-            Button {
-                Layout.columnSpan: 2
-                Layout.fillWidth: true
-                text: qsTr("JSON einfügen")
-                onClicked: aircraftPage.receiveAircraftProfiles(PlatformAdaptor.clipboardText(),true)
+                font.bold: true
+                text: (Navigator.aircraft.name || qsTr("Unbenannt")) +
+                      (aircraftPage.planningData.model ? " · "+aircraftPage.planningData.model : "")
+                wrapMode: Text.Wrap
+                textFormat: Text.PlainText
+                color: aircraftPage.actionColor
             }
             Label {
-                Layout.columnSpan: 4
                 Layout.fillWidth: true
                 visible: aircraftPage.planningNotice.length>0
                 text: aircraftPage.planningNotice
                 textFormat: Text.PlainText
                 wrapMode: Text.Wrap
             }
+            Loader {
+                Layout.fillWidth: true
+                Layout.preferredHeight: item ? item.implicitHeight : 0
+                sourceComponent: [overview, generalForm, performanceForm, fuelForm,
+                    massForm, runwayForm, documentationForm, armsForm, envelopeForm][aircraftPage.section]
+            }
+            Item { Layout.preferredHeight: 8 }
+        }
+    }
 
+    Component {
+        id: overview
+        ColumnLayout {
+            spacing: 4
+            NavigationRow {
+                text: qsTr("Allgemein"); description: qsTr("Kennzeichen, Muster, Transponder, Einheiten")
+                artwork: "/icons/material/ic_settings.svg"; onClicked: aircraftPage.openSection(1)
+            }
+            NavigationRow {
+                text: qsTr("Flugleistung"); description: qsTr("Reise-, Sink- und Mindestgeschwindigkeit")
+                artwork: "/icons/material/ic_speed.svg"; onClicked: aircraftPage.openSection(2)
+            }
+            NavigationRow {
+                text: qsTr("Kraftstoff"); description: qsTr("Tankkapazität, Verbrauch und Dichte")
+                symbol: "⛽"; onClicked: aircraftPage.openSection(3)
+            }
+            NavigationRow {
+                text: qsTr("Masse und Schwerpunkt"); description: qsTr("Wägung, Beladung und Schwerpunktgrenzen")
+                symbol: "⚖"; onClicked: aircraftPage.openSection(4)
+            }
+            NavigationRow {
+                text: qsTr("Start- und Landeleistung"); description: qsTr("Pistenberechnung und Leistungsdaten")
+                artwork: "/icons/material/ic_flight_land.svg"; onClicked: aircraftPage.openSection(5)
+            }
+            NavigationRow {
+                text: qsTr("Dokumentation"); description: qsTr("Datenquellen, Wägung und Prüfstatus")
+                artwork: "/icons/material/ic_book.svg"; onClicked: aircraftPage.openSection(6)
+            }
+            RowLayout {
+                Layout.topMargin: 8
+                Layout.fillWidth: true
+                Button {
+                    Layout.fillWidth: true
+                    text: qsTr("Importieren")
+                    icon.source: "/icons/material/ic_file_download.svg"
+                    onClicked: aircraftPage.openImport()
+                }
+                Button {
+                    Layout.fillWidth: true
+                    text: qsTr("Exportieren")
+                    icon.source: "/icons/material/ic_file_upload.svg"
+                    onClicked: exportMenu.open()
+                    AutoSizingMenu {
+                        id: exportMenu
+                        MenuItem {
+                            text: qsTr("Aktives Luftfahrzeug exportieren")
+                            onTriggered: FileExchange.exportAircraftProfiles(Navigator.aircraft.toJSONString())
+                        }
+                        MenuItem { text: qsTr("Bibliothek exportieren"); onTriggered: aircraftPage.exportLibrary() }
+                    }
+                }
+            }
+        }
+    }
+
+    Component {
+        id: generalForm
+        GridLayout {
+            columns: 4
             // Aircraft
             Label {
                 text: qsTr("Aircraft")
@@ -353,7 +566,6 @@ Page {
                 Layout.topMargin: font.pixelSize/2
                 Layout.alignment: Qt.AlignBaseline
                 Layout.minimumWidth: font.pixelSize*5
-                KeyNavigation.tab: cruiseSpeed
                 placeholderText: qsTr("Transponder/FLARM ID")
 
                 onEditingFinished: Navigator.aircraft.transponderCode = text.toUpperCase()
@@ -403,6 +615,20 @@ Page {
                             + "</p>"
                     helpDialog.open()
                 }
+            }
+
+            Label {
+                Layout.columnSpan: 4
+                Layout.fillWidth: true
+                text: qsTr("Flugzeugmuster")
+            }
+            TextField {
+                Layout.columnSpan: 4
+                Layout.fillWidth: true
+                placeholderText: qsTr("Flugzeugmuster")
+                maximumLength: 120
+                text: aircraftPage.planningData.model || ""
+                onEditingFinished: aircraftPage.setPlanningField("model",text.trim())
             }
 
             // Units
@@ -478,7 +704,6 @@ Page {
                 Layout.columnSpan: 2
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignBaseline
-                KeyNavigation.tab: cruiseSpeed
 
                 currentIndex: {
                     if (Navigator.aircraft.fuelConsumptionUnit === Aircraft.GallonPerHour) {
@@ -495,6 +720,48 @@ Page {
             }
             Item { }
 
+
+            LongTextDialog {
+        id: pressureWarning
+
+        modal: true
+        title: qsTr("Flight Safety Warning!")
+        text: "<p>"
+              + "<strong>" + qsTr("Know what you are doing!") + " </strong>"
+              + qsTr("If you enable this option, Enroute Flight Navigation will use the pressure sensor of your mobile device to determine pressure altitude and vertical distances to airspaces.") + " "
+              + qsTr("This is safety critical.") + " "
+              + "</p>"
+              + "<p><ul style='margin-left:-25px;'>"
+              + "<li>" + qsTr("The pressure sensor of your device is probably not certified for use in aviation.") + "</li>"
+              + "<li>" + qsTr("In typical GA aircraft, cabin pressure is not equal to static pressure.") + " "
+              + qsTr("The precise difference depends on factors such as airspeed and configuration of ventilation and heating.") + "</li>"
+              + "</ul></p><p>"
+              + qsTr("Do not enable this option unless you convinced yourself that the data provided by your sensor is good enough for the intended use.") + " "
+              + qsTr("Do not rely on data shown in this app.") + " "
+              + qsTr("Always use an approved altimeter to judge vertical distance to airspaces.") + " "
+              + "</p>"
+              + "<p>"
+              + qsTr("We strongly recommend connecting Enroute Flight Navigation to a proper traffic data receiver, such as a FLARM or ADS-B device, that provides static pressure data.")
+              + "</p>"
+        standardButtons: Dialog.Ok | Dialog.Cancel
+
+        onAccepted: {
+            Navigator.aircraft.cabinPressureEqualsStaticPressure = true
+        }
+
+        onRejected: {
+            pressureCheckBox.checked = Qt.binding(()=>Navigator.aircraft.cabinPressureEqualsStaticPressure)
+        }
+    }
+
+
+        }
+    }
+
+    Component {
+        id: performanceForm
+        GridLayout {
+            columns: 4
             // True Airspeed
             Label {
                 text: qsTr("True Airspeed")
@@ -543,7 +810,7 @@ Page {
                 // TextField does not emit editingFinished for an empty text, because
                 // the validator rejects it. Remove the stored value right away.
                 onDisplayTextChanged: {
-                    if ((displayText === "") && Navigator.aircraft.cruiseSpeed.isFinite()) {
+                    if (aircraftPage.StackView.status === StackView.Active && (displayText === "") && Navigator.aircraft.cruiseSpeed.isFinite()) {
                         Navigator.aircraft.cruiseSpeed = aircraftPage.staticSpeed.fromKN(NaN)
                     }
                 }
@@ -628,7 +895,7 @@ Page {
                 }
                 inputMethodHints: Global.digitsInputHint | Qt.ImhNoPredictiveText
                 onDisplayTextChanged: {
-                    if ((displayText === "") && Navigator.aircraft.descentSpeed.isFinite()) {
+                    if (aircraftPage.StackView.status === StackView.Active && (displayText === "") && Navigator.aircraft.descentSpeed.isFinite()) {
                         Navigator.aircraft.descentSpeed = aircraftPage.staticSpeed.fromKN(NaN)
                     }
                 }
@@ -684,7 +951,6 @@ Page {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignBaseline
                 Layout.minimumWidth: font.pixelSize*5
-                KeyNavigation.tab: fuelConsumption
 
                 validator: DoubleValidator {
                     bottom: {
@@ -711,7 +977,7 @@ Page {
                 }
                 inputMethodHints: Global.digitsInputHint | Qt.ImhNoPredictiveText
                 onDisplayTextChanged: {
-                    if ((displayText === "") && Navigator.aircraft.minimumSpeed.isFinite()) {
+                    if (aircraftPage.StackView.status === StackView.Active && (displayText === "") && Navigator.aircraft.minimumSpeed.isFinite()) {
                         Navigator.aircraft.minimumSpeed = aircraftPage.staticSpeed.fromKN(NaN)
                     }
                 }
@@ -758,6 +1024,21 @@ Page {
             }
             Item { }
 
+
+            Label {
+                Layout.columnSpan: 4
+                Layout.fillWidth: true
+                wrapMode: Text.Wrap
+                text: qsTr("Die Reisegeschwindigkeit gilt auch für die Flugplanung.")
+            }
+
+        }
+    }
+
+    Component {
+        id: fuelForm
+        GridLayout {
+            columns: 4
             // Fuel Consumption
             Label {
                 text: qsTr("Fuel Consumption")
@@ -768,6 +1049,7 @@ Page {
             }
 
             Label {
+                id: fuelColor
                 text: qsTr("Cruise")
                 Layout.alignment: Qt.AlignBaseline
             }
@@ -776,7 +1058,6 @@ Page {
                 Layout.fillWidth: true
                 Layout.alignment: Qt.AlignBaseline
                 Layout.minimumWidth: font.pixelSize*5
-                KeyNavigation.tab: name
                 rightPadding: 30
 
                 validator: DoubleValidator {
@@ -802,7 +1083,7 @@ Page {
                 // keypad without decimal separator, but values like 7.5 are common
                 inputMethodHints: ((Qt.platform.os === "ios") ? Qt.ImhPreferNumbers : Qt.ImhFormattedNumbersOnly) | Qt.ImhNoPredictiveText
                 onDisplayTextChanged: {
-                    if ((displayText === "") && Navigator.aircraft.fuelConsumption.isFinite()) {
+                    if (aircraftPage.StackView.status === StackView.Active && (displayText === "") && Navigator.aircraft.fuelConsumption.isFinite()) {
                         Navigator.aircraft.fuelConsumption = aircraftPage.staticVolumeFlow.fromLPH(NaN)
                     }
                 }
@@ -816,7 +1097,7 @@ Page {
                         return
                     }
                 }
-                color: (acceptableInput ? colorGlean.color : "red")
+                color: (acceptableInput ? fuelColor.color : "red")
                 text: {
                     if (!Navigator.aircraft.fuelConsumption.isFinite()) {
                         return ""
@@ -842,74 +1123,84 @@ Page {
             }
             Item { }
 
+
             Label {
                 Layout.columnSpan: 4
                 Layout.fillWidth: true
-                font.bold: true
-                font.pixelSize: acftTab.font.pixelSize*1.2
-                text: qsTr("Flugplanungsdaten")
-            }
-            Label {
-                Layout.columnSpan: 4
-                Layout.fillWidth: true
-                text: qsTr("Reisegeschwindigkeit und Verbrauch oben gelten automatisch auch für die Flugplanung. Leere Felder bleiben unbekannt. Alle Hebelarme müssen denselben Bezugspunkt verwenden.")
                 wrapMode: Text.Wrap
+                text: qsTr("Reiseverbrauch gilt auch für die Flugplanung. Ausfliegbare Kraftstoffmenge und Hebelarme aus dem Flughandbuch eintragen.")
             }
-            TextField {
+            PlanningFields {
                 Layout.columnSpan: 4
-                Layout.fillWidth: true
-                placeholderText: qsTr("Flugzeugmuster")
-                maximumLength: 120
-                text: aircraftPage.planningData.model || ""
-                onEditingFinished: aircraftPage.setPlanningField("model",text.trim())
+                entries: aircraftPage.planningGroups[1].fields
             }
-            Repeater {
-                model: aircraftPage.planningGroups
-                delegate: ColumnLayout {
-                    required property var modelData
-                    Layout.columnSpan: 4
-                    Layout.fillWidth: true
-                    id: group
-                    property bool expanded: false
-                    Button {
-                        Layout.fillWidth: true
-                        text: (group.expanded?"▾ ":"▸ ")+group.modelData.title
-                        onClicked: group.expanded=!group.expanded
-                    }
-                    ColumnLayout {
-                        visible: group.expanded
-                        Layout.fillWidth: true
-                        Repeater {
-                            model: group.modelData.fields
-                            delegate: ColumnLayout {
-                                required property var modelData
-                                Layout.fillWidth: true
-                                id: field
-                                Label {
-                                    Layout.fillWidth: true
-                                    text: field.modelData[1]
-                                    wrapMode: Text.Wrap
-                                }
-                                TextField {
-                                    Layout.fillWidth: true
-                                    inputMethodHints: Qt.ImhFormattedNumbersOnly
-                                    placeholderText: qsTr("Nicht angegeben")
-                                    text: aircraftPage.planningData[field.modelData[0]]===undefined?"":String(aircraftPage.planningData[field.modelData[0]])
-                                    onEditingFinished: {
-                                        let value=Planning.number(text)
-                                        if(text.trim()==="") aircraftPage.setPlanningField(field.modelData[0],"")
-                                        else if(Number.isFinite(value)) aircraftPage.setPlanningField(field.modelData[0],value)
-                                        else {
-                                            aircraftPage.planningNotice=qsTr("Ungültiger Zahlenwert; bisheriger Wert bleibt erhalten.")
-                                            text=aircraftPage.planningData[field.modelData[0]]===undefined?"":String(aircraftPage.planningData[field.modelData[0]])
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
+
+        }
+    }
+
+    Component {
+        id: massForm
+        ColumnLayout {
+            spacing: 10
+            Label { text: qsTr("Wägung und Massengrenzen"); font.bold: true; font.pixelSize: 18; Layout.fillWidth: true; wrapMode: Text.Wrap }
+            Label { text: qsTr("Werte aus dem gültigen Wägebericht und Flughandbuch eintragen. Leermasse inklusive nicht ausfliegbarem Kraftstoff."); Layout.fillWidth: true; wrapMode: Text.Wrap }
+            PlanningFields { entries: aircraftPage.planningGroups[0].fields.slice(0,4) }
+            Label { text: qsTr("Beladung und Schwerpunkt"); font.bold: true; font.pixelSize: 18; Layout.fillWidth: true; wrapMode: Text.Wrap }
+            NavigationRow {
+                text: qsTr("Hebelarme und Zuladung"); description: qsTr("Sitze, Gepäck und Stationslasten")
+                symbol: "⚖"; onClicked: aircraftPage.openSection(7)
+            }
+            NavigationRow {
+                text: qsTr("Schwerpunktgrenzen"); description: qsTr("Vordere und hintere Begrenzung")
+                artwork: "/icons/material/ic_timeline.svg"; onClicked: aircraftPage.openSection(8)
+            }
+            Rectangle {
+                Layout.fillWidth: true
+                color: Material.theme === Material.Dark ? "#453923" : "#fff7e2"
+                radius: 8
+                implicitHeight: hint.implicitHeight + 20
+                Label {
+                    id: hint
+                    anchors.fill: parent
+                    anchors.margins: 10
+                    color: Material.theme === Material.Dark ? "#ffe0a6" : "#805c16"
+                    wrapMode: Text.Wrap
+                    text: qsTr("Fehlende Pflichtwerte sind unbekannt. Berechnung erst bei vollständigen Daten.")
                 }
             }
+        }
+    }
+    Component {
+        id: armsForm
+        ColumnLayout {
+            Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Alle Hebelarme müssen denselben Bezugspunkt verwenden.") }
+            PlanningFields { entries: aircraftPage.planningGroups[0].fields.slice(4) }
+        }
+    }
+    Component {
+        id: envelopeForm
+        ColumnLayout {
+            Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Schwerpunktgrenzen aus dem gültigen Flughandbuch übernehmen. Alle Hebelarme müssen denselben Bezugspunkt verwenden.") }
+            PlanningFields { entries: aircraftPage.planningGroups[2].fields }
+        }
+    }
+    Component {
+        id: runwayForm
+        ColumnLayout {
+            Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Start- und Landestrecken werden mit den aktuellen Bedingungen im Bereich Piste der Flugplanung berechnet. Muster, AFM/STC und Eingaben dort prüfen.") }
+            Button {
+                Layout.fillWidth: true
+                text: qsTr("Pistenberechnung öffnen")
+                icon.source: "/icons/material/ic_flight_land.svg"
+                onClicked: aircraftPage.openRunwayPlanning()
+            }
+        }
+    }
+
+    Component {
+        id: documentationForm
+        GridLayout {
+            columns: 4
             Label {
                 Layout.columnSpan: 4
                 Layout.fillWidth: true
@@ -924,7 +1215,10 @@ Page {
                 text: aircraftPage.planningData.source || ""
                 onActiveFocusChanged: if(!activeFocus) {
                     if(text.length<=1000) aircraftPage.setPlanningField("source",text)
-                    else aircraftPage.planningNotice=qsTr("Quelle darf maximal 1000 Zeichen umfassen.")
+                    else {
+                        aircraftPage.planningNotice=qsTr("Quelle darf maximal 1000 Zeichen umfassen.")
+                        text=Qt.binding(()=>aircraftPage.planningData.source || "")
+                    }
                 }
             }
             CheckBox {
@@ -934,21 +1228,9 @@ Page {
                 checked: aircraftPage.planningData.confirmed===true
                 onClicked: aircraftPage.setPlanningField("confirmed",checked)
             }
-            Button {
-                Layout.columnSpan: 4
-                Layout.fillWidth: true
-                text: qsTr("Luftfahrzeug in Bibliothek speichern")
-                onClicked: aircraftPage.openSaveDialog()
-            }
 
-            Rectangle {
-                Layout.columnSpan: 4
-                Layout.preferredHeight: acftTab.font.pixelSize
-            }
         }
-
     }
-
     Dialog {
         id: newAircraftDialog
         anchors.centerIn: parent
@@ -1004,39 +1286,6 @@ Page {
             var dialog = item as T.Popup
             dialog.modal = true
             dialog.open()
-        }
-    }
-
-    LongTextDialog {
-        id: pressureWarning
-
-        modal: true
-        title: qsTr("Flight Safety Warning!")
-        text: "<p>"
-              + "<strong>" + qsTr("Know what you are doing!") + " </strong>"
-              + qsTr("If you enable this option, Enroute Flight Navigation will use the pressure sensor of your mobile device to determine pressure altitude and vertical distances to airspaces.") + " "
-              + qsTr("This is safety critical.") + " "
-              + "</p>"
-              + "<p><ul style='margin-left:-25px;'>"
-              + "<li>" + qsTr("The pressure sensor of your device is probably not certified for use in aviation.") + "</li>"
-              + "<li>" + qsTr("In typical GA aircraft, cabin pressure is not equal to static pressure.") + " "
-              + qsTr("The precise difference depends on factors such as airspeed and configuration of ventilation and heating.") + "</li>"
-              + "</ul></p><p>"
-              + qsTr("Do not enable this option unless you convinced yourself that the data provided by your sensor is good enough for the intended use.") + " "
-              + qsTr("Do not rely on data shown in this app.") + " "
-              + qsTr("Always use an approved altimeter to judge vertical distance to airspaces.") + " "
-              + "</p>"
-              + "<p>"
-              + qsTr("We strongly recommend connecting Enroute Flight Navigation to a proper traffic data receiver, such as a FLARM or ADS-B device, that provides static pressure data.")
-              + "</p>"
-        standardButtons: Dialog.Ok | Dialog.Cancel
-
-        onAccepted: {
-            Navigator.aircraft.cabinPressureEqualsStaticPressure = true
-        }
-
-        onRejected: {
-            pressureCheckBox.checked = false
         }
     }
 

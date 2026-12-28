@@ -15,6 +15,9 @@ import "IconWind.js" as IconWind
 Page {
     id: page
     title: qsTr("Flugplanung")
+    objectName: "nbgFlightPlanning"
+    property int initialTab: 0
+    function showRunwayTab() { tabs.currentIndex = 2 }
     property var planData: Planning.blankPlan()
     property bool initialized: false
     property string notice: ""
@@ -319,6 +322,7 @@ Page {
         resetLegWinds()
         clearMarkers()
         initialized = true
+        tabs.currentIndex = Math.max(0, Math.min(3, initialTab))
         saved.planAircraftSignature=JSON.stringify(activeProfile)
         saved.planJson=JSON.stringify(planData)
     }
