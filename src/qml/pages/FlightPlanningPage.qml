@@ -11,6 +11,7 @@ import "RunwayPerformance.js" as Runway
 import "AltitudePerformance.js" as Altitude
 import "VerticalRoute.js" as Vertical
 import "IconWind.js" as IconWind
+import "../items/WindForecastMath.js" as WindMath
 
 Page {
     id: page
@@ -32,6 +33,8 @@ Page {
         if(section===index)return
         sectionTrail=sectionTrail.concat([section])
         section=index
+        if(index===2)applyRunwayData()
+        if(index===3){if(sharedForecast)preferredMslHeight=ForecastWindProvider.altitudeFeet;applyAltitudeWeather()}
     }
     function showRunwayTab() { openSection(2) }
     function handleBack() {
@@ -46,14 +49,29 @@ Page {
         if(!handleBack())Global.stackView.pop()
     }
     onSectionChanged: if(scroller && scroller.contentItem)scroller.contentItem.contentY=0
-    property bool loadConfirmed: false
-    readonly property bool loadValuesComplete: Planning.planLoadKeys.filter(k=>k!=="burnOrder").every(k=>Planning.nonnegative(Planning.number(planData[k]))) &&
-        Planning.positive(Planning.number(planData.reserveMin))
+    readonly property bool loadValuesComplete: Planning.positive(Planning.number(planData.front)) &&
+        Planning.nonnegative(Planning.number(planData.fuel1)) && Planning.positive(Planning.number(planData.reserveMin))
+    property angle staticAngle
+    property speed staticSpeed
+    readonly property string windRouteKey: WindMath.routeKey(Navigator.flightRoute.geoPath)
+    readonly property bool sharedForecast: ForecastWindProvider.planningWindMode==="forecast" && ForecastWindProvider.planningRouteKey===windRouteKey
+    readonly property var sharedForecastPlan: sharedForecast ? WindMath.planRoute(WindMath.decode(ForecastWindProvider.snapshot),
+        Navigator.flightRoute.geoPath,ForecastWindProvider.planningDepartureEpoch,ForecastWindProvider.altitudeFeet,ForecastWindProvider.planningLegAltitudes,
+        activeProfile.tas,activeProfile.cruise,forecastClock/1000) : null
+    function effectiveInputs() {
+        let p=Object.assign({},effectivePlan.plan)
+        if(ForecastWindProvider.planningWindMode==="manual"&&ForecastWindProvider.planningRouteKey===windRouteKey){
+            const d=Navigator.wind.directionFrom.toDEG(),v=Navigator.wind.speed.toKN()
+            p.windFrom=Number.isFinite(d)?d:"";p.windSpeed=Number.isFinite(v)?v:""
+        }
+        return p
+    }
+    Timer { interval:30000; running:page.visible; repeat:true; onTriggered:page.forecastClock=Date.now() }
     property bool restoring: false
     property bool reusedInputs: false
     property var remembered: Planning.blankRemembered()
     property string loadedAircraftKey: ""
-    readonly property string aircraftKey: JSON.stringify(activeProfile)
+    readonly property string aircraftKey: Planning.aircraftPreferenceKey(activeProfile)
     readonly property real routeDistance: routeData.reduce((total,leg)=>total+leg.distance,0)
     readonly property string routeLabel: {
         const points=Navigator.flightRoute.waypoints
@@ -74,7 +92,36 @@ Page {
         return result
     }
     property bool altitudeEnabled: false
-    property var altitudeInput: Altitude.blank(activeProfile.name)
+    property var preferredMslHeight: ""
+    property var sectionTemperatures: ({})
+    readonly property bool sharedManual: ForecastWindProvider.planningWindMode==="manual" && ForecastWindProvider.planningRouteKey===windRouteKey
+    readonly property bool separateHeights: Object.keys(ForecastWindProvider.planningLegAltitudes).length>0
+    function applyAltitudeWeather() {
+        const points=Navigator.flightRoute.waypoints
+        if(points.length<2)return
+        const start=points[0],end=points[points.length-1],sm=weatherAt(start),em=weatherAt(end)
+        let a=Planning.copy(altitudeInput)
+        if(sm && Number.isFinite(start.coordinate.altitude)){
+            const h=Altitude.pressureFromMsl(start.coordinate.altitude/0.3048,sm.qnh)
+            if(Number.isFinite(h))a.departure=h
+            if(sm.exact&&Number.isFinite(sm.temp))a.depTemp=sm.temp
+        }
+        if(em && Number.isFinite(end.coordinate.altitude)){
+            const h=Altitude.pressureFromMsl(end.coordinate.altitude/0.3048,em.qnh)
+            if(Number.isFinite(h))a.destination=h
+            if(em.exact&&Number.isFinite(em.temp))a.destTemp=em.temp
+        }
+        const msl=Planning.number(preferredMslHeight===""&&sharedForecast?ForecastWindProvider.altitudeFeet:preferredMslHeight)
+        if(Number.isFinite(msl)&&sm){const h=Altitude.pressureFromMsl(msl,sm.qnh);if(Number.isFinite(h))a.cruiseHeight=h}
+        a.confirmed=activeProfile.confirmed===true&&!!a.source
+        altitudeInput=a
+    }
+    function setPreferredHeight(v){
+        preferredMslHeight=v
+        if(Planning.positive(Planning.number(v)))ForecastWindProvider.altitudeFeet=Number(v)
+        applyAltitudeWeather();persistPreferences()
+    }
+    property var altitudeInput: Altitude.fromProfile(activeProfile)
     readonly property var altitudeResult: Altitude.calculate(altitudeInput, activeProfile.name)
     readonly property var effectivePlan: Altitude.effective(activeProfile, planData, altitudeResult, altitudeEnabled)
     property bool verticalEnabled: true
@@ -102,8 +149,30 @@ Page {
     }
     readonly property var usableForecast: onlineConsent && IconWind.usable(forecast,routeData.length,
         Vertical.number(altitudeInput.cruiseHeight),forecastClock) ? forecast : null
+    readonly property bool sharedVertical: sharedForecast || sharedManual || separateHeights
     readonly property var verticalResult: altitudeEnabled && verticalEnabled
-        ? Vertical.calculate(routeData,altitudeResult,verticalInput,usableForecast) : null
+        ? (sharedVertical ? sectionsResult() : Vertical.calculate(routeData,altitudeResult,verticalInput,usableForecast)) : null
+    function sectionsResult(){
+        const points=Navigator.flightRoute.waypoints
+        const metar=points.length?weatherAt(points[0]):null
+        const q=metar?metar.qnh:NaN
+        let sections=[],winds=[],prev=Planning.number(altitudeInput.departure),prevTemp=Planning.number(altitudeInput.depTemp)
+        const common=Planning.number(preferredMslHeight)
+        const commonPressure=Planning.number(altitudeInput.cruiseHeight)
+        for(let k=0;k<routeData.length;k++){
+            const override=ForecastWindProvider.planningLegAltitudes[k]
+            const height=override===undefined?commonPressure:Altitude.pressureFromMsl(override,q)
+            const temp=override===undefined||override===common?Planning.number(altitudeInput.cruiseTemp):Planning.number(sectionTemperatures[k])
+            const final=k===routeData.length-1
+            const end=final?Planning.number(altitudeInput.destination):height
+            const endTemp=final?Planning.number(altitudeInput.destTemp):temp
+            sections.push(Altitude.section(altitudeInput,prev,height,end,prevTemp,temp,endTemp))
+            prev=height;prevTemp=temp
+            if(sharedForecastPlan&&sharedForecastPlan.ok){const w=sharedForecastPlan.rows[k].wind;winds.push(Vertical.vector(w.direction,w.speed))}
+            else if(sharedManual){const p=effectiveInputs();winds.push(Vertical.vector(p.windFrom,p.windSpeed))}
+        }
+        return Vertical.calculateSections(routeData,sections,winds,Planning.number(activeProfile.climbTas),Planning.number(activeProfile.descentTas))
+    }
     function abortWind(){
         forecastGeneration++
         if(windRequest!==null){
@@ -182,7 +251,7 @@ Page {
     }
     function publishMarkers(){
         let r=verticalResult
-        if(!r||!r.ready||(verticalInput.mode==="forecast"&&!IconWind.usable(forecast,routeData.length,Vertical.number(altitudeInput.cruiseHeight),Date.now())))return
+        if(!r||!r.ready||(sharedForecast&&(!sharedForecastPlan||!sharedForecastPlan.ok))||(!sharedVertical&&verticalInput.mode==="forecast"&&!IconWind.usable(forecast,routeData.length,Vertical.number(altitudeInput.cruiseHeight),Date.now())))return
         let items=[]
         for(let m of r.markers){
             let c=positionAt(routeData[m.index],m.fraction)
@@ -190,7 +259,7 @@ Page {
             items.push({name:m.name,latitude:c.latitude,longitude:c.longitude})
         }
         Global.planningMarkers=items
-        Global.planningMarkerExpiry=verticalInput.mode==="forecast"&&forecast?forecast.expires:0
+        Global.planningMarkerExpiry=sharedForecast?Date.now()+30000:verticalInput.mode==="forecast"&&forecast?forecast.expires:0
         notice=qsTr("TOC/TOD als Planungsmarkierungen auf der Navigationskarte angezeigt. Zur Karte zurückkehren.")
     }
     function clearMarkers(){Global.planningMarkers=[];Global.planningMarkerExpiry=0}
@@ -200,25 +269,22 @@ Page {
     onVerticalInputChanged: if(initialized) clearMarkers()
     onAltitudeInputChanged: if(initialized) clearMarkers()
     readonly property var calculation: {
-        let c=Planning.calculate(effectivePlan.profile, effectivePlan.plan, routeData, verticalResult)
-        if(!loadConfirmed)c.issues=c.issues.concat([qsTr("Beladung, Kraftstoff und Reserven für diesen Flug noch nicht bestätigt.")])
-        if(altitudeEnabled && !altitudeResult.ready)
+        let c=Planning.calculate(sharedVertical&&verticalResult?activeProfile:effectivePlan.profile, effectiveInputs(), routeData, verticalResult, sharedForecastPlan)
+        if(!loadValuesComplete)c.issues=c.issues.concat([qsTr("Pilotengewicht, Kraftstoffmenge und positive Endreserve prüfen.")])
+        if(altitudeEnabled && !sharedVertical && !altitudeResult.ready)
             c.issues=c.issues.concat(altitudeResult.issues.map(x=>"Höhenleistung: "+x))
         return c
     }
     function editAltitude(key,value) {
         let a=Planning.copy(altitudeInput)
         a[key]=value
-        if(key!=="confirmed")a.confirmed=false
+        if(key!=="confirmed")a.confirmed=activeProfile.confirmed===true && !!a.source
         if(key==="cruiseHeight"&&initialized){cancelWind("");changeVertical("confirmed",false)}
         altitudeInput=a
         if(key==="cruiseHeight")persistPreferences()
     }
-    function invalidateAltitude() {
-        if(altitudeInput.confirmed)editAltitude("confirmed",false)
-    }
+    function invalidateAltitude() { clearMarkers() }
     onRouteDataChanged: if(initialized && !restoring) {
-        loadConfirmed=false
         resetRouteConditions()
         notice=qsTr("Route geändert. Wetter, Pistenbedingungen und Beladung erneut prüfen.")
     }
@@ -266,22 +332,65 @@ Page {
         const wp=points[runwayStage===0?0:points.length-1]
         return wp.type==="AD" ? wp : null
     }
-    function runwayMetar() {
-        // Use the exact route airport only, never the navigation-wide QNH or cruise wind.
+    function weatherAt(wp) {
         try {
-            const wp=routeAirfield
-            if(!wp || !/^[A-Z]{4}$/.test(wp.ICAOCode)) return null
-            const reports=WeatherDataProvider.METARs
-            const report=reports[wp.ICAOCode]
-            if(!report || !report.isValid || report.ICAOCode!==wp.ICAOCode) return null
-            const now=Date.now(), observed=new Date(report.observationTime).getTime(),
-                expires=new Date(report.expiration).getTime()
-            if(!Number.isFinite(observed)||!Number.isFinite(expires)||observed>now||expires<=now) return null
-            const q=report.QNH.toHPa()
-            if(!Number.isFinite(q)||q<800||q>1100)return null
-            return {qnh:q,raw:report.rawText,time:new Date(observed).toISOString()}
-        } catch(e) { return null }
+            if(!wp||!wp.coordinate.isValid)return null
+            const reports=WeatherDataProvider.METARs,now=Date.now()
+            let best=null
+            for(let key of Object.keys(reports)){
+                const report=reports[key]
+                if(!report||!report.isValid||!report.coordinate.isValid)continue
+                const observed=new Date(report.observationTime).getTime(),expires=new Date(report.expiration).getTime()
+                if(!Number.isFinite(observed)||!Number.isFinite(expires)||observed>now||expires<=now)continue
+                const qnh=report.QNH.toHPa(),dist=wp.coordinate.distanceTo(report.coordinate)
+                if(!Number.isFinite(qnh)||qnh<800||qnh>1100||!Number.isFinite(dist))continue
+                const exact=wp.ICAOCode&&report.ICAOCode===wp.ICAOCode
+                if(!best||exact||(!best.exact&&dist<best.distance)){
+                    best=Object.assign(Planning.metarFields(report.rawText),{qnh:qnh,raw:report.rawText,station:report.ICAOCode,
+                        time:new Date(observed).toISOString(),distance:dist,exact:!!exact})
+                    if(exact)break
+                }
+            }
+            return best
+        }catch(e){return null}
     }
+    function runwayMetar(){return weatherAt(routeAirfield)}
+    readonly property var runwayWeather: runwayMetar()
+    readonly property var publishedRunways: routeAirfield?Planning.declaredRunways(routeAirfield.tabularDescription):[]
+    function applyRunwayData(){
+        if(!routeAirfield)return
+        let a=Planning.copy(runwayInputs),r=a[runwayStage]
+        if(!r.airport){
+            r.airport=routeAirfield.shortName
+            if(Number.isFinite(routeAirfield.coordinate.altitude))r.elevation=routeAirfield.coordinate.altitude
+        }
+        if(publishedRunways.length===1){
+            const d=publishedRunways[0]
+            if(r.tora===""&&d.tora)r.tora=d.tora
+            if(r.toda===""&&d.toda)r.toda=d.toda
+            if(r.lda===""&&d.lda)r.lda=d.lda
+        }
+        const m=runwayWeather
+        if(m&&r.qnh===""){r.qnh=m.qnh;r.height=""}
+        if(r.height===""){const h=Runway.pressureAltitude(Runway.number(r.elevation),Runway.number(r.qnh));if(Number.isFinite(h))r.height=h}
+        if(m&&m.exact){
+            if(r.temp===""&&Number.isFinite(m.temp))r.temp=m.temp
+            if(r.wind===""&&Number.isFinite(m.wind)){r.wind=m.wind;r.gust=m.gust;r.windFrom=m.windFrom}
+        }
+        r.confirmed=false
+        runwayInputs=a
+    }
+    function chooseDeclaredRunway(index) {
+        const d=publishedRunways[index]
+        if(!d)return
+        let a=Planning.copy(runwayInputs),r=a[runwayStage]
+        r.airport=routeAirfield.shortName+" RWY "+d.id
+        r.tora=d.tora||"";r.toda=d.toda||"";r.lda=d.lda||"";r.runway="";r.roll="";r.total="";r.source=""
+        r.confirmed=false
+        runwayInputs=a
+    }
+    onRunwayStageChanged: if(initialized&&!restoring)applyRunwayData()
+    onRunwayWeatherChanged: if(initialized&&!restoring&&section===2)applyRunwayData()
     function runwayMass(index) {
         const m=calculation.mass
         if(!m) return NaN
@@ -297,12 +406,12 @@ Page {
     readonly property bool runwayMassReviewed: {
         const manual=Runway.number(currentRunway.manualMass)
         const computed=runwayMass(runwayStage)
-        return loadConfirmed || (Number.isFinite(manual) && manual>0 && (!Number.isFinite(computed)||manual>=computed))
+        return (Number.isFinite(computed)&&computed>0) || (Number.isFinite(manual) && manual>0 && (!Number.isFinite(computed)||manual>=computed))
     }
     function editRunway(key,value) {
         const a=Planning.copy(runwayInputs)
         a[runwayStage][key]=value
-        if(key==="qnh"||key==="elevation")a[runwayStage].height=""
+        if(key==="qnh"||key==="elevation"){const r=a[runwayStage],h=Runway.pressureAltitude(Runway.number(r.elevation),Runway.number(r.qnh));r.height=Number.isFinite(h)?h:""}
         if(key!=="confirmed")a[runwayStage].confirmed=false
         runwayInputs=a
         if(key==="safety")persistPreferences()
@@ -345,6 +454,7 @@ Page {
         property bool migratedToAircraftLibrary: false
         property string planAircraftSignature: ""
         property string rememberedJson: ""
+        property string heightReference: ""
     }
     FlightPlanningReport { id: pdfReport }
     Component.onCompleted: {
@@ -373,33 +483,36 @@ Page {
     }
     Component.onDestruction: abortWind()
     function persistPreferences() {
-        if(!initialized || restoring || loadedAircraftKey!==JSON.stringify(activeProfile))return
-        remembered=Planning.rememberPlan(remembered,loadedAircraftKey,planData,altitudeInput.cruiseHeight,
+        if(!initialized || restoring || loadedAircraftKey!==aircraftKey)return
+        remembered=Planning.rememberPlan(remembered,loadedAircraftKey,planData,preferredMslHeight,
             runwayInputs.map(p=>p.safety))
         saved.rememberedJson=JSON.stringify(remembered)
+        saved.heightReference="msl"
         saved.planJson=""
         saved.planAircraftSignature=""
         saved.sync()
     }
     function applyRemembered() {
         restoring=true
-        const key=JSON.stringify(activeProfile)
+        const key=aircraftKey
         const restored=Planning.restorePlan(remembered,key)
         loadedAircraftKey=key
         planData=restored.plan
-        loadConfirmed=false
         reusedInputs=Planning.planLoadKeys.some(k=>k!=="burnOrder" && restored.plan[k]!=="") ||
             restored.cruiseHeight!=="" || restored.safety.some(v=>v!=="")
         cancelWind("")
         onlineConsent=false
         altitudeEnabled=false
         verticalEnabled=true
-        altitudeInput=Altitude.blank(activeProfile.name)
+        altitudeInput=Altitude.fromProfile(activeProfile)
         let altitude=Planning.copy(altitudeInput)
-        altitude.cruiseHeight=restored.cruiseHeight
-        altitude.confirmed=false
+        preferredMslHeight=saved.heightReference==="msl"?restored.cruiseHeight:""
+        sectionTemperatures=({})
+        if(Planning.positive(Planning.number(preferredMslHeight)))ForecastWindProvider.altitudeFeet=Number(preferredMslHeight)
+        altitude.cruiseHeight=""
+        altitude.confirmed=activeProfile.confirmed===true&&!!altitude.source
         altitudeInput=altitude
-        verticalInput=Vertical.blank()
+        verticalInput=Object.assign(Vertical.blank(),{climbTas:activeProfile.climbTas||"",descentTas:activeProfile.descentTas||""})
         resetLegWinds()
         runwayModel=Runway.defaultModel(activeProfile.name)
         runwayStage=0
@@ -409,13 +522,13 @@ Page {
     }
     function resetRouteConditions() {
         restoring=true
-        const height=altitudeInput.cruiseHeight
+        sectionTemperatures=({})
         const safety=runwayInputs.map(p=>p.safety)
         planData=Planning.resetPlanningSection(planData,"route")
         cancelWind("")
         onlineConsent=false
         altitudeEnabled=false
-        altitudeInput=Object.assign(Altitude.blank(activeProfile.name),{cruiseHeight:height,confirmed:false})
+        altitudeInput=Object.assign(Altitude.fromProfile(activeProfile),{cruiseHeight:""})
         verticalInput=Vertical.blank()
         resetLegWinds()
         runwayStage=0
@@ -426,27 +539,27 @@ Page {
     function resetSection(kind) {
         if(kind==="all") {
             remembered=Planning.blankRemembered()
+            ForecastWindProvider.planningWindMode="none";ForecastWindProvider.planningLegAltitudes=({});ForecastWindProvider.planningDepartureEpoch=0
             applyRemembered()
             reusedInputs=false
             persistPreferences()
             notice=qsTr("Flugplanungsdaten zurückgesetzt. Luftfahrzeugprofile und Route bleiben erhalten.")
         } else if(kind==="load") {
             planData=Planning.resetPlanningSection(planData,"load")
-            loadConfirmed=false
-            reusedInputs=false
+                reusedInputs=false
             persistPreferences()
             notice=qsTr("Beladung, Kraftstoff und Reserven zurückgesetzt.")
         } else if(kind==="route") {
             // Clear route inputs and all route-dependent wind/piste observations.
             resetRouteConditions()
-            loadConfirmed=false
-            persistPreferences()
+                persistPreferences()
             notice=qsTr("Routeingaben zurückgesetzt. Die gespeicherte Route bleibt erhalten.")
         } else if(kind==="altitude") {
             cancelWind("")
             onlineConsent=false
             altitudeEnabled=false
-            altitudeInput=Object.assign(Altitude.blank(activeProfile.name),{cruiseHeight:"",confirmed:false})
+            preferredMslHeight=""
+            altitudeInput=Object.assign(Altitude.fromProfile(activeProfile),{cruiseHeight:""})
             verticalInput=Vertical.blank()
             resetLegWinds()
             persistPreferences()
@@ -468,7 +581,6 @@ Page {
         clearMarkers()
     }
     function setPlan(key, value) {
-        if(Planning.planLoadKeys.includes(key))loadConfirmed=false
         let next=Planning.copy(planData)
         next[key]=value
         planData=next
@@ -486,7 +598,7 @@ Page {
         let c = calculation
         let t = "ENROUTE TB – FLUGPLANUNGSENTWURF\n" + new Date().toISOString() + "\n" + activeProfile.name + "\n"
         t += activeProfile.source + "\nKeine flugbetriebliche Freigabe. Mit gültigem Flughandbuch und Wägebericht abgleichen.\n\n"
-        t += (loadConfirmed ? qsTr("Beladung, Kraftstoff und Reserven für diesen Flug bestätigt.") : qsTr("Beladung, Kraftstoff und Reserven nicht bestätigt.")) + "\n"
+        t += qsTr("Planungswerte vor dem Flug mit der tatsächlichen Beladung und Kraftstoffmenge abgleichen.") + "\n"
         t += "EINGABEN\n"
         for (let d of planFields) t += d.label + ": " + (effectivePlan.plan[d.key] === "" ? "—" : effectivePlan.plan[d.key]) + "\n"
         t += "Tankreihenfolge: " + ["nicht festgelegt","Tank 1 zuerst","Tank 2 zuerst"][Number(planData.burnOrder)] + "\n"
@@ -808,7 +920,7 @@ Page {
                     textFormat:Text.PlainText; font.bold:true; color:page.actionColor; wrapMode:Text.Wrap
                 }
                 Label {
-                    visible: page.notice.length > 0
+                    visible: page.notice.length > 0 && (page.section===0||page.section===2||page.section===4||page.section===5)
                     Layout.fillWidth: true
                     Layout.leftMargin:12; Layout.rightMargin:12
                     text: page.notice
@@ -829,7 +941,7 @@ Page {
                         onClicked:Global.stackView.push("FlightRouteEditor.qml")
                     }
                     MenuRow { text:qsTr("Route und Wind"); description:qsTr("Streckenabschnitte, Kurs, Winddaten"); artwork:"/icons/material/ic_timeline.svg"; onClicked:page.openSection(4) }
-                    MenuRow { text:qsTr("Beladung und Kraftstoff"); description:page.loadConfirmed?qsTr("Eingaben bestätigt"):qsTr("Besatzung, Tanks, Reserven · prüfen"); symbol:"⛽"; onClicked:page.openSection(5) }
+                    MenuRow { text:qsTr("Beladung und Kraftstoff"); description:page.loadValuesComplete?qsTr("Besatzung, Tanks und Reserven"):qsTr("Pflichtwerte fehlen"); symbol:"⛽"; onClicked:page.openSection(5) }
                     MenuRow { text:qsTr("Höhenprofil und Flugleistung"); description:qsTr("Reisehöhe, Steigflug, Höhenwind"); artwork:"/icons/material/ic_speed.svg"; onClicked:page.openSection(3) }
                     MenuRow { text:qsTr("Start- und Landestrecken"); description:qsTr("Start, Ziel und Ausweichplatz"); artwork:"/icons/material/ic_flight_land.svg"; onClicked:page.openSection(2) }
                     MenuRow { text:qsTr("Masse und Schwerpunkt"); description:qsTr("Beladungsprüfung und Diagramm"); symbol:"⚖"; onClicked:page.openSection(6) }
@@ -848,26 +960,18 @@ Page {
                     Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:page.routeData.length?qsTr("%1 NM · %2 Streckenabschnitte").arg(page.fmt(page.routeDistance,1)).arg(page.routeData.length):qsTr("Lege zunächst eine Route mit mindestens zwei Wegpunkten an.") }
                     Button { Layout.fillWidth:true; text:qsTr("Route bearbeiten"); onClicked:Global.stackView.push("FlightRouteEditor.qml") }
                     SectionTitle { text:qsTr("Wind und Flugphasen") }
-                    Button {
-                        Layout.fillWidth:true
-                        visible:!(page.altitudeEnabled&&page.verticalEnabled)
-                        text:qsTr("Wind aus Enroute übernehmen")
-                        onClicked:{
-                            let direction=Navigator.wind.directionFrom.toDEG()
-                            let speed=Navigator.wind.speed.toKN()
-                            page.setPlan("windFrom",Number.isFinite(direction)?direction:"")
-                            page.setPlan("windSpeed",Number.isFinite(speed)?speed:"")
-                            page.notice=qsTr("Wind übernommen; Aktualität und Flughöhe prüfen.")
-                        }
+                    MenuRow {
+                        text:qsTr("Winddaten bearbeiten")
+                        description:page.sharedForecastPlan?(page.sharedForecastPlan.ok?qsTr("Vorhersage für alle Abschnitte verfügbar"):WindMath.errorText(page.sharedForecastPlan.reason)):qsTr("Automatische Vorhersage oder manueller Wind")
+                        artwork:"/icons/material/ic_wb_sunny.svg"
+                        onClicked:Global.stackView.push("FlightRouteEditor.qml",{initialWindTab:true})
                     }
                     Repeater {
-                        model:page.planFields.filter(f=>["windFrom","windSpeed","climbMin","descMin"].includes(f.key))
+                        model:page.planFields.filter(f=>["climbMin","descMin"].includes(f.key))
                         delegate:NumericInput {
                             required property var modelData
-                            caption:modelData.label
-                            visible:(!page.altitudeEnabled||!["climbMin","descMin"].includes(modelData.key)) && (!(page.altitudeEnabled&&page.verticalEnabled)||!["windFrom","windSpeed"].includes(modelData.key))
-                            currentValue:page.planData[modelData.key]
-                            onEdited:newValue=>page.setPlan(modelData.key,newValue)
+                            visible:!page.altitudeEnabled
+                            caption:modelData.label;currentValue:page.planData[modelData.key];onEdited:newValue=>page.setPlan(modelData.key,newValue)
                         }
                     }
                     MenuRow { text:qsTr("Höhenprofil und Flugleistung"); description:qsTr("Höhenwind und getrennte Flugphasen"); artwork:"/icons/material/ic_speed.svg"; onClicked:page.openSection(3) }
@@ -882,10 +986,10 @@ Page {
                     Layout.rightMargin: 12
                     spacing: 8
 
-                    InfoPanel { visible:page.reusedInputs&&!page.loadConfirmed; message:qsTr("Letzte Eingaben übernommen. Bitte mit der aktuellen Beladung, Kraftstoffmenge und Reserven abgleichen.") }
+                    InfoPanel { visible:page.reusedInputs; message:qsTr("Letzte Eingaben übernommen – aktuelle Beladung prüfen.") }
                     SectionTitle { text:qsTr("Beladung") }
                     Repeater {
-                        model:page.planFields.filter(f=>["front","rear","bag"].includes(f.key))
+                        model:page.planFields.filter(f=>["front","rear","bag"].includes(f.key)&&(f.key!=="rear"||Planning.number(page.activeProfile.rearMax)!==0))
                         delegate:NumericInput {
                             required property var modelData
                             caption:modelData.label; currentValue:page.planData[modelData.key]; onEdited:newValue=>page.setPlan(modelData.key,newValue)
@@ -893,7 +997,7 @@ Page {
                     }
                     SectionTitle { text:qsTr("Kraftstoff") }
                     Repeater {
-                        model:page.planFields.filter(f=>["fuel1","fuel2"].includes(f.key))
+                        model:page.planFields.filter(f=>["fuel1","fuel2"].includes(f.key)&&(f.key!=="fuel2"||Planning.number(page.activeProfile.tank2Capacity)!==0))
                         delegate:NumericInput {
                             required property var modelData
                             caption:modelData.label; currentValue:page.planData[modelData.key]; onEdited:newValue=>page.setPlan(modelData.key,newValue)
@@ -901,6 +1005,7 @@ Page {
                     }
                     ComboBox {
                         Layout.fillWidth:true
+                        visible:Planning.number(page.planData.fuel1)>0&&Planning.number(page.planData.fuel2)>0
                         model:[qsTr("Tankreihenfolge nicht festgelegt"),qsTr("Tank 1 zuerst"),qsTr("Tank 2 zuerst")]
                         currentIndex:Number(page.planData.burnOrder)
                         onActivated:index=>page.setPlan("burnOrder",index)
@@ -913,18 +1018,7 @@ Page {
                             caption:modelData.label; currentValue:page.planData[modelData.key]; onEdited:newValue=>page.setPlan(modelData.key,newValue)
                         }
                     }
-                    Label {
-                        Layout.fillWidth:true
-                        text:qsTr("Nicht belegte Plätze, nicht vorhandene Tanks und nicht benötigte Zuschläge ausdrücklich mit 0 angeben.")
-                        wrapMode:Text.Wrap
-                    }
-                    CheckBox {
-                        Layout.fillWidth:true
-                        enabled:page.loadValuesComplete
-                        text:qsTr("Beladung, Kraftstoff und Reserven für diesen Flug geprüft")
-                        checked:page.loadConfirmed
-                        onClicked:page.loadConfirmed=checked&&page.loadValuesComplete
-                    }
+                    Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("Leere optionale Felder gelten als 0. Pilotengewicht, tatsächliche Tankfüllung und Endreserve eingeben.") }
                     Button { Layout.fillWidth:true; text:qsTr("Bereich zurücksetzen"); onClicked:page.askReset("load") }
 
                 }
@@ -949,7 +1043,7 @@ Page {
                     MenuRow { text:qsTr("Masse und Schwerpunkt"); description:qsTr("Massen und Schwerpunktdiagramm"); symbol:"⚖"; onClicked:page.openSection(6) }
                     MenuRow { text:qsTr("Pistenprüfung"); description:qsTr("Start, Ziel und Ausweichplatz"); artwork:"/icons/material/ic_flight_land.svg"; onClicked:page.openSection(2) }
                     MenuRow { text:qsTr("Navigationslog"); description:qsTr("Kurse, Zeiten und Geschwindigkeit"); artwork:"/icons/material/ic_book.svg"; onClicked:page.openSection(8) }
-                    MenuRow { visible:!page.loadConfirmed; text:qsTr("Beladung und Kraftstoff prüfen"); description:qsTr("Übernommene Werte bestätigen"); artwork:"/icons/material/ic_info_outline.svg"; onClicked:page.openSection(5) }
+                    MenuRow { visible:!page.loadValuesComplete; text:qsTr("Beladung und Kraftstoff ergänzen"); description:qsTr("Fehlende Pflichtangaben"); artwork:"/icons/material/ic_info_outline.svg"; onClicked:page.openSection(5) }
                     SectionTitle { text: qsTr("Prüfhinweise") }
                     Repeater {
                         model: page.calculation.issues
@@ -994,7 +1088,9 @@ Page {
                     Layout.rightMargin: 12
                     spacing: 8
 
-                    InfoPanel { visible:!page.loadConfirmed; message:qsTr("Beladung, Kraftstoff und Reserven noch nicht bestätigt.") }
+                    InfoPanel { visible:!page.loadValuesComplete; message:qsTr("Fehlende Pflichtangaben; Teilergebnisse sind weiterhin sichtbar.") }
+                    InfoPanel { visible:!page.calculation.mass||!page.calculation.mass.landing; message:page.calculation.issues.filter(s=>s.indexOf("Landemasse")>=0||s.indexOf("Wind")>=0||s.indexOf("Flugverbrauch")>=0).join("\n")||qsTr("Landemasse fehlt: Route, Leistungsdaten und Kraftstoff prüfen.") }
+                    Label { Layout.fillWidth:true; visible:Number.isFinite(page.calculation.landingFuel); text:qsTr("Kraftstoff am Ziel: %1 l").arg(page.fmt(page.calculation.landingFuel,1)) }
                     Button { Layout.fillWidth:true; text:qsTr("Beladung bearbeiten"); onClicked:page.openSection(5) }
                     SectionTitle { text: qsTr("Masse und Schwerpunkt") }
                     Repeater {
@@ -1005,14 +1101,14 @@ Page {
                             Label { Layout.fillWidth: true; text: modelData.label; wrapMode: Text.Wrap }
                             Label {
                                 readonly property var p: page.calculation.mass ? page.calculation.mass[modelData.key] : null
-                                text: p ? page.fmt(p.mass,1)+" kg / "+page.fmt(p.cg,3)+" m" : "—"
+                                text: p ? page.fmt(p.mass,1)+" kg / "+page.fmt(p.cg*1000,0)+" mm" : "—"
                             }
                         }
                     }
                     Canvas {
                         id: cgChart
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 230
+                        Layout.preferredHeight: 280
                         visible: page.calculation.cg !== null && page.calculation.mass !== null
                         readonly property var chartData: page.calculation
                         onChartDataChanged: requestPaint()
@@ -1022,36 +1118,47 @@ Page {
                             let ctx=getContext("2d"); ctx.reset(); ctx.clearRect(0,0,width,height)
                             if (!chartData.cg || !chartData.mass || width<100) return
                             let e=chartData.cg, points=page.massRows.map((d,k)=>({point:chartData.mass[d.key],index:k+1})).filter(d=>d.point && Number.isFinite(d.point.cg))
-                            let xs=[e.fl,e.fh,e.al,e.ah].concat(points.map(d=>d.point.cg))
-                            let ys=[e.min,e.max].concat(points.map(d=>d.point.mass))
+                            let xs=e.envelope.flatMap(row=>[row.front,row.aft]).concat(points.map(d=>d.point.cg))
+                            let ys=e.envelope.map(row=>row.mass).concat(points.map(d=>d.point.mass))
                             let xmin=Math.min(...xs),xmax=Math.max(...xs),ymin=Math.min(...ys),ymax=Math.max(...ys)
                             let dx=Math.max(0.01,xmax-xmin),dy=Math.max(1,ymax-ymin)
-                            xmin-=dx*0.1;xmax+=dx*0.1;ymin-=dy*0.1;ymax+=dy*0.1
-                            let x=v=>42+(width-62)*(v-xmin)/(xmax-xmin)
-                            let y=v=>height-28-(height-45)*(v-ymin)/(ymax-ymin)
-                            ctx.strokeStyle=page.palette.text;ctx.fillStyle=page.palette.text;ctx.lineWidth=1
-                            ctx.beginPath();ctx.moveTo(42,12);ctx.lineTo(42,height-28);ctx.lineTo(width-12,height-28);ctx.stroke()
-                            ctx.font="11px sans-serif"
-                            ctx.fillText("kg",8,13);ctx.fillText("CG (m)",width-58,height-5)
+                            xmin-=dx*0.15;xmax+=dx*0.15;ymin-=dy*0.15;ymax+=dy*0.15
+                            let x=v=>48+(width-70)*(v-xmin)/(xmax-xmin)
+                            let y=v=>height-42-(height-65)*(v-ymin)/(ymax-ymin)
+                            const ink=Material.theme===Material.Dark?"#e9f4f4":"#233637"
+                            ctx.strokeStyle=ink;ctx.fillStyle=ink;ctx.lineWidth=1;ctx.font="12px sans-serif"
+                            ctx.fillText("kg",8,15);ctx.fillText("Schwerpunkt (mm)",Math.max(50,width/2-55),height-4)
                             for(let t=0;t<=4;t++){
                                 let vx=xmin+(xmax-xmin)*t/4,vy=ymin+(ymax-ymin)*t/4
-                                ctx.fillText(vx.toFixed(2),x(vx)-12,height-13)
-                                ctx.fillText(vy.toFixed(0),3,y(vy)+4)
+                                ctx.strokeStyle=Material.theme===Material.Dark?"#496061":"#dce6e5"
+                                ctx.beginPath();ctx.moveTo(x(vx),23);ctx.lineTo(x(vx),height-42);ctx.moveTo(48,y(vy));ctx.lineTo(width-22,y(vy));ctx.stroke()
+                                ctx.fillText((vx*1000).toFixed(0),x(vx)-12,height-25)
+                                ctx.fillText(vy.toFixed(0),4,y(vy)+4)
                             }
+                            ctx.strokeStyle=ink;ctx.beginPath();ctx.moveTo(48,23);ctx.lineTo(48,height-42);ctx.lineTo(width-22,height-42);ctx.stroke()
                             ctx.fillStyle="rgba(55,155,160,0.22)";ctx.strokeStyle="#36a9aa";ctx.lineWidth=2
-                            let poly=[[e.fl,e.min],[e.fl,e.knee],[e.fh,e.max],[e.ah,e.max],[e.al,e.knee],[e.al,e.min]]
+                            let poly=e.envelope.map(row=>[row.front,row.mass]).concat(e.envelope.slice().reverse().map(row=>[row.aft,row.mass]))
                             ctx.beginPath();poly.forEach((p,k)=>{if(k===0)ctx.moveTo(x(p[0]),y(p[1]));else ctx.lineTo(x(p[0]),y(p[1]))});ctx.closePath();ctx.fill();ctx.stroke()
+                            ctx.strokeStyle=e.out?"#e47b42":"#387fce";ctx.lineWidth=2;ctx.beginPath()
+                            let first=true
+                            for(let k=1;k<e.trajectory.length;k++){
+                                let a=e.trajectory[k-1],b=e.trajectory[k]
+                                for(let j=0;j<=24;j++){
+                                    let f=j/24,m=a.mass+(b.mass-a.mass)*f,c=(a.moment+(b.moment-a.moment)*f)/m
+                                    if(first){ctx.moveTo(x(c),y(m));first=false}else ctx.lineTo(x(c),y(m))
+                                }
+                            }
+                            ctx.stroke()
                             points.forEach(d=>{
                                 let p=d.point
-                                ctx.fillStyle=e.out?"#ef9655":"#53a9ec";ctx.beginPath();ctx.arc(x(p.cg),y(p.mass),4,0,Math.PI*2);ctx.fill()
-                                ctx.fillStyle=page.palette.text;ctx.fillText(String(d.index),x(p.cg)+6,y(p.mass)-5)
+                                ctx.fillStyle=e.out?"#e47b42":"#387fce";ctx.beginPath();ctx.arc(x(p.cg),y(p.mass),4.5,0,Math.PI*2);ctx.fill()
                             })
                         }
                     }
                     Label {
                         Layout.fillWidth: true
                         visible: cgChart.visible
-                        text: qsTr("Punkte: 1 Vor Rollen, 2 Start, 3 Ziel, 4 Ausweichflug, 5 ohne Kraftstoff (fehlende Punkte übersprungen). Eingegebene Grenzen, kein amtliches Diagramm.")
+                        text: (page.calculation.cg&&page.calculation.cg.out?qsTr("Tankentleerung überschreitet hinterlegte Grenzen."):qsTr("Tankentleerung innerhalb hinterlegter Grenzen."))+" "+qsTr("Fläche: Profilgrenzen · Linie: Kraftstoffverlauf. Keine amtliche Freigabe.")
                         wrapMode: Text.Wrap
                     }
                     Button {
@@ -1143,29 +1250,22 @@ Page {
                         text: page.currentRunway.airport
                         onTextEdited: page.editRunway("airport", text)
                     }
-                    Button {
-                        Layout.fillWidth: true
-                        text: qsTr("Flugplatzname und Platzhöhe aus Route übernehmen")
-                        enabled: page.routeAirfield !== null
-                        onClicked: {
-                            const wp=page.routeAirfield
-                            page.editRunway("airport", wp.shortName)
-                            const alt=wp.coordinate.altitude
-                            page.editRunway("elevation", Number.isFinite(alt) ? String(alt) : "")
-                            // Do not assume route waypoint altitude is pressure altitude.
-                            page.editRunway("height","")
-                        }
+                    ComboBox {
+                        Layout.fillWidth:true; visible:page.publishedRunways.length>0
+                        model:[qsTr("Pistenrichtung auswählen")].concat(page.publishedRunways.map(r=>r.id))
+                        onActivated:index=>page.chooseDeclaredRunway(index-1)
                     }
+                    Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:page.publishedRunways.length?qsTr("Explizite veröffentlichte Strecken verfügbar. Piste auswählen."):qsTr("Keine eindeutig veröffentlichten TORA/TODA/LDA im lokalen Datensatz. Manuell ergänzen.") }
                     Button {
-                        Layout.fillWidth: true
-                        text: qsTr("QNH aus gültigem Platz-METAR übernehmen")
-                        enabled: page.routeAirfield !== null
-                        onClicked: {
-                            const m=page.runwayMetar()
-                            if(!m) {page.notice=qsTr("Kein auswertbares, gültiges METAR des exakten Routenflugplatzes. QNH manuell eingeben.");return}
-                            page.editRunway("qnh",String(m.qnh))
-                            page.notice=qsTr("METAR vom %1 UTC übernommen: %2. Wetter für geplante Zeit/Piste prüfen; Wind und Temperatur separat eingeben.").arg(m.time).arg(m.raw)
-                        }
+                        Layout.fillWidth:true; text:qsTr("Flugplatz und Wetter übernehmen")
+                        enabled:page.routeAirfield!==null
+                        onClicked:{page.applyRunwayData();WeatherDataProvider.requestUpdate4Waypoint(page.routeAirfield)}
+                    }
+                    InfoPanel {
+                        visible:!!page.runwayWeather
+                        message:page.runwayWeather?qsTr("%1 · %2 km · %3 UTC · QNH %4 hPa%5").arg(page.runwayWeather.station)
+                            .arg(page.fmt(page.runwayWeather.distance/1000,1)).arg(page.runwayWeather.time.slice(0,16).replace("T"," "))
+                            .arg(page.runwayWeather.qnh).arg(page.runwayWeather.exact?"":qsTr(" · Fremdplatz: lokale Temperatur und Pistenwind prüfen.")):""
                     }
                     Label {
                         Layout.fillWidth: true
@@ -1187,7 +1287,7 @@ Page {
                     }
                     ColumnLayout {
                         Layout.fillWidth: true
-                        visible: !page.currentRunway.manual && Runway.supportsAuto(page.runwayModel,page.runwayStages[page.runwayStage])
+                        visible: !!page.activeProfile.runwayTableJson || (!page.currentRunway.manual && Runway.supportsAuto(page.runwayModel,page.runwayStages[page.runwayStage]))
                         Label {
                             Layout.fillWidth: true
                             text: qsTr("Druckhöhe in Metern (nicht Dichtehöhe). Wetterdaten für diese Piste manuell prüfen.")
@@ -1261,6 +1361,20 @@ Page {
                             onTextEdited: page.editRunway("source",text)
                         }
                     }
+                    Button {
+                        Layout.fillWidth:true
+                        text:qsTr("Passende Flughandbuchwerte aus Profil übernehmen")
+                        visible:!!page.activeProfile.runwayTableJson
+                        onClicked:{
+                            const r=page.currentRunway, w=Runway.windComponents(Runway.number(r.runway),Runway.number(r.windFrom),Runway.number(r.wind),Runway.number(r.gust))
+                            const mass=Runway.number(r.manualMass)>0?Runway.number(r.manualMass):page.runwayMass(page.runwayStage)
+                            const h=Runway.number(r.height)
+                            const match=Planning.selectRunwayPoint(page.activeProfile.runwayTableJson,page.runwayStages[page.runwayStage],
+                                {mass:mass,height:h,temp:Runway.number(r.temp),head:w&&w.cross<1e-8&&Runway.number(r.gust)===Runway.number(r.wind)?w.head:NaN,surface:Number(r.surface),slope:Runway.number(r.slope)})
+                            if(!match){page.notice=qsTr("Kein exakt passender Handbuchpunkt. Korrigierte Werte manuell eingeben.");return}
+                            page.editRunway("manual",true);page.editRunway("roll",match.roll);page.editRunway("total",match.total);page.editRunway("source",match.source)
+                        }
+                    }
                     NumericInput {
                         caption: qsTr("Zusätzlicher Sicherheitszuschlag (%)")
                         currentValue: page.currentRunway.safety
@@ -1313,41 +1427,58 @@ Page {
                     Layout.fillWidth: true
                     Layout.leftMargin: 12
                     Layout.rightMargin: 12
-                    SectionTitle { text: qsTr("Höhenabhängige Flugleistung") }
-                    Label {
-                        Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                        text: qsTr("Druckhöhe (1013,25 hPa), nicht MSL oder AGL. Dichtehöhe aus trockener ISA und OAT; vertikale Druckhöhendifferenz als Planungsnäherung. Keine Hindernis-, Gelände- oder Luftraumprüfung.")
-                    }
-                    CheckBox {
-                        Layout.fillWidth: true
-                        text: qsTr("Höhenleistung für Flugplanung verwenden")
-                        checked: page.altitudeEnabled
-                        onToggled: page.altitudeEnabled=checked
-                    }
+                    SectionTitle { text:qsTr("Reiseflughöhe") }
+                    NumericInput { caption:qsTr("Gemeinsame Höhe (ft MSL)"); currentValue:page.preferredMslHeight; onEdited:v=>page.setPreferredHeight(v) }
+                    Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("Übersicht: Planungsdruckhöhe wird aus verfügbarer QNH berechnet. Abschnittshöhen gelten jeweils ab Wegpunkt.") }
                     Repeater {
-                        model: [
-                            ["departure",qsTr("Start-Druckhöhe (ft)")],["depTemp",qsTr("OAT Start (°C)")],
-                            ["cruiseHeight",qsTr("Reise-Druckhöhe (ft)")],["cruiseTemp",qsTr("OAT Reise (°C)")],
-                            ["destination",qsTr("Ziel-Druckhöhe (ft)")],["destTemp",qsTr("OAT Ziel (°C)")],
-                            ["maxHeight",qsTr("Bestätigte maximale Planungsdruckhöhe (ft)")]
-                        ]
-                        delegate: NumericInput {
+                        model:page.routeData
+                        delegate:NumericInput {
+                            required property int index
                             required property var modelData
-                            caption: modelData[1]
-                            currentValue: page.altitudeInput[modelData[0]]
-                            onEdited: newValue=>page.editAltitude(modelData[0],newValue)
+                            caption:modelData.name+" (ft MSL)"
+                            currentValue:ForecastWindProvider.planningLegAltitudes[index]===undefined?page.preferredMslHeight:ForecastWindProvider.planningLegAltitudes[index]
+                            onEdited:v=>{
+                                let next=Object.assign({},ForecastWindProvider.planningLegAltitudes)
+                                if(String(v).trim()==="")delete next[index]
+                                else {let n=Planning.number(v);next[index]=Number.isFinite(n)&&n>0?n:NaN}
+                                ForecastWindProvider.planningLegAltitudes=next
+                            }
                         }
                     }
-
+                    Repeater {
+                        model:page.routeData
+                        delegate:NumericInput {
+                            required property int index
+                            required property var modelData
+                            visible:page.altitudeEnabled&&ForecastWindProvider.planningLegAltitudes[index]!==undefined&&ForecastWindProvider.planningLegAltitudes[index]!==Planning.number(page.preferredMslHeight)
+                            caption:modelData.name+" · OAT (°C)"
+                            currentValue:page.sectionTemperatures[index]===undefined?"":page.sectionTemperatures[index]
+                            onEdited:v=>{let next=Object.assign({},page.sectionTemperatures);next[index]=v;page.sectionTemperatures=next}
+                        }
+                    }
+                    Button { Layout.fillWidth:true; text:qsTr("Gleiche Höhe für alle Abschnitte"); onClicked:{ForecastWindProvider.planningLegAltitudes=({});page.sectionTemperatures=({})} }
+                    Button { Layout.fillWidth:true; text:qsTr("Flugplatz- und Wetterdaten übernehmen"); onClicked:page.applyAltitudeWeather() }
+                    CheckBox { Layout.fillWidth:true; text:qsTr("Höhenleistungsmodell verwenden"); checked:page.altitudeEnabled; onClicked:page.altitudeEnabled=checked }
+                    Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:page.altitudeInput.source?qsTr("Leistungsdaten: %1").arg(page.altitudeInput.source):qsTr("Höhenabhängige Handbuchdaten fehlen im Luftfahrzeugprofil. Basis-Reiseflugwerte sind weiterhin verfügbar.") }
+                    Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("Wetter/Temperatur bei fehlenden Daten manuell ergänzen. Keine Gelände- oder Hindernisprüfung.") }
+                    Repeater {
+                        model:[["departure",qsTr("Start-Druckhöhe (ft)")],["depTemp",qsTr("OAT Start (°C)")],["cruiseHeight",qsTr("Reise-Druckhöhe (ft)")],["cruiseTemp",qsTr("OAT Reise (°C)")],["destination",qsTr("Ziel-Druckhöhe (ft)")],["destTemp",qsTr("OAT Ziel (°C)")]]
+                        delegate:NumericInput {
+                            required property var modelData
+                            visible:page.altitudeEnabled
+                            caption:modelData[1];currentValue:page.altitudeInput[modelData[0]];onEdited:v=>page.editAltitude(modelData[0],v)
+                        }
+                    }
                     MenuRow { text:qsTr("Leistungsdaten"); description:qsTr("Handbuchwerte und Stützpunkte"); artwork:"/icons/material/ic_speed.svg"; onClicked:page.openSection(9) }
-                    MenuRow { text:qsTr("Flugphasen und Höhenwind"); description:qsTr("TOC/TOD, manuell oder DWD ICON"); artwork:"/icons/material/ic_timeline.svg"; onClicked:page.openSection(10) }
+                    MenuRow { text:qsTr("Wind bearbeiten"); description:qsTr("Einmalig für Route und Flugphasen"); artwork:"/icons/material/ic_timeline.svg"; onClicked:Global.stackView.push("FlightRouteEditor.qml",{initialWindTab:true}) }
+                    MenuRow { visible:!page.sharedVertical; text:qsTr("Erweiterte manuelle Flugphasen"); description:qsTr("Alternative Höhenwind-Eingabe"); artwork:"/icons/material/ic_timeline.svg"; onClicked:page.openSection(10) }
+                    Label { visible:page.sharedVertical&&page.altitudeEnabled; Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("Phasenmodell: repräsentativer Abschnittswind, Prognosezeiten aus Reiseflugmodell; keine exakte Flugbahnvorhersage.") }
                     SectionTitle { text: qsTr("Berechnung (Entwurf)") }
                     Label {
                         Layout.fillWidth: true
                         wrapMode: Text.Wrap
                         textFormat: Text.PlainText
-                        text: page.altitudeText()
+                        text: page.sharedVertical&&page.verticalResult?page.verticalText():page.altitudeText()
                     }
 
                     Button { Layout.fillWidth:true; text:qsTr("Bereich zurücksetzen"); onClicked:page.askReset("altitude") }
@@ -1358,58 +1489,9 @@ Page {
                     Layout.leftMargin: 12
                     Layout.rightMargin: 12
                     spacing: 8
-                    SectionTitle { text: qsTr("Leistungsdaten") }
-                    TextField {
-                        Layout.fillWidth: true
-                        placeholderText: qsTr("Quelle, Handbuchseite, Masse und Korrekturen")
-                        text: page.altitudeInput.source
-                        onTextEdited: page.editAltitude("source",text)
-                    }
-                    ComboBox {
-                        Layout.fillWidth: true
-                        model: [qsTr("Dichtehöhe als Tabellenbezug"),qsTr("Druckhöhe als Tabellenbezug")]
-                        currentIndex: page.altitudeInput.basis==="pressure"?1:0
-                        onActivated: index=>page.editAltitude("basis",index===1?"pressure":"density")
-                    }
-                    SectionTitle { text: qsTr("Reise: eigene lokale Stützpunkte") }
-                    Repeater {
-                        model: [
-                            ["cLow",qsTr("Reise Stützpunkt unten (ft)")],["cTasLow",qsTr("TAS unten (kt)")],["cFuelLow",qsTr("Verbrauch unten (l/h)")],
-                            ["cHigh",qsTr("Reise Stützpunkt oben (ft)")],["cTasHigh",qsTr("TAS oben (kt)")],["cFuelHigh",qsTr("Verbrauch oben (l/h)")]
-                        ]
-                        delegate: NumericInput {
-                            required property var modelData
-                            caption: modelData[1]
-                            currentValue: page.altitudeInput[modelData[0]]
-                            onEdited: newValue=>page.editAltitude(modelData[0],newValue)
-                        }
-                    }
-                    SectionTitle { text: qsTr("Steigen und Sinken: eigene lokale Stützpunkte") }
-                    Repeater {
-                        model: [
-                            ["sLow",qsTr("Steigen Stützpunkt unten (ft)")],["sRateLow",qsTr("Steigrate unten (ft/min)")],["sFuelLow",qsTr("Steigverbrauch unten (l/h)")],
-                            ["sHigh",qsTr("Steigen Stützpunkt oben (ft)")],["sRateHigh",qsTr("Steigrate oben (ft/min)")],["sFuelHigh",qsTr("Steigverbrauch oben (l/h)")],
-                            ["dRate",qsTr("Sinkrate positiv (ft/min)")],["dFuel",qsTr("Sinkverbrauch (l/h)")]
-                        ]
-                        delegate: NumericInput {
-                            required property var modelData
-                            caption: modelData[1]
-                            currentValue: page.altitudeInput[modelData[0]]
-                            onEdited: newValue=>page.editAltitude(modelData[0],newValue)
-                        }
-                    }
-                    Label {
-                        Layout.fillWidth: true
-                        wrapMode: Text.Wrap
-                        text: qsTr("Nur lokale, für Flugzeug und Bedingungen geprüfte Handbuchwerte verwenden. Keine Extrapolation. D-TEST-Daten sind ausschließlich zum Testen bestimmt.")
-                    }
-                    CheckBox {
-                        Layout.fillWidth: true
-                        text: qsTr("Leistung, Masse, Wetter und AFM/STC für diesen Flug geprüft")
-                        checked: page.altitudeInput.confirmed
-                        onToggled: page.editAltitude("confirmed",checked)
-                    }
-
+                    SectionTitle { text:qsTr("Leistungsdaten aus dem Profil") }
+                    Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:page.altitudeInput.source||qsTr("Keine höhenabhängigen Leistungsdaten hinterlegt.") }
+                    Button { Layout.fillWidth:true; text:qsTr("Flugzeugprofil bearbeiten"); onClicked:Global.stackView.push("AircraftPage.qml",{section:2}) }
                 }
                 ColumnLayout {
                     visible: page.section === 10

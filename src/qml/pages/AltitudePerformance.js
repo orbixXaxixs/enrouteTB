@@ -102,3 +102,36 @@ function effective(profile,plan,r,enabled) {
     }
     return {profile:p,plan:i}
 }
+
+function fromProfile(profile) {
+    var p=blank(profile.name)
+    for(var key of ["maxHeight","cLow","cHigh","cTasLow","cTasHigh","cFuelLow","cFuelHigh","sLow","sHigh","sRateLow","sRateHigh","sFuelLow","sFuelHigh","dRate","dFuel"]){
+        if(profile[key]!==undefined&&profile[key]!=="")p[key]=profile[key]
+    }
+    if(profile.perfBasis==="pressure"||profile.perfBasis==="density")p.basis=profile.perfBasis
+    else if(profile.name!=="D-TEST")p.basis=""
+    if(profile.perfSource)p.source=profile.perfSource
+    p.confirmed=profile.confirmed===true && !!p.source
+    return p
+}
+// Convert MSL altitude to standard pressure altitude using the supplied QNH;
+// missing QNH is not treated as standard pressure.
+function pressureFromMsl(feet,qnh) {
+    feet=num(feet);qnh=num(qnh)
+    if(!Number.isFinite(feet)||!Number.isFinite(qnh)||qnh<800||qnh>1100)return NaN
+    return 145366.45*(1-Math.pow(qnh/1013.25,1/5.2558797)*(1-feet/145366.45))
+}
+
+function section(profile, start, cruise, end, startTemp, cruiseTemp, endTemp) {
+    var p=Object.assign({},profile,{departure:Math.min(start,cruise),cruiseHeight:cruise,destination:end,
+        depTemp:start>cruise?cruiseTemp:startTemp,cruiseTemp:cruiseTemp,destTemp:endTemp})
+    var model=calculate(p,profile.source && profile.source.indexOf("D-TEST")>=0?"D-TEST":"local")
+    if(![start,cruise,end,startTemp,cruiseTemp,endTemp].every(Number.isFinite)||start>num(p.maxHeight))
+        return null
+    var descent={minutes:0,fuel:0}
+    if(start>cruise){
+        if(!positive(num(p.dRate))||!positive(num(p.dFuel)))return null
+        descent.minutes=(start-cruise)/num(p.dRate);descent.fuel=descent.minutes*num(p.dFuel)/60
+    }
+    return {startPressure:start,model:model,initialDescent:descent}
+}

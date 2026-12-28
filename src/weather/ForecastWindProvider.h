@@ -5,6 +5,8 @@
 #include <QQmlEngine>
 #include <QNetworkAccessManager>
 #include <QDateTime>
+#include <QVariantMap>
+#include <limits>
 
 namespace Weather {
 
@@ -19,6 +21,11 @@ class ForecastWindProvider : public QObject
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
     Q_PROPERTY(int altitudeFeet MEMBER m_altitudeFeet NOTIFY selectionChanged)
     Q_PROPERTY(int leadHours MEMBER m_leadHours NOTIFY selectionChanged)
+    // Runtime planning session, shared by route and flight-planning pages.
+    Q_PROPERTY(QString planningWindMode MEMBER m_planningWindMode NOTIFY planningSessionChanged)
+    Q_PROPERTY(QString planningRouteKey MEMBER m_planningRouteKey NOTIFY planningSessionChanged)
+    Q_PROPERTY(double planningDepartureEpoch MEMBER m_planningDepartureEpoch NOTIFY planningSessionChanged)
+    Q_PROPERTY(QVariantMap planningLegAltitudes MEMBER m_planningLegAltitudes NOTIFY planningSessionChanged)
 public:
     explicit ForecastWindProvider(QObject *parent = nullptr);
     QString snapshot() const { return m_snapshot; }
@@ -33,6 +40,7 @@ signals:
     void statusChanged();
     void busyChanged();
     void selectionChanged();
+    void planningSessionChanged();
 
 private:
     void setStatus(const QString &status);
@@ -43,6 +51,10 @@ private:
     bool m_busy = false;
     int m_altitudeFeet = 3000;
     int m_leadHours = 0;
+    QString m_planningWindMode = QStringLiteral("none");
+    QString m_planningRouteKey;
+    double m_planningDepartureEpoch = std::numeric_limits<double>::quiet_NaN();
+    QVariantMap m_planningLegAltitudes;
     QDateTime m_lastRequest;
 };
 }

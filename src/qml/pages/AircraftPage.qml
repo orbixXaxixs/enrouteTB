@@ -1,6 +1,5 @@
 /***************************************************************************
  *   Copyright (C) 2019-2025 by Stefan Kebekus                             *
- *   stefan.kebekus@gmail.com                                              *
  *                                                                         *
  *   This program is free software; you can redistribute it and/or modify  *
  *   it under the terms of the GNU General Public License as published by  *
@@ -1031,6 +1030,35 @@ Page {
                 wrapMode: Text.Wrap
                 text: qsTr("Die Reisegeschwindigkeit gilt auch für die Flugplanung.")
             }
+            Label {
+                Layout.columnSpan:4; Layout.fillWidth:true; wrapMode:Text.Wrap; font.bold:true
+                text:qsTr("Höhenabhängige Leistungsdaten (Flughandbuch)")
+            }
+            TextField {
+                Layout.columnSpan:4; Layout.fillWidth:true
+                placeholderText:qsTr("Quelle, Handbuchseite und Bedingungen")
+                text:aircraftPage.planningData.perfSource||""
+                onEditingFinished:aircraftPage.setPlanningField("perfSource",text.trim())
+            }
+            ComboBox {
+                Layout.columnSpan:4; Layout.fillWidth:true
+                model:[qsTr("Höhenbezug nicht angegeben"),qsTr("Druckhöhe"),qsTr("Dichtehöhe")]
+                currentIndex:aircraftPage.planningData.perfBasis==="pressure"?1:aircraftPage.planningData.perfBasis==="density"?2:0
+                onActivated:index=>aircraftPage.setPlanningField("perfBasis",["","pressure","density"][index])
+            }
+            PlanningFields {
+                Layout.columnSpan:4
+                entries:[
+                    ["maxHeight",qsTr("Max. Planungsdruckhöhe (ft)")],
+                    ["cLow",qsTr("Reise: untere Stützhöhe (ft)")],["cTasLow",qsTr("Reise-TAS unten (kt)")],["cFuelLow",qsTr("Verbrauch unten (l/h)")],
+                    ["cHigh",qsTr("Reise: obere Stützhöhe (ft)")],["cTasHigh",qsTr("Reise-TAS oben (kt)")],["cFuelHigh",qsTr("Verbrauch oben (l/h)")],
+                    ["sLow",qsTr("Steigen: untere Stützhöhe (ft)")],["sRateLow",qsTr("Steigrate unten (ft/min)")],["sFuelLow",qsTr("Steigverbrauch unten (l/h)")],
+                    ["sHigh",qsTr("Steigen: obere Stützhöhe (ft)")],["sRateHigh",qsTr("Steigrate oben (ft/min)")],["sFuelHigh",qsTr("Steigverbrauch oben (l/h)")],
+                    ["dRate",qsTr("Sinkrate (ft/min)")],["dFuel",qsTr("Sinkverbrauch (l/h)")],
+                    ["climbTas",qsTr("Steigflug-TAS (kt)")],["descentTas",qsTr("Sinkflug-TAS (kt)")]
+                ]
+            }
+
 
         }
     }
@@ -1182,12 +1210,35 @@ Page {
         ColumnLayout {
             Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Schwerpunktgrenzen aus dem gültigen Flughandbuch übernehmen. Alle Hebelarme müssen denselben Bezugspunkt verwenden.") }
             PlanningFields { entries: aircraftPage.planningGroups[2].fields }
+            Label { Layout.fillWidth:true; wrapMode:Text.Wrap; font.bold:true; text:qsTr("Individuelles Diagramm (optional)") }
+            Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("Alternativ bestätigte Eckpunkte aus dem Flughandbuch als Liste in kg / m hinter Bezugsebene importieren. Werden diese angegeben, ersetzen sie die vereinfachten Grenzen.") }
+            TextArea {
+                Layout.fillWidth:true; Layout.preferredHeight:100; wrapMode:Text.Wrap
+                placeholderText:'[{"mass": ..., "front": ..., "aft": ...}]'
+                text:aircraftPage.planningData.cgEnvelopeJson||""
+                onActiveFocusChanged:if(!activeFocus){
+                    if(!text.trim()||Planning.parseEnvelope(text))aircraftPage.setPlanningField("cgEnvelopeJson",text.trim())
+                    else {aircraftPage.planningNotice=qsTr("Ungültige Schwerpunkt-Eckpunkte.");text=aircraftPage.planningData.cgEnvelopeJson||""}
+                }
+            }
+
         }
     }
     Component {
         id: runwayForm
         ColumnLayout {
             Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Start- und Landestrecken werden mit den aktuellen Bedingungen im Bereich Piste der Flugplanung berechnet. Muster, AFM/STC und Eingaben dort prüfen.") }
+
+            Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:qsTr("Optional veröffentlichte AFM-Tabellenwerte lokal im Profil hinterlegen. Nur exakt passende dokumentierte Bedingungen werden automatisch ausgewertet; keine Extrapolation.") }
+            TextArea {
+                Layout.fillWidth:true; Layout.preferredHeight:110; wrapMode:Text.Wrap
+                placeholderText:'[{"stage":"takeoff","mass":...,"height":...,"temp":...,"head":...,"surface":...,"slope":...,"roll":...,"total":...,"source":"..."}]'
+                text:aircraftPage.planningData.runwayTableJson||""
+                onActiveFocusChanged:if(!activeFocus){
+                    if(!text.trim()||Planning.validRunwayTable(text))aircraftPage.setPlanningField("runwayTableJson",text.trim())
+                    else {aircraftPage.planningNotice=qsTr("Ungültige Leistungsdatentabelle.");text=aircraftPage.planningData.runwayTableJson||""}
+                }
+            }
             Button {
                 Layout.fillWidth: true
                 text: qsTr("Pistenberechnung öffnen")

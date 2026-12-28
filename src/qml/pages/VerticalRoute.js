@@ -116,3 +116,49 @@ function calculate(route,alt,input,forecast) {
     r.ready=true;r.minutes=minute;r.distance=distance;r.fuel=fuel;r.cruiseMinutes=cruise.reduce((a,p)=>a+p.minutes,0)
     return r
 }
+
+// Each leg has its own pressure altitude, temperature and validated performance.
+// Wind is representative of the leg (not a phase-specific weather prediction).
+function calculateSections(route, sections, winds, climbTas, descentTas) {
+    var r={ready:false,issues:[],legs:[],markers:[],profile:[],minutes:0,fuel:0,distance:0,cruiseMinutes:0}
+    function fail(msg){return {ready:false,issues:[msg],legs:[],markers:[],profile:[],minutes:NaN,fuel:NaN,distance:NaN}}
+    if(!route.length||sections.length!==route.length||winds.length!==route.length)return fail("Abschnittsdaten oder Höhenwind fehlen.")
+    for(var k=0;k<route.length;k++){
+        var l=route[k],s=sections[k],w=winds[k]
+        if(!s||!s.model||!s.model.ready||!w||!positive(l.distance))return fail("Abschnitt "+(k+1)+": Höhenleistung oder Wind fehlt.")
+        var a=s.model, initial=s.initialDescent||{minutes:0,fuel:0}, phases=[]
+        function phase(name,dt,burn,tas,h0,h1){
+            if(dt===0)return true
+            var tri=triangle(tas,l.track,w)
+            if(!tri||!positive(dt)||!Number.isFinite(burn)||burn<0)return false
+            phases.push({phase:name,distance:dt*tri.gs/60,minutes:dt,fuel:burn,gs:tri.gs,heading:tri.heading,startPressure:h0,endPressure:h1})
+            return true
+        }
+        var h=a.atmospheres[1].pressure
+        if(!phase("Sinken",initial.minutes,initial.fuel,descentTas,s.startPressure,h)||
+           !phase("Steigen",a.climb.minutes,a.climb.fuel,climbTas,a.atmospheres[0].pressure,h))
+            return fail("Abschnitt "+(k+1)+": Übergang nicht berechenbar.")
+        var end=[], used=phases.reduce((v,p)=>v+p.distance,0)
+        if(a.descent.minutes>0){
+            var tri=triangle(descentTas,l.track,w)
+            if(!tri)return fail("Abschnitt "+(k+1)+": Sinkflug nicht berechenbar.")
+            end.push({phase:"Sinken",distance:a.descent.minutes*tri.gs/60,minutes:a.descent.minutes,fuel:a.descent.fuel,gs:tri.gs,heading:tri.heading,startPressure:h,endPressure:a.atmospheres[2].pressure})
+            used+=end[0].distance
+        }
+        if(used>l.distance+1e-8)return fail("Abschnitt "+(k+1)+": Höhenwechsel passt nicht in die Strecke.")
+        var remain=Math.max(0,l.distance-used),cr=triangle(a.cruise.tas,l.track,w)
+        if(!cr)return fail("Abschnitt "+(k+1)+": Winddreieck nicht lösbar.")
+        if(remain>1e-8){var dt=remain*60/cr.gs;phases.push({phase:"Reise",distance:remain,minutes:dt,fuel:dt*a.cruise.flow/60,gs:cr.gs,heading:cr.heading,startPressure:h,endPressure:h});r.cruiseMinutes+=dt}
+        phases=phases.concat(end)
+        var offset=0
+        for(var part of phases){
+            if(part.phase==="Sinken"&&part.startPressure===h)r.markers.push({name:"TOD "+(k+1),index:k,fraction:offset/l.distance,distance:r.distance})
+            r.profile.push({startNM:r.distance,endNM:r.distance+part.distance,startPressure:part.startPressure,endPressure:part.endPressure,phase:part.phase})
+            r.legs.push(Object.assign({name:l.name+" · "+part.phase,index:k,offset:offset,track:l.track,wind:wind(w)},part))
+            offset+=part.distance;r.distance+=part.distance;r.minutes+=part.minutes;r.fuel+=part.fuel
+            if(part.phase==="Steigen")r.markers.push({name:"TOC "+(k+1),index:k,fraction:offset/l.distance,distance:r.distance})
+        }
+    }
+    r.ready=true
+    return r
+}

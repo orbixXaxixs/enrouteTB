@@ -54,7 +54,7 @@ test('second tank requires explicit sequence and changes moment',()=>{
 test('fail closed: capacity, empty data, no reserve, no route, extreme wind',()=>{
     let input=i();input.fuel1=101;let r=P.calculate(p(),input,leg);
     assert.equal(r.mass,null);assert.ok(Number.isNaN(r.fuel.margin));
-    input=i();input.reserveMin=0;assert.equal(P.calculate(p(),input,leg).fuel,null);
+    input=i();input.reserveMin=0;const partial=P.calculate(p(),input,leg);assert.ok(Number.isNaN(partial.fuel.required));assert.ok(partial.mass.landing);
     assert.equal(P.calculate(p(),i(),[]).fuel,null);
     input=i();input.windFrom=90;input.windSpeed=101;assert.equal(P.calculate(p(),input,leg).fuel,null);
     assert.equal(P.calculate(P.blankProfile(),P.blankPlan(),leg).mass,null);
@@ -266,8 +266,49 @@ test('overview separates the full planner without dropping important workflows',
     for(const name of ['loadWind','runwayMetar','publishMarkers','savePlanPdf','cgChart','RouteProfileView','resetSection','persistPreferences','applyRemembered'])
         assert.ok(page.includes(name),name);
     assert.ok(page.includes('property string rememberedJson'));
-    assert.ok(page.includes('loadConfirmed=false'));
-    assert.ok(page.includes('if(!loadConfirmed)c.issues'));
-    assert.ok(page.includes('page.loadConfirmed=checked&&page.loadValuesComplete'));
+    assert.ok(!page.includes('loadConfirmed=false'));
+    assert.ok(page.includes('if(!loadValuesComplete)c.issues'));
+    assert.ok(!page.includes('page.loadConfirmed=checked'));
     assert.ok(page.includes('saved.planJson=""'));
+});
+
+test('optional empty inputs are zero but required blanks stay unknown',()=>{
+    const a=Object.assign(i(),{rear:"",bag:"",fuel2:"",alternateMin:"",extraPct:"",reserveMin:""});
+    const r=P.calculate(p(),a,leg);
+    assert.ok(r.mass.landing);assert.equal(r.fuel.alternate,0);assert.equal(r.fuel.contingency,0);
+    assert.ok(Number.isNaN(r.fuel.required));
+    assert.equal(P.calculate(p(),Object.assign(a,{fuel1:""}),leg).mass,null);
+    assert.equal(P.calculate(p(),Object.assign(i(),{bag:"unknown"}),leg).mass,null);
+});
+test('explicit runway values only and independently labelled directions',()=>{
+    const r=P.declaredRunways(['RWY 09 600 m grass; 27 600 m grass','RWY 09 TORA: 500 m TODA: 550 m; 27 LDA 480 m']);
+    assert.equal(r.length,2);assert.equal(r[0].tora,500);assert.equal(r[0].toda,550);assert.equal(r[1].lda,480);
+    assert.equal(P.declaredRunways(['RWY 09 800 m']).length,0);
+});
+test('custom envelope is validated and used by CG trajectory',()=>{
+    const r=P.calculate(Object.assign(p(),{cgEnvelopeJson:JSON.stringify([{mass:500,front:.2,aft:.8},{mass:600,front:.25,aft:.7},{mass:700,front:.3,aft:.6},{mass:800,front:.35,aft:.5}])}),i(),leg);
+    assert.equal(r.cg.envelope.length,4);assert.ok(r.cg.trajectory.length>=2);
+    assert.equal(P.parseEnvelope('[{"mass":500,"front":0.2,"aft":0.5},{"mass":400,"front":0.2,"aft":0.5}]'),null);
+});
+test('METAR parsing does not fabricate variable wind',()=>{
+    const m=P.metarFields('METAR TEST 010900Z 25012G20KT 9999 M02/M05 Q1017');
+    assert.equal(m.temp,-2);assert.equal(m.windFrom,250);assert.equal(m.gust,20);
+    assert.equal(P.metarFields('METAR TEST 010900Z VRB05KT 9999 10/04 Q1017').wind,undefined);
+});
+test('exact runway profile match only',()=>{
+    const row={stage:'takeoff',mass:700,height:0,temp:15,head:0,surface:1,slope:0,roll:300,total:500,source:'Synthetic AFM'};
+    const raw=JSON.stringify([row]);assert.equal(P.selectRunwayPoint(raw,'takeoff',row).roll,300);
+    assert.equal(P.selectRunwayPoint(raw,'takeoff',Object.assign({},row,{mass:701})),null);
+});
+test('new profile keys preserve remembered load identity',()=>{
+    const a=p();const key=P.aircraftPreferenceKey(a);
+    a.cLow=3000;a.perfSource='Local performance';assert.equal(P.aircraftPreferenceKey(a),key);
+});
+test('two segment heights and phase distances conserve route and fuel',()=>{
+    const v=vm.createContext({});vm.runInContext(fs.readFileSync(path.join(__dirname,'../src/qml/pages/VerticalRoute.js'),'utf8').replace(/^\.pragma library\s*/,''),v);
+    const calc=(start,h,end)=>({startPressure:start,initialDescent:{minutes:0,fuel:0},model:{ready:true,atmospheres:[{pressure:start},{pressure:h},{pressure:end}],climb:{minutes:2,fuel:1},descent:{minutes:2,fuel:1},cruise:{tas:100,flow:20}}});
+    const route=[{name:'A-B',distance:30,track:90},{name:'B-C',distance:40,track:90}];
+    const r=v.calculateSections(route,[calc(0,2000,2000),calc(2000,4000,0)],[{n:0,e:0},{n:0,e:0}],80,90);
+    assert.equal(r.ready,true);approx(r.distance,70);assert.ok(r.fuel>4);
+    assert.equal(v.calculateSections(route,[calc(0,2000,2000),calc(2000,4000,0)],[],80,90).ready,false);
 });

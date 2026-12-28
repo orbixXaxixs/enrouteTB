@@ -1,6 +1,5 @@
 /***************************************************************************
  *   Copyright (C) 2019-2024 by Stefan Kebekus                             *
- *   stefan.kebekus@gmail.com                                              *
  *                                                                         *
  *   This program is free software; you can redistribute it and/or modify  *
  *   it under the terms of the GNU General Public License as published by  *
@@ -48,15 +47,18 @@ bool normalizePlanningData(const QVariantMap& input, QVariantMap& output)
         u"frontLow"_s,u"frontHigh"_s,u"aftLow"_s,u"aftHigh"_s,u"frontArm"_s,u"rearArm"_s,
         u"bagArm"_s,u"bagMax"_s,u"frontMax"_s,u"rearMax"_s,u"frontMin"_s,u"density"_s,
         u"tank1Capacity"_s,u"tank1Arm"_s,u"tank2Capacity"_s,u"tank2Arm"_s,
-        u"climb"_s,u"descent"_s,u"taxi"_s
+        u"climb"_s,u"descent"_s,u"taxi"_s,u"maxHeight"_s,u"cLow"_s,u"cHigh"_s,
+        u"cTasLow"_s,u"cTasHigh"_s,u"cFuelLow"_s,u"cFuelHigh"_s,u"sLow"_s,u"sHigh"_s,
+        u"sRateLow"_s,u"sRateHigh"_s,u"sFuelLow"_s,u"sFuelHigh"_s,u"dRate"_s,u"dFuel"_s,
+        u"climbTas"_s,u"descentTas"_s
     };
     for (auto it=input.cbegin(); it!=input.cend(); ++it)
     {
         const auto key=it.key();
         const auto value=QJsonValue::fromVariant(it.value());
-        if (key==u"model"_s || key==u"source"_s)
+        if (key==u"model"_s || key==u"source"_s || key==u"perfSource"_s || key==u"perfBasis"_s || key==u"cgEnvelopeJson"_s || key==u"runwayTableJson"_s)
         {
-            if (!value.isString() || value.toString().size()>(key==u"model"_s?120:1000))
+            if (!value.isString() || value.toString().size()>(key==u"model"_s?120:(key==u"cgEnvelopeJson"_s||key==u"runwayTableJson"_s?24000:1000)))
                 return false;
             output.insert(key,value.toString());
         }

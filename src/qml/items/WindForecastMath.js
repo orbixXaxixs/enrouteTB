@@ -204,7 +204,7 @@ function planRoute(data, path, departure, feet, overrides, tas, fuelLPH, now) {
     var rows=[], elapsed=0, cache={}, count=0
     for (var i=1;i<path.length;i++) {
         var a=path[i-1], b=path[i]
-        var altitude = overrides && number(overrides[i-1]) ? overrides[i-1] : feet
+        var altitude = overrides && Object.prototype.hasOwnProperty.call(overrides,i-1) ? overrides[i-1] : feet
         if (!number(altitude) || altitude <= 0 || altitude > 15000) return fail("altitude",i)
         if (!a.isValid || !b.isValid) return fail("route",i)
         var distance=a.distanceTo(b), track=a.azimuthTo(b)
@@ -246,4 +246,34 @@ function planRoute(data, path, departure, feet, overrides, tas, fuelLPH, now) {
     }
     return {ok:true, rows:rows, minutes:elapsed/60, arrival:departure+elapsed,
             fuelL:number(fuelLPH)&&fuelLPH>=0?fuelLPH*elapsed/hour:null}
+}
+
+function routeKey(path) {
+    return path&&path.length>=2?JSON.stringify(Array.from(path).map(c=>[c.latitude,c.longitude])):""
+}
+// Bounding grid for all waypoints. The existing provider downloads a 5x5 grid.
+// Round the bounding centre, limit coverage and refuse oversized/polar routes.
+function requestArea(path) {
+    if(!path||path.length<2)return null
+    var lats=[],lons=[]
+    for(var c of path){if(!c.isValid||!Number.isFinite(c.latitude)||!Number.isFinite(c.longitude))return null;lats.push(c.latitude);lons.push(c.longitude)}
+    var lat=Math.round((Math.min(...lats)+Math.max(...lats))*50)/100
+    var lon=Math.round((Math.min(...lons)+Math.max(...lons))*50)/100
+    var spread=Math.max(...lats.map(x=>Math.abs(x-lat)),...lons.map(x=>Math.abs(x-lon)))
+    var spacing=Math.max(0.1,Math.ceil((spread/2+0.1)*10)/10)
+    if(spacing>4||Math.abs(lat)+2*spacing>80||Math.abs(lon)+2*spacing>180)return null
+    return {lat:lat,lon:lon,spacing:spacing}
+}
+function localDeparture(date,time) {
+    var a=/^(\d{2})\.(\d{2})\.(\d{4})$/.exec(date),b=/^(\d{2}):(\d{2})$/.exec(time)
+    if(!a||!b)return NaN
+    var d=new Date(+a[3],+a[2]-1,+a[1],+b[1],+b[2],0,0)
+    if(d.getFullYear()!==+a[3]||d.getMonth()!==+a[2]-1||d.getDate()!==+a[1]||d.getHours()!==+b[1]||d.getMinutes()!==+b[2])return NaN
+    return d.getTime()/1000
+}
+function errorText(reason) {
+    return ({stale:"Winddaten fehlen oder sind abgelaufen.",route:"Route mit mindestens zwei Wegpunkten erforderlich.",
+        departure:"Abflugzeit prüfen (innerhalb der Vorhersage).",tas:"Reisegeschwindigkeit im Flugzeugprofil fehlt.",
+        altitude:"Flughöhe außerhalb der unterstützten Daten.",coverage:"Windvorhersage deckt Route, Höhe oder Zeit nicht vollständig ab.",
+        wind:"Winddreieck nicht lösbar.",convergence:"Flugzeitberechnung nicht konvergiert.",limit:"Route überschreitet die Berechnungsgrenze."})[reason]||"Windberechnung nicht vollständig."
 }

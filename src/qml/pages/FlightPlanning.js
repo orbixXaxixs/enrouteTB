@@ -15,7 +15,10 @@ function blankProfile() {
         maxTakeoff:"", maxLanding:"", minMass:"", knee:"", frontLow:"", frontHigh:"", aftLow:"", aftHigh:"",
         frontArm:"", rearArm:"", bagArm:"", bagMax:"", frontMax:"", rearMax:"", frontMin:"",
         density:"", tank1Capacity:"", tank1Arm:"", tank2Capacity:"", tank2Arm:"",
-        tas:"", cruise:"", climb:"", descent:"", taxi:"", confirmed:false }
+        tas:"", cruise:"", climb:"", descent:"", taxi:"", confirmed:false,
+        perfSource:"",perfBasis:"",maxHeight:"",cLow:"",cHigh:"",cTasLow:"",cTasHigh:"",
+        cFuelLow:"",cFuelHigh:"",sLow:"",sHigh:"",sRateLow:"",sRateHigh:"",sFuelLow:"",sFuelHigh:"",
+        dRate:"",dFuel:"",climbTas:"",descentTas:"",cgEnvelopeJson:"",runwayTableJson:"" }
 }
 function profile(data) { return Object.assign(blankProfile(), data) }
 function blankPlan() {
@@ -38,8 +41,8 @@ function validProfile(raw) {
     var p=blankProfile()
     Object.keys(p).forEach(function(k) {
         if (k==="confirmed") return
-        if (k==="name" || k==="source") {
-            if (typeof raw[k]==="string") p[k]=raw[k].slice(0,1000)
+        if (["name","source","perfSource","perfBasis","cgEnvelopeJson","runwayTableJson"].includes(k)) {
+            if (typeof raw[k]==="string") p[k]=raw[k].slice(0,["cgEnvelopeJson","runwayTableJson"].includes(k)?24000:1000)
         } else if (raw[k]!==undefined && raw[k]!==null && raw[k]!=="") {
             if (!Number.isFinite(number(raw[k]))) p[k]=""
             else p[k]=number(raw[k])
@@ -59,8 +62,8 @@ function strictProfile(raw) {
     for (var k of keys) {
         if (!Object.prototype.hasOwnProperty.call(p,k)) return null
         var v=raw[k]
-        if (k==="name" || k==="source") {
-            if (typeof v!=="string" || v.length>(k==="name"?120:1000)) return null
+        if (["name","source","perfSource","perfBasis","cgEnvelopeJson","runwayTableJson"].includes(k)) {
+            if (typeof v!=="string" || v.length>(k==="name"?120:["cgEnvelopeJson","runwayTableJson"].includes(k)?24000:1000)) return null
         } else if (k==="confirmed") {
             if (typeof v!=="boolean") return null
         } else if (v!=="" && !Number.isFinite(number(v))) return null
@@ -189,21 +192,29 @@ function importAircraftEntries(text, allowLegacy) {
         return profiles && profiles.every(nativePlanningValuesFit)?profiles.map(function(p){return {libraryName:p.name,legacy:p}}):null
     } catch(e) { return null }
 }
-function calculate(p, i, route, vertical) {
-    var r={issues:[], legs:[], fuel:null, mass:null, cg:null, routeMinutes:NaN}
+function optionalZero(v) { return v === "" || v === undefined || v === null ? 0 : number(v) }
+function calculate(p, i, route, vertical, forecastRoute) {
+    var r={issues:[], legs:[], fuel:null, tripFuel:NaN, mass:null, cg:null, routeMinutes:NaN, landingFuel:NaN}
     function issue(s) { if (r.issues.indexOf(s)<0) r.issues.push(s) }
     var n=function(k){return number(p[k])}, v=function(k){return number(i[k])}
     if (p.name==="D-TEST" || (typeof p.source==="string" && p.source.indexOf("D-TEST:")===0)) issue("D-TEST: ausschließlich Testprofil, nicht für den Flugbetrieb.")
     if (!p.confirmed) issue("Flugzeugprofil nicht mit aktuellen Unterlagen abgeglichen.")
     var tas=n("tas"), from=v("windFrom"), ws=v("windSpeed"), total=0, minutes=0, routeOK=route.length>0
     if (!routeOK) issue("Mindestens zwei Wegpunkte in Enroute anlegen.")
-    if (!vertical && (!positive(tas) || !nonnegative(ws) || (ws>0 && (!nonnegative(from)||from>=360)))) {
+    if (!vertical && !forecastRoute && (!positive(tas) || !nonnegative(ws) || (ws>0 && (!nonnegative(from)||from>=360)))) {
         routeOK=false; issue("TAS und Wind (wahre Richtung 0–359°, Stärke) prüfen.")
     }
     if(vertical){
         routeOK=vertical.ready
         if(routeOK){r.legs=vertical.legs;r.routeMinutes=vertical.minutes;r.distance=vertical.distance;minutes=vertical.minutes}
         else vertical.issues.forEach(issue)
+    } else if (forecastRoute) {
+        routeOK=forecastRoute.ok===true && forecastRoute.rows.length===route.length
+        if(routeOK){
+            r.legs=forecastRoute.rows.map((row,index)=>({name:route[index].name,distance:row.distanceNM,track:route[index].track,
+                heading:row.heading,gs:row.gs,minutes:row.minutes,altitude:row.altitude}))
+            minutes=forecastRoute.minutes;r.routeMinutes=minutes;r.distance=r.legs.reduce((a,l)=>a+l.distance,0)
+        } else issue("Windvorhersage für Abflugzeit und alle Streckenabschnitte fehlt.")
     } else if (routeOK) {
         route.forEach(function(l) {
             var leg=windLeg(l.distance,l.track,tas,ws===0?0:from,ws)
@@ -213,26 +224,33 @@ function calculate(p, i, route, vertical) {
         if (routeOK) {r.routeMinutes=minutes;r.distance=total}
         else r.legs=[]
     }
-    var f1=v("fuel1"), f2=v("fuel2"), c1=n("tank1Capacity"), c2=n("tank2Capacity")
+    var f1=v("fuel1"), c1=n("tank1Capacity"), c2=n("tank2Capacity"), f2=optionalZero(i.fuel2)
     var tanksOK=nonnegative(f1)&&nonnegative(f2)&&nonnegative(c1)&&nonnegative(c2)&&f1<=c1&&f2<=c2
     if (!tanksOK) issue("Tankmengen oder bestätigte ausfliegbare Tankkapazitäten fehlen bzw. sind überschritten.")
     var taxi=n("taxi"), cruise=n("cruise"), climb=n("climb"), desc=n("descent")
-    var cm=v("climbMin"), dm=v("descMin"), am=v("alternateMin"), rm=v("reserveMin"), pct=v("extraPct")
+    var cm=optionalZero(i.climbMin),dm=optionalZero(i.descMin),am=optionalZero(i.alternateMin),rm=v("reserveMin"),pct=optionalZero(i.extraPct)
     var phaseOK=nonnegative(taxi)&&positive(cruise)&&nonnegative(cm)&&nonnegative(dm)&&
-        (cm===0||positive(climb))&&(dm===0||positive(desc))&&nonnegative(am)&&positive(rm)&&nonnegative(pct)
-    if (!phaseOK) issue("Verbräuche, Phasendauern, Zuschlag und positive Endreserve vollständig eingeben.")
-    if (routeOK&&phaseOK) {
+        (cm===0||positive(climb))&&(dm===0||positive(desc))
+    if (!phaseOK && !vertical) issue("Flugverbrauch und Phasendauern prüfen.")
+    if(!vertical&&(i.climbMin===""||i.descMin===""))issue("Reiseflug-Schätzung: nicht eingegebene Steig-/Sinkzeiten sind nicht enthalten.")
+    // Trip and destination mass do not depend on end-reserve or contingency input.
+    if(routeOK&&((vertical&&vertical.ready&&nonnegative(vertical.fuel))||phaseOK)) {
         var trip=vertical?vertical.fuel:minutes*cruise/60+(cm===0?0:cm*climb/60)+(dm===0?0:dm*desc/60)
-        var contingency=trip*pct/100, alternate=am*cruise/60, reserve=rm*cruise/60
-        var required=taxi+trip+contingency+alternate+reserve
-        if ([trip,contingency,alternate,reserve,required].every(Number.isFinite)) {
+        if(nonnegative(trip)&&nonnegative(taxi)){
+            r.tripFuel=trip
+            r.landingFuel=tanksOK?f1+f2-taxi-trip:NaN
+            if(r.landingFuel<0)issue("Kraftstoff reicht rechnerisch nicht bis zum Ziel.")
+            var contingency=nonnegative(pct)?trip*pct/100:NaN, alternate=nonnegative(am)&&positive(cruise)?am*cruise/60:NaN,
+                reserve=positive(rm)&&positive(cruise)?rm*cruise/60:NaN
+            var required=taxi+trip+contingency+alternate+reserve
             r.fuel={taxi:taxi,trip:trip,contingency:contingency,alternate:alternate,reserve:reserve,required:required,
-                landing:tanksOK?f1+f2-taxi-trip:NaN,margin:tanksOK?f1+f2-required:NaN}
-            if (tanksOK&&r.fuel.margin<0) issue("Kraftstoffbedarf einschließlich eingegebener Reserven überschreitet Vorrat.")
-        } else issue("Kraftstoffberechnung außerhalb des Zahlenbereichs.")
+                landing:r.landingFuel,margin:tanksOK&&Number.isFinite(required)?f1+f2-required:NaN}
+            if(!Number.isFinite(required))issue("Positive Endreserve und gültige Zuschläge erforderlich; Gesamtbedarf offen.")
+            if(tanksOK&&r.fuel.margin<0)issue("Kraftstoffbedarf einschließlich eingegebener Reserven überschreitet Vorrat.")
+        }
     }
     var em=n("empty"), mo=n("moment"), density=n("density"), mt=n("maxTakeoff"), ml=n("maxLanding")
-    var front=v("front"),rear=v("rear"),bag=v("bag")
+    var front=v("front"),rear=optionalZero(i.rear),bag=optionalZero(i.bag)
     var loads=[front,rear,bag], arms=[n("frontArm"),n("rearArm"),n("bagArm")],
         limits=[n("frontMax"),n("rearMax"),n("bagMax")], arm1=n("tank1Arm"),arm2=n("tank2Arm")
     var names=["Vordere Sitzgruppe","Hintere Sitzgruppe","Gepäck"]
@@ -261,7 +279,7 @@ function calculate(p, i, route, vertical) {
         else {var y=Math.min(a,burn);a-=y;b-=burn-y}
         return point(Math.max(0,a),Math.max(0,b),label)
     }
-    var ramp=point(f1,f2,"Vor Rollen"), takeoff=after(taxi,"Start"), landing=r.fuel?after(taxi+r.fuel.trip,"Ziel-Landung"):null
+    var ramp=point(f1,f2,"Vor Rollen"), takeoff=after(taxi,"Start"), landing=after(taxi+r.tripFuel,"Ziel-Landung")
     var final=r.fuel?after(taxi+r.fuel.trip+r.fuel.contingency+r.fuel.alternate,"Nach Ausweichflug/Zuschlag"):null
     var emptyFuel=point(0,0,"Ohne ausfliegbaren Kraftstoff")
     if (![ramp,takeoff,landing,final,emptyFuel].filter(function(a){return a!==null}).every(function(a){
@@ -271,30 +289,41 @@ function calculate(p, i, route, vertical) {
     if (ramp.mass>mt) issue("Beladene Masse vor Rollen über maximaler Abflugmasse (Rampenlimit separat prüfen).")
     if (!takeoff) issue("Startmasse nicht berechenbar: Rollverbrauch prüfen.")
     else if (takeoff.mass>mt) issue("Maximale Abflugmasse überschritten.")
-    if (!landing) issue("Landemasse nicht berechenbar.")
+    if (!landing) issue(Number.isFinite(r.tripFuel)?"Landemasse nicht berechenbar: Kraftstoffvorrat reicht nicht.":"Landemasse offen: Flugkraftstoffbedarf mangels Route, Wind oder Leistungsdaten nicht berechenbar.")
     else if (landing.mass>ml) issue("Maximale Landemasse überschritten.")
     if (final&&final.mass>ml) issue("Maximale Landemasse nach Ausweichflug überschritten.")
     // CG limits: piecewise-linear forward/aft limits in MASS/CG coordinates.
     // The true fuel trajectory is linear in mass/moment, not in mass/CG.
     // Test endpoints, mass breakpoints and the interior vertex of each
     // quadratic inequality, so an unsafe intermediate state is not missed.
-    var min=n("minMass"), knee=n("knee"), fl=n("frontLow"),fh=n("frontHigh"),al=n("aftLow"),ah=n("aftHigh")
-    if (!nonnegative(min)||!nonnegative(knee)||knee<min||knee>=mt||
-        ![fl,fh,al,ah].every(Number.isFinite)||fl>al||fh>ah) {
-        issue("Vollständige bestätigte Schwerpunktgrenzen fehlen (keine Freigabe).");return r
+    var envelope=parseEnvelope(p.cgEnvelopeJson)
+    if(p.cgEnvelopeJson && !envelope){issue("Schwerpunktgrenzen: ungültiges individuelles Diagramm.");return r}
+    if(!envelope){
+        var min=n("minMass"),knee=n("knee"),fl=n("frontLow"),fh=n("frontHigh"),al=n("aftLow"),ah=n("aftHigh")
+        if(!nonnegative(min)||!nonnegative(knee)||knee<min||knee>=mt||![fl,fh,al,ah].every(Number.isFinite)||fl>al||fh>ah){
+            issue("Vollständige bestätigte Schwerpunktgrenzen fehlen (keine Freigabe).");return r
+        }
+        envelope=[{mass:min,front:fl,aft:al}]
+        if(knee>min)envelope.push({mass:knee,front:fl,aft:al})
+        envelope.push({mass:mt,front:fh,aft:ah})
     }
+    var min=envelope[0].mass,max=envelope[envelope.length-1].mass
     function bounds(m) {
-        var t=m<=knee?0:(m-knee)/(mt-knee)
-        return [fl+(fh-fl)*t,al+(ah-al)*t]
+        if(m<=min)return [envelope[0].front,envelope[0].aft]
+        for(var j=1;j<envelope.length;j++){
+            var a=envelope[j-1],b=envelope[j]
+            if(m<=b.mass){var t=(m-a.mass)/(b.mass-a.mass);return [a.front+(b.front-a.front)*t,a.aft+(b.aft-a.aft)*t]}
+        }
+        var end=envelope[envelope.length-1];return [end.front,end.aft]
     }
     var split=point(Number(i.burnOrder)===2?f1:0,Number(i.burnOrder)===2?0:f2,"Tankwechsel")
     var pts=[ramp,split,emptyFuel].filter(function(a){return Number.isFinite(a.cg)})
     var out=false
     function check(a,b) {
-        if (a.mass>mt||b.mass<min) out=true
+        if (a.mass>Math.min(mt,max)||b.mass<min) out=true
         if (a.mass===b.mass) return
         var slope=(a.moment-b.moment)/(a.mass-b.mass), intercept=a.moment-slope*a.mass
-        var cuts=[b.mass,a.mass];if(knee>b.mass&&knee<a.mass)cuts.splice(1,0,knee)
+        var cuts=[b.mass].concat(envelope.map(e=>e.mass).filter(m=>m>b.mass&&m<a.mass),[a.mass])
         for(var j=1;j<cuts.length;j++){
             var lo=cuts[j-1],hi=cuts[j]
             for(var side=0;side<2;side++){
@@ -309,8 +338,9 @@ function calculate(p, i, route, vertical) {
         }
     }
     for(var j=1;j<pts.length;j++)check(pts[j-1],pts[j])
-    var bd=bounds(ramp.mass);if(ramp.mass<min||ramp.mass>mt||ramp.cg<bd[0]||ramp.cg>bd[1])out=true
-    r.cg={min:min,max:mt,knee:knee,fl:fl,fh:fh,al:al,ah:ah,out:out}
+    var bd=bounds(ramp.mass);if(ramp.mass<min||ramp.mass>Math.min(mt,max)||ramp.cg<bd[0]||ramp.cg>bd[1])out=true
+    r.cg={min:min,max:max,knee:envelope.length>2?envelope[1].mass:min,fl:envelope[0].front,fh:envelope[envelope.length-1].front,
+        al:envelope[0].aft,ah:envelope[envelope.length-1].aft,envelope:envelope,trajectory:pts,out:out}
     if(out)issue("Masse/Schwerpunkt entlang der gesamten Tankentleerung außerhalb eingegebener Grenzen.")
     return r
 }
@@ -385,4 +415,80 @@ function resetPlanningSection(plan,section) {
     var keys=section==="load"?planLoadKeys:section==="route"?["windFrom","windSpeed","climbMin","descMin"]:[]
     keys.forEach(function(k){result[k]=empty[k]})
     return result
+}
+
+
+// Optional AFM envelope points: increasing mass kg and CG metres behind the
+// same datum, never inferred from the weighing report.
+function parseEnvelope(raw) {
+    if(!raw)return null
+    try {
+        var rows=typeof raw==="string"?JSON.parse(raw):raw
+        if(!Array.isArray(rows)||rows.length<2||rows.length>64)return null
+        var prev=-Infinity
+        for(var row of rows){
+            if(!row||!positive(row.mass)||!Number.isFinite(row.front)||!Number.isFinite(row.aft)||
+                row.mass<=prev||row.front>row.aft)return null
+            prev=row.mass
+        }
+        return rows
+    }catch(e){return null}
+}
+// Read explicit declared distances only, never infer from runway length.
+function declaredRunways(description) {
+    var rows=[], current=null
+    for(var raw of description||[]){
+        if(!/^RWY\s/i.test(raw))continue
+        for(var line of raw.replace(/^RWY\s+/i,"").split(/<br\s*\/?\s*>|\n|;/i)){
+            var id=line.match(/^\s*(?:RWY\s*)?(0[1-9]|[12][0-9]|3[0-6])([LCR]?)\b/i)
+            if(id){current={id:(id[1]+id[2]).toUpperCase()};rows.push(current)}
+            if(!current)continue
+            for(var key of ["TORA","TODA","LDA"]){
+                var match=line.match(new RegExp("\\b"+key+"\\s*[:=]?\\s*(\\d{1,5})\\s*m\\b","i"))
+                if(match&&Number(match[1])>0)current[key.toLowerCase()]=Number(match[1])
+            }
+        }
+    }
+    return rows.filter(r=>r.tora||r.toda||r.lda)
+}
+function metarFields(raw){
+    var t=String(raw||"").match(/(?:^|\s)(M?\d{2})\/(?:M?\d{2}|\/\/)(?=\s|$)/)
+    var w=String(raw||"").match(/(?:^|\s)(\d{3}|VRB)(\d{2,3})(?:G(\d{2,3}))?(KT|MPS)(?=\s|$)/)
+    var out={}
+    if(t)out.temp=t[1][0]==="M"?-Number(t[1].slice(1)):Number(t[1])
+    if(w&&w[1]!=="VRB"){
+        var factor=w[4]==="MPS"?1.943844492:1
+        out.windFrom=Number(w[1])%360;out.wind=Number(w[2])*factor
+        out.gust=Number(w[3]||w[2])*factor
+    }
+    return out
+}
+
+function validRunwayTable(raw) {
+    try {
+        var rows=JSON.parse(raw)
+        return Array.isArray(rows)&&rows.length>0&&rows.length<=250&&rows.every(r=>
+            r&&["takeoff","landing","alternate"].includes(r.stage)&&positive(r.mass)&&
+            ["height","temp","head","surface","slope","roll","total"].every(k=>Number.isFinite(r[k]))&&
+            [1,2].includes(r.surface)&&positive(r.roll)&&r.total>=r.roll&&
+            typeof r.source==="string"&&r.source.trim()&&r.source.length<=500)
+    }catch(e){return false}
+}
+function selectRunwayPoint(raw,stage,conditions) {
+    if(!validRunwayTable(raw))return null
+    var candidates=JSON.parse(raw).filter(r=>r.stage===stage || (stage==="alternate"&&r.stage==="landing"))
+    // Very small numerical tolerance only; no nearest point, no extrapolation.
+    var matching=candidates.filter(r=>["mass","height","temp","head","surface","slope"].every(k=>
+        Number.isFinite(conditions[k])&&Math.abs(r[k]-conditions[k])<1e-6))
+    return matching.length===1?matching[0]:null
+}
+
+// Preserve the pre-extension preference identity when optional new fields are added.
+function aircraftPreferenceKey(p) {
+    var legacy={}
+    for(var k of Object.keys(blankProfile())){
+        legacy[k]=p[k]
+        if(k==="confirmed")break
+    }
+    return JSON.stringify(legacy)
 }
