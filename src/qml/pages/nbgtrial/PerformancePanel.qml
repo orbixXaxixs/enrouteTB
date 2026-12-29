@@ -13,7 +13,7 @@ ScrollView {
         width:root.availableWidth
         columns:root.compact?1:3;columnSpacing:8;rowSpacing:8
         Rectangle{
-            Layout.fillWidth:true;Layout.preferredWidth:0;Layout.preferredHeight:fuel.implicitHeight+24
+            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;Layout.preferredHeight:fuel.implicitHeight+24
             color:theme.surface;border.color:theme.border;radius:8
             ColumnLayout{
                 id:fuel;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:12;spacing:10
@@ -21,7 +21,7 @@ ScrollView {
                 Label{text:"Vorrat minus Gesamtbedarf";color:theme.muted;wrapMode:Text.Wrap;Layout.fillWidth:true}
                 Label{text:State.fmt(root.snapshot.fuel.marginL,1,"l");font.pixelSize:32;font.bold:true;color:theme.action}
                 Rectangle{
-                    Layout.fillWidth:true;Layout.preferredHeight:18;radius:4;color:theme.background
+                    Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:18;radius:4;color:theme.background
                     clip:true
                     Row{
                         anchors.fill:parent
@@ -37,7 +37,7 @@ ScrollView {
                     delegate:RowLayout{
                         required property var modelData
                         Layout.fillWidth:true
-                        Label{Layout.fillWidth:true;text:modelData.k;wrapMode:Text.Wrap;color:theme.muted}
+                        Label{Layout.fillWidth:true;Layout.minimumWidth:0;text:modelData.k;wrapMode:Text.Wrap;color:theme.muted}
                         Label{text:State.fmt(modelData.v,1,"l");font.bold:true;color:theme.ink}
                     }
                 }
@@ -46,24 +46,24 @@ ScrollView {
                     delegate:RowLayout{
                         required property var modelData
                         Layout.fillWidth:true
-                        Label{Layout.fillWidth:true;text:modelData.label;wrapMode:Text.Wrap;color:theme.muted}
+                        Label{Layout.fillWidth:true;Layout.minimumWidth:0;text:modelData.label;wrapMode:Text.Wrap;color:theme.muted}
                         Label{text:State.fmt(modelData.value,1,"l");color:theme.ink}
                     }
                 }
-                Button{Layout.fillWidth:true;text:"Flugdaten bearbeiten";onClicked:root.intent({type:"input.open"})}
-                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.amber;text:"Beladung und Reserveanforderungen separat prüfen. Fehlende Werte werden nicht zu 0."}
+                Button{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Flugdaten bearbeiten";onClicked:root.intent({type:"input.open"})}
+                Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.amber;text:"Beladung und Reserveanforderungen separat prüfen. Fehlende Werte werden nicht zu 0."}
             }
         }
         Rectangle{
-            Layout.fillWidth:true;Layout.preferredWidth:0;Layout.preferredHeight:mass.implicitHeight+24
+            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;Layout.preferredHeight:mass.implicitHeight+24
             color:theme.surface;border.color:theme.border;radius:8
             ColumnLayout{
                 id:mass;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:12;spacing:10
-                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:"Masse & Schwerpunkt";font.bold:true;font.pixelSize:18;color:theme.ink}
+                Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:"Masse & Schwerpunkt";font.bold:true;font.pixelSize:18;color:theme.ink}
                 Label{text:"Startmasse";color:theme.muted}
                 Label{text:State.fmt(root.snapshot.mass.takeoffKg,0,"kg");font.pixelSize:32;font.bold:true;color:theme.action}
                 Canvas {
-                    id:cg;Layout.fillWidth:true;Layout.preferredHeight:145
+                    id:cg;Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:145
                     Connections{target:root;function onSnapshotChanged(){cg.requestPaint()}}
                     onPaint:{
                         const c=getContext("2d");c.reset();c.fillStyle="#f8fbfc";c.fillRect(0,0,width,height)
@@ -87,15 +87,15 @@ ScrollView {
                         if(!State.finite(m.takeoffKg)){c.textAlign="center";c.fillStyle=theme.muted;c.fillText("Keine aktuelle Berechnung",width/2,height/2)}
                     }
                 }
-                RowLayout{Layout.fillWidth:true;Label{Layout.fillWidth:true;text:"Landemasse";color:theme.muted}
+                RowLayout{Layout.fillWidth:true;Layout.minimumWidth:0;Label{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Landemasse";color:theme.muted}
                     Label{text:State.fmt(root.snapshot.mass.landingKg,0,"kg");font.bold:true}}
-                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.amber;text:(root.snapshot.isSynthetic?"Synthetische Profilgrenzen. ":"Eingegebene Profilgrenzen. ")+"Kein Handbuchnachweis. "+(root.snapshot.mass.status||"")}
-                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.amber;text:(root.snapshot.mass.issues||[]).join("\n")}
+                Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.amber;text:(root.snapshot.isSynthetic?"Synthetische Profilgrenzen. ":"Eingegebene Profilgrenzen. ")+"Kein Handbuchnachweis. "+(root.snapshot.mass.status||"")}
+                Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.amber;text:(root.snapshot.mass.issues||[]).join("\n")}
             }
         }
         Rectangle{
             id:runwayCard
-            Layout.fillWidth:true;Layout.preferredWidth:0;Layout.preferredHeight:runway.implicitHeight+24
+            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;Layout.preferredHeight:runway.implicitHeight+24
             color:theme.surface;border.color:theme.border;radius:8
             readonly property var result:root.snapshot.runway[root.snapshot.runway.stage]
             ColumnLayout{
@@ -110,7 +110,7 @@ ScrollView {
                     TabButton{text:"Ziel"}
                     TabButton{text:"Ausweich"}
                 }
-                Label{Layout.fillWidth:true;text:runwayCard.result.runwayId||runwayCard.result.name;font.bold:true;color:theme.ink;wrapMode:Text.Wrap}
+                Label{Layout.fillWidth:true;Layout.minimumWidth:0;text:runwayCard.result.runwayId||runwayCard.result.name;font.bold:true;color:theme.ink;wrapMode:Text.Wrap}
                 Repeater{
                     model:[
                         {k:root.snapshot.runway.stage==="takeoff"?"Startrollstrecke / TORA":"Landerollstrecke",need:runwayCard.result.needRollM,available:runwayCard.result.availableRollM},
@@ -119,24 +119,24 @@ ScrollView {
                     delegate:ColumnLayout{
                         required property var modelData
                         readonly property var ratio:State.barRatio(modelData.need,modelData.available)
-                        Layout.fillWidth:true;spacing:3
-                        Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:modelData.k;font.bold:true;color:theme.ink}
-                        Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:"Bedarf: "+State.fmt(modelData.need,0,"m")+(root.snapshot.runway.stage!=="takeoff"&&modelData.k==="Landerollstrecke"?"":"  /  Verfügbar: "+State.fmt(modelData.available,0,"m"));color:theme.muted}
+                        Layout.fillWidth:true;Layout.minimumWidth:0;spacing:3
+                        Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:modelData.k;font.bold:true;color:theme.ink}
+                        Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:"Bedarf: "+State.fmt(modelData.need,0,"m")+(root.snapshot.runway.stage!=="takeoff"&&modelData.k==="Landerollstrecke"?"":"  /  Verfügbar: "+State.fmt(modelData.available,0,"m"));color:theme.muted}
                         Rectangle{
-                            Layout.fillWidth:true;Layout.preferredHeight:16;radius:4;color:theme.background;clip:true
+                            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:16;radius:4;color:theme.background;clip:true
                             Rectangle{anchors.left:parent.left;anchors.top:parent.top;height:parent.height;width:parent.width*(ratio===null?0:ratio);visible:ratio!==null;color:modelData.need>modelData.available?"#be5a50":theme.action;radius:4}
                         }
                     }
                 }
-                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.amber;font.bold:true;text:runwayCard.result.comparisonStatus==="exceeds"?"Bedarf überschreitet verfügbare Strecke":runwayCard.result.comparisonStatus==="not-selected"?"Kein Ausweichplan":runwayCard.result.reasons.length?"Hinweise zur Referenz:":"Vergleich · keine Freigabe"}
+                Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.amber;font.bold:true;text:runwayCard.result.comparisonStatus==="exceeds"?"Bedarf überschreitet verfügbare Strecke":runwayCard.result.comparisonStatus==="not-selected"?"Kein Ausweichplan":runwayCard.result.reasons.length?"Hinweise zur Referenz:":"Vergleich · keine Freigabe"}
                 Repeater{
                     model:runwayCard.result.reasons
-                    delegate:Label{required property string modelData;Layout.fillWidth:true;wrapMode:Text.Wrap;text:"• "+modelData;color:theme.amber}
+                    delegate:Label{required property string modelData;Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:"• "+modelData;color:theme.amber}
                 }
-                Button{Layout.fillWidth:true;visible:root.snapshot.runway.stage!=="alternate";text:"Geprüfte Referenz eingeben";onClicked:root.intent({type:"runway.open",stage:root.snapshot.runway.stage})}
-                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;text:runwayCard.result.source||"Keine Handbuchreferenz."}
-                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;visible:!!runwayCard.result.conditions;text:runwayCard.result.conditions||""}
-                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;visible:!!runwayCard.result.distanceBasis;text:runwayCard.result.distanceBasis||""}
+                Button{Layout.fillWidth:true;Layout.minimumWidth:0;visible:root.snapshot.runway.stage!=="alternate";text:"Geprüfte Referenz eingeben";onClicked:root.intent({type:"runway.open",stage:root.snapshot.runway.stage})}
+                Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.muted;text:runwayCard.result.source||"Keine Handbuchreferenz."}
+                Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.muted;visible:!!runwayCard.result.conditions;text:runwayCard.result.conditions||""}
+                Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.muted;visible:!!runwayCard.result.distanceBasis;text:runwayCard.result.distanceBasis||""}
             }
         }
     }

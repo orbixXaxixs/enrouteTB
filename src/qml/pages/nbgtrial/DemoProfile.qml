@@ -11,14 +11,23 @@ Rectangle {
     Theme { id:theme }
     onSnapshotChanged: if(graph)graph.requestPaint()
     Label {
-        id:title;anchors.left:parent.left;anchors.top:parent.top;anchors.margins:6
-        text:root.snapshot.phaseTrajectory&&root.snapshot.phaseTrajectory.length?"Streckenprofil · Testflugphasen (kein Gelände)":"Streckenprofil · nur Sollhöhen (kein Gelände)"
+        id:title;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:6;elide:Text.ElideRight
+        text:root.snapshot.phaseTrajectory&&root.snapshot.phaseTrajectory.length?"Testflugphasen · kein Gelände":"Sollhöhen · ft MSL · kein Gelände"
         color:theme.ink;font.bold:true;font.pixelSize:12
+    }
+    Label {
+        id:windLine
+        anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.margins:6
+        elide:Text.ElideRight;color:theme.muted;font.pixelSize:11
+        readonly property int leg: root.snapshot.selectedLeg
+        readonly property var row: leg>=0&&root.snapshot.log&&root.snapshot.log.length>leg?root.snapshot.log[leg]:null
+        text:leg<0?"Abschnitt wählen":"Abs. "+(leg+1)+" · "+State.fmt(State.legHeight(root.snapshot,leg),0,"ft")+
+            " · "+(row&&row.wind?"Wind "+State.fmt(row.wind.fromDeg,0,"°")+" / "+State.fmt(row.wind.speedKt,0,"kt"):"Wind fehlt")
     }
     Canvas {
         id:graph
         anchors.left:parent.left;anchors.right:parent.right
-        anchors.top:title.bottom;anchors.bottom:parent.bottom;anchors.margins:5
+        anchors.top:title.bottom;anchors.bottom:windLine.top;anchors.margins:5
         readonly property real leftMargin:38
         readonly property real rightMargin:7
         readonly property real plotHeight:Math.max(1,height-15)
@@ -30,7 +39,7 @@ Rectangle {
         function px(i){let d=0;for(let j=0;j<i;j++)d+=lengths[j]||0;return leftMargin+plotWidth*d/Math.max(1,total)}
         function byNm(nm){return leftMargin+plotWidth*nm/Math.max(1,total)}
         function py(ft){return plotHeight*(1-ft/limit)}
-        function levelAt(y){return Math.max(0,Math.min(10000,Math.round((1-y/plotHeight)*limit/100)*100))}
+        function levelAt(y){return Math.max(root.snapshot.readOnlyRoute?500:0,Math.min(15000,Math.round((1-y/plotHeight)*limit/100)*100))}
         function legAt(x){
             for(let i=0;i<n;i++)if(x<=px(i+1))return i
             return n-1
@@ -39,9 +48,10 @@ Rectangle {
             const c=getContext("2d");c.reset()
             c.fillStyle="#f8fbfc";c.fillRect(leftMargin,0,plotWidth,plotHeight)
             c.textAlign="right";c.font="10px sans-serif"
-            for(let ft=0;ft<=limit;ft+=Math.max(1000,limit/5)){
+            for(let i=0;i<=4;i++){
+                let ft=limit*i/4
                 let y=py(ft);c.strokeStyle="#dce6e6";c.lineWidth=1;c.beginPath();c.moveTo(leftMargin,y);c.lineTo(width-rightMargin,y);c.stroke()
-                c.fillStyle="#637878";c.fillText(String(Math.round(ft)),leftMargin-3,Math.max(9,y))
+                c.fillStyle="#637878";c.fillText(String(Math.round(ft)),leftMargin-3,Math.min(plotHeight-1,Math.max(9,y)))
             }
             const phases=root.snapshot.phaseTrajectory||[]
             for(let i=0;i<n;i++){
@@ -67,6 +77,7 @@ Rectangle {
             onPressed:function(mouse){
                 if(mouse.x<graph.leftMargin||mouse.x>width-graph.rightMargin||mouse.y>graph.plotHeight){mouse.accepted=false;return}
                 root.dragLeg=graph.legAt(mouse.x)
+                root.intent({type:"route.selectLeg",index:root.dragLeg})
                 root.dragFt=State.legHeight(root.snapshot,root.dragLeg);graph.requestPaint()
             }
             onPositionChanged:function(mouse){if(pressed&&root.dragLeg>=0){root.dragFt=graph.levelAt(mouse.y);graph.requestPaint()}}

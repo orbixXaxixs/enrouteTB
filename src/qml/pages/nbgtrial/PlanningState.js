@@ -100,10 +100,13 @@ function transition(state, action) {
         if(!Number.isInteger(i)||i<=0||i>=s.waypoints.length-1)return {state:state,effect:null}
         s.waypoints.splice(i,1);s.selectedLeg=Math.min(s.selectedLeg,s.waypoints.length-2);invalidate(s,true);break
     case "altitude.common":
-        if(!finite(action.ft)||action.ft<0||action.ft>10000||action.ft===s.altitudeFt)return {state:state,effect:null}
+        if(!finite(action.ft)||action.ft<(s.readOnlyRoute?500:0)||action.ft>15000||action.ft===s.altitudeFt)return {state:state,effect:null}
         s.altitudeFt=action.ft;invalidate(s,false);break
+    case "altitude.clearOverrides":
+        if(!Object.keys(s.legAltitudes).length)return {state:state,effect:null}
+        s.legAltitudes={};invalidate(s,false);break
     case "altitude.leg":
-        if(!validLeg(s,i)||!finite(action.ft)||action.ft<0||action.ft>10000||action.ft===legHeight(s,i))return {state:state,effect:null}
+        if(!validLeg(s,i)||!finite(action.ft)||action.ft<(s.readOnlyRoute?500:0)||action.ft>15000||action.ft===legHeight(s,i))return {state:state,effect:null}
         s.legAltitudes[String(i)]=action.ft;s.selectedLeg=i;invalidate(s,false);break
     case "departure.change":
         if(typeof action.local!=="string"||!/^([01][0-9]|2[0-3]):[0-5][0-9]$/.test(action.local)||s.departureLocal===action.local)return {state:state,effect:null}

@@ -36,11 +36,11 @@ Dialog {
         anchors.fill:parent;clip:true;contentWidth:availableWidth
         ColumnLayout{
             width:scroll.availableWidth;spacing:7
-            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;font.bold:true
+            Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;font.bold:true
                 text:"Masse für Referenz: "+(Number.isFinite(root.draft.massKg)?root.draft.massKg.toFixed(2)+" kg":"nicht verfügbar")}
-            Label{Layout.fillWidth:true;wrapMode:Text.Wrap
+            Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap
                 text:"Nur bereits mit Flughandbuch für diese Masse, Piste, Wetter und Oberfläche korrigierte Werte eingeben. Keine automatische Handbuchinterpolation."}
-            Button{visible:root.synthetic;Layout.fillWidth:true;text:"Synthetische Beispielwerte laden (nicht bestätigt)"
+            Button{visible:root.synthetic;Layout.fillWidth:true;Layout.minimumWidth:0;text:"Synthetische Beispielwerte laden (nicht bestätigt)"
                 onClicked:{root.draft=Reference.syntheticDraft(root.stage,root.input.context.planKey,Reference.stageMass(root.calculation,root.stage));root.errors=[]}}
             Repeater{
                 model:[["Piste / Richtung","runwayId"],["Handbuchquelle / Ausgabe","source"],
@@ -50,26 +50,26 @@ Dialog {
                     ["Zusätzlicher Sicherheitszuschlag (%)","safetyPct"],["Quelle der erklärten Pistenstrecken","declaredSource"]]
                 delegate:ColumnLayout{
                     required property var modelData
-                    Layout.fillWidth:true
-                    Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:modelData[0]}
-                    TextField{Layout.fillWidth:true;text:root.value(modelData[1]);onEditingFinished:root.edit(modelData[1],text)}
+                    Layout.fillWidth:true;Layout.minimumWidth:0
+                    Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:modelData[0]}
+                    TextField{Layout.fillWidth:true;Layout.minimumWidth:0;text:root.value(modelData[1]);onEditingFinished:root.edit(modelData[1],text)}
                 }
             }
             Repeater{
                 model:root.stage==="takeoff"?[["TORA (m)","toraM"],["TODA (m)","todaM"]]:[["LDA (m)","ldaM"]]
                 delegate:RowLayout{
                     required property var modelData
-                    Layout.fillWidth:true
-                    Label{Layout.fillWidth:true;text:modelData[0]}
+                    Layout.fillWidth:true;Layout.minimumWidth:0
+                    Label{Layout.fillWidth:true;Layout.minimumWidth:0;text:modelData[0]}
                     TextField{Layout.preferredWidth:120;text:root.value(modelData[1]);inputMethodHints:Qt.ImhFormattedNumbersOnly;onEditingFinished:root.edit(modelData[1],text)}
                 }
             }
-            CheckBox{Layout.fillWidth:true;checked:root.draft.corrected===true
+            CheckBox{Layout.fillWidth:true;Layout.minimumWidth:0;checked:root.draft.corrected===true
                 text:"Handbuchwerte und Anwendbarkeit geprüft";onToggled:root.edit("corrected",checked)}
-            CheckBox{Layout.fillWidth:true;checked:root.draft.declaredReviewed===true
+            CheckBox{Layout.fillWidth:true;Layout.minimumWidth:0;checked:root.draft.declaredReviewed===true
                 text:"Erklärte Strecken und Quelle geprüft";onToggled:root.edit("declaredReviewed",checked)}
-            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;visible:root.errors.length>0;color:"#ad463b";text:root.errors.join("\n")}
-            Button{Layout.fillWidth:true;text:"Geprüfte Referenz vergleichen"
+            Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;visible:root.errors.length>0;color:"#ad463b";text:root.errors.join("\n")}
+            Button{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Geprüfte Referenz vergleichen"
                 onClicked:{
                     root.errors=Reference.validate(root.draft,root.stage,root.input.context.planKey,Reference.stageMass(root.calculation,root.stage))
                     if(!root.errors.length){root.applyReference(root.stage,root.draft);root.close()}

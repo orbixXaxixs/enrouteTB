@@ -3,8 +3,6 @@ import QtQuick.Controls
 import QtQuick.Layouts
 import "PlanningState.js" as State
 
-// UI-only entry point. Production adapters supply the real read-only snapshot,
-// existing map and route-profile components and handle explicit intents.
 Item {
     id: root
     required property var snapshot
@@ -15,153 +13,166 @@ Item {
     property int section: 0
     property bool experimentalInputButton: false
     readonly property bool liveTrial: snapshot.isSynthetic===false
-    property bool detailsOpen: true
+    property bool detailsOpen: !compact
     property bool profileOpen: true
-    readonly property var labels: ["Route", "Briefing", "Flugleistung", "Navigationslog"]
+    property bool mapOpen: true
+    property bool profileLarge: false
+    clip:true
     Theme { id: theme }
     Rectangle { anchors.fill: parent; color: theme.background }
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
         Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: root.compact ? 54 : 62
-            color: theme.header
-            RowLayout {
-                anchors.fill: parent; anchors.margins: 12
-                Label { text: "enroute NBG"; color: "white"; font.pixelSize: root.compact ? 20 : 25; font.bold: true }
-                Label { visible: !root.compact; text: "Flugplanung"; color: "#d8efed"; font.pixelSize: 17 }
-                Item { Layout.fillWidth: true }
-                Label { text: root.liveTrial?"TEST":"DEMO"; color: "#d8efed"; font.bold: true }
-                Button { visible:root.experimentalInputButton; text:root.compact?"Daten":"Flugdaten"; onClicked:root.intent({type:"input.open"}) }
-                Button { text: root.liveTrial?"Zurücksetzen":"Demo zurücksetzen"; visible: !root.compact; onClicked: root.intent({type:"demo.reset"}) }
-                ToolButton { text: "↻"; visible: root.compact; Accessible.name: "Entwurf zurücksetzen"; onClicked: root.intent({type:"demo.reset"}) }
+            visible:!root.liveTrial
+            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:48
+            color:theme.header
+            RowLayout{
+                anchors.fill:parent;anchors.margins:6
+                Label{Layout.fillWidth:true;Layout.minimumWidth:0;text:"enroute NBG · Demo";color:"white";elide:Text.ElideRight;font.bold:true}
+                ToolButton{visible:root.experimentalInputButton;text:"Daten";onClicked:root.intent({type:"input.open"})}
+                ToolButton{text:"Reset";onClicked:root.intent({type:"demo.reset"})}
             }
         }
         Rectangle {
-            Layout.fillWidth: true; Layout.preferredHeight: 92
-            color: theme.surface
+            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:root.width<400?78:84
+            color:theme.surface
             ColumnLayout {
-                anchors.fill: parent; anchors.margins: 10; spacing: 5
+                anchors.fill:parent;anchors.margins:8;spacing:4
                 Label {
-                    Layout.fillWidth: true; elide: Text.ElideRight; font.bold: true; font.pixelSize: root.compact ? 19 : 23; color: theme.ink
-                    text: root.snapshot.waypoints.length>=2?root.snapshot.waypoints[0].name + " → " + root.snapshot.waypoints[root.snapshot.waypoints.length-1].name:"Noch keine Route"
+                    Layout.fillWidth:true;Layout.minimumWidth:0;elide:Text.ElideRight;font.bold:true;font.pixelSize:root.compact?17:23;color:theme.ink
+                    text:root.snapshot.waypoints.length>=2?root.snapshot.waypoints[0].name+" → "+root.snapshot.waypoints[root.snapshot.waypoints.length-1].name:"Noch keine Route"
                 }
                 RowLayout {
-                    Layout.fillWidth: true; spacing: root.compact ? 4 : 12
+                    Layout.fillWidth:true;Layout.minimumWidth:0;spacing:4
                     Repeater {
-                        model: [
-                            {label:"Strecke", value:State.fmt(root.snapshot.summary.distanceNM,1,"NM")},
-                            {label:root.snapshot.summary.durationKind==="cruise-estimate"?"Reisezeit*":"Flugzeit", value:State.fmt(root.snapshot.summary.minutes,0,"min")},
-                            {label:"Reisehöhe", value:State.fmt(root.snapshot.altitudeFt,0,"ft")},
-                            {label:"Bedarf", value:State.fmt(root.snapshot.summary.requiredL,1,"l")}
+                        model:[
+                            {label:"Strecke",value:State.fmt(root.snapshot.summary.distanceNM,1,"NM")},
+                            {label:root.snapshot.summary.durationKind==="cruise-estimate"?"Reisezeit*":"Flugzeit",value:State.fmt(root.snapshot.summary.minutes,0,"min")},
+                            {label:Object.keys(root.snapshot.legAltitudes).length&&root.snapshot.selectedLeg>=0?"Höhe "+(root.snapshot.selectedLeg+1):"Höhe",
+                             value:State.fmt(root.snapshot.selectedLeg>=0?State.legHeight(root.snapshot,root.snapshot.selectedLeg):root.snapshot.altitudeFt,0,"ft")},
+                            {label:"Bedarf",value:State.fmt(root.snapshot.summary.requiredL,1,"l")}
                         ]
-                        delegate: ColumnLayout {
+                        delegate:ColumnLayout {
                             required property var modelData
-                            Layout.fillWidth: true; spacing: 1
-                            Label { text: modelData.label; color: theme.muted; font.pixelSize: 11 }
-                            Label { text: modelData.value; color: theme.action; font.bold: true; font.pixelSize: root.compact ? 14 : 19 }
+                            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;spacing:1
+                            Label{Layout.fillWidth:true;Layout.minimumWidth:0;text:modelData.label;color:theme.muted;font.pixelSize:11;elide:Text.ElideRight}
+                            Label{Layout.fillWidth:true;Layout.minimumWidth:0;text:modelData.value;color:theme.action;font.bold:true;font.pixelSize:root.compact?13:19;elide:Text.ElideRight}
                         }
                     }
                 }
             }
         }
-        TabBar {
-            id: desktopTabs
-            visible: !root.compact; Layout.fillWidth: true
-            currentIndex: root.section
-            onCurrentIndexChanged: if(visible && root.section !== currentIndex) root.section = currentIndex
-            Repeater { model: root.labels; TabButton { required property string modelData; text: modelData } }
-        }
-        StackLayout {
-            Layout.fillWidth: true; Layout.fillHeight: true; Layout.margins: 8
-            currentIndex: root.section < 2 ? 0 : root.section-1
-            GridLayout {
-                id: mapLayout
-                columns: root.compact ? 1 : 2
-                rowSpacing: 8; columnSpacing: 8
-                Rectangle {
-                    id: side
-                    visible: !root.compact || root.detailsOpen
-                    Layout.row: root.compact ? 1 : 0
-                    Layout.column: root.compact || root.section === 0 ? 0 : 1
-                    Layout.fillWidth: root.compact
-                    Layout.preferredWidth: root.compact ? mapLayout.width : (root.section===0 ? 310 : 360)
-                    Layout.preferredHeight: root.compact ? Math.min(290,mapLayout.height*0.52) : -1
-                    Layout.fillHeight: !root.compact
-                    color: theme.surface; border.color: theme.border; radius: 8
+        Item {
+            Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumWidth:0;Layout.minimumHeight:0
+            clip:true
+            StackLayout {
+                anchors.fill:parent;anchors.margins:6
+                currentIndex:root.section
+                Item {
+                    Layout.fillWidth:true;Layout.fillHeight:true;Layout.minimumWidth:0;Layout.minimumHeight:0
+                    GridLayout {
+                        anchors.fill:parent;columns:root.compact?1:2;rowSpacing:5;columnSpacing:6
+                        ColumnLayout {
+                            Layout.row:0;Layout.column:0;Layout.fillWidth:true;Layout.fillHeight:root.mapOpen||!root.detailsOpen||!root.compact
+                            Layout.minimumWidth:0;Layout.minimumHeight:0;spacing:5
+                            RowLayout {
+                                Layout.fillWidth:true;Layout.minimumWidth:0;spacing:3
+                                Button {
+                                    Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1
+                                    text:root.mapOpen?"Karte −":"Karte +";font.pixelSize:12
+                                    Accessible.name:root.mapOpen?"Karte minimieren":"Karte anzeigen"
+                                    onClicked:{root.mapOpen=!root.mapOpen;if(!root.mapOpen)root.detailsOpen=true}
+                                }
+                                Button {
+                                    Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1
+                                    text:root.profileOpen?"Profil −":"Profil +";font.pixelSize:12
+                                    onClicked:{root.profileOpen=!root.profileOpen;if(!root.profileOpen&&!root.mapOpen)root.detailsOpen=true}
+                                }
+                                Button {
+                                    Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1
+                                    text:root.detailsOpen?"Details −":"Details +";font.pixelSize:12
+                                    onClicked:{root.detailsOpen=!root.detailsOpen;if(!root.detailsOpen&&!root.mapOpen&&!root.profileOpen)root.mapOpen=true}
+                                }
+                            }
+                            Loader {
+                                Layout.fillWidth:true;Layout.minimumWidth:0;Layout.fillHeight:true;Layout.minimumHeight:0
+                                visible:root.mapOpen;active:root.mapOpen
+                                sourceComponent:root.mapComponent
+                            }
+                            Loader {
+                                Layout.fillWidth:true;Layout.minimumWidth:0;Layout.minimumHeight:0
+                                Layout.preferredHeight:root.profileLarge?Math.min(280,root.height*0.4):Math.min(160,root.height*0.26)
+                                Layout.fillHeight:!root.mapOpen&&!root.detailsOpen
+                                visible:root.profileOpen;active:root.profileOpen
+                                sourceComponent:root.profileComponent
+                            }
+                            ToolButton {
+                                visible:root.profileOpen
+                                Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:28
+                                font.pixelSize:11;text:root.profileLarge?"Profil verkleinern":"Profil vergrößern"
+                                onClicked:root.profileLarge=!root.profileLarge
+                            }
+                        }
+                        Rectangle {
+                            Layout.row:root.compact?1:0;Layout.column:root.compact?0:1
+                            visible:root.detailsOpen
+                            Layout.fillWidth:root.compact;Layout.minimumWidth:0;Layout.minimumHeight:0
+                            Layout.preferredWidth:root.compact?1:340
+                            Layout.fillHeight:!root.compact||!root.mapOpen
+                            Layout.preferredHeight:root.compact?Math.min(270,root.height*0.37):-1
+                            color:theme.surface;border.color:theme.border;radius:7;clip:true
+                            ScrollView {
+                                id:routeScroll
+                                anchors.fill:parent;anchors.margins:8;clip:true
+                                contentWidth:availableWidth;contentHeight:routeBody.implicitHeight
+                                RoutePanel{id:routeBody;width:routeScroll.availableWidth;onIntent:action=>root.intent(action);snapshot:root.snapshot}
+                            }
+                        }
+                    }
+                }
+                Item {
+                    Layout.minimumWidth:0;Layout.minimumHeight:0;clip:true
                     ScrollView {
-                        anchors.fill: parent; anchors.margins: 8; clip: true
-                        contentWidth: availableWidth
-                        contentHeight: sideStack.implicitHeight
-                        StackLayout {
-                            id: sideStack
-                            width: side.width-18
-                            height: implicitHeight
-                            currentIndex: root.section === 1 ? 1 : 0
-                            RoutePanel { snapshot: root.snapshot; onIntent: action => root.intent(action) }
-                            BriefingPanel { snapshot: root.snapshot; onIntent: action => root.intent(action) }
-                        }
+                        id:briefScroll
+                        anchors.fill:parent;clip:true;contentWidth:availableWidth;contentHeight:briefBody.implicitHeight
+                        BriefingPanel{id:briefBody;width:briefScroll.availableWidth;snapshot:root.snapshot;onIntent:action=>root.intent(action)}
                     }
                 }
-                ColumnLayout {
-                    Layout.row: 0; Layout.column: root.compact || root.section===1 ? 0 : 1
-                    Layout.fillWidth: true; Layout.fillHeight: true; spacing: 6
-                    Loader {
-                        id: mapLoader
-                        Layout.fillWidth: true; Layout.fillHeight: true
-                        Layout.minimumHeight: 100
-                        sourceComponent: root.mapComponent
-                    }
-                    RowLayout {
-                        Layout.fillWidth: true
-                        Button {
-                            text: root.profileOpen ? "Profil ausblenden" : "Streckenprofil anzeigen"
-                            onClicked: root.profileOpen = !root.profileOpen
-                        }
-                        Item { Layout.fillWidth: true }
-                        Button {
-                            visible: root.compact
-                            text: root.detailsOpen ? "Details einklappen" : "Details öffnen"
-                            onClicked: root.detailsOpen = !root.detailsOpen
-                        }
-                    }
-                    Loader {
-                        visible: root.profileOpen
-                        active: root.profileOpen
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: root.compact ? 118 : 195
-                        sourceComponent: root.profileComponent
-                    }
+                Item {
+                    Layout.minimumWidth:0;Layout.minimumHeight:0;clip:true
+                    PerformancePanel{anchors.fill:parent;snapshot:root.snapshot;compact:root.compact;onIntent:action=>root.intent(action)}
+                }
+                Item {
+                    Layout.minimumWidth:0;Layout.minimumHeight:0;clip:true
+                    NavigationLog{anchors.fill:parent;snapshot:root.snapshot}
                 }
             }
-            PerformancePanel { snapshot: root.snapshot; compact: root.compact; onIntent: action => root.intent(action) }
-            NavigationLog { snapshot: root.snapshot }
         }
         TabBar {
-            id: phoneTabs
-            visible: root.compact; Layout.fillWidth: true
-            currentIndex: root.section
-            onCurrentIndexChanged: if(visible && root.section !== currentIndex) root.section = currentIndex
+            id: tabs
+            Layout.fillWidth:true;Layout.minimumWidth:0
+            spacing:0
+            currentIndex:root.section
+            onCurrentIndexChanged:if(root.section!==currentIndex)root.section=currentIndex
             Repeater {
-                model: ["Route","Briefing","Leistung","Log"]
-                TabButton { required property string modelData; text: modelData; font.pixelSize: 12 }
+                model:["Route","Briefing","Leistung","Log"]
+                TabButton {
+                    required property string modelData
+                    width:tabs.width/4
+                    leftPadding:0;rightPadding:0
+                    text:modelData;font.pixelSize:root.compact?12:15
+                }
             }
         }
         Rectangle {
-            Layout.fillWidth: true; Layout.preferredHeight: root.compact ? 38 : 32
-            color: theme.amberBackground
+            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:36
+            color:theme.amberBackground
             Label {
-                anchors.fill: parent; anchors.margins: 5
-                text: (root.liveTrial?"TEST":"DEMO")+" · keine Flugfreigabe · " + root.snapshot.message
-                color: theme.amber; wrapMode: Text.Wrap
-                font.pixelSize: root.compact ? 10 : 12
-                verticalAlignment: Text.AlignVCenter
+                anchors.fill:parent;anchors.margins:4
+                text:(root.liveTrial?"TEST":"DEMO")+" · keine Flugfreigabe · "+root.snapshot.message
+                color:theme.amber;wrapMode:Text.Wrap;font.pixelSize:10;verticalAlignment:Text.AlignVCenter
             }
         }
-    }
-    onSectionChanged: {
-        if(desktopTabs && desktopTabs.currentIndex !== section) desktopTabs.currentIndex=section
-        if(phoneTabs && phoneTabs.currentIndex !== section) phoneTabs.currentIndex=section
     }
 }

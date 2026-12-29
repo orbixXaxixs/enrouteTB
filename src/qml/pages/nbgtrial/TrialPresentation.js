@@ -52,6 +52,11 @@ function project(s,r,input){
     }
     x.log=r.navlog.map(l=>({name:l.name,nm:l.nm,track:l.track,heading:l.heading,gs:l.gs,min:l.min,etaUtcSec:l.etaUtcSec,
         fuelRemainingL:number(l.fuelRemainingL),headingKind:l.headingKind}))
+    x.log=x.log.map((l,i)=>Object.assign(l,{altitudeFt:route.legs[i]?route.legs[i].plannedAltitudeFtMSL:null,
+        wind:route.legs[i]?route.legs[i].wind:null}))
+    x.windDetail=x.log.length?x.log.map((l,i)=>"Abschnitt "+(i+1)+" · "+(number(l.altitudeFt)!==null?l.altitudeFt+" ft":"Höhe fehlt")+" · "+
+        (l.wind?Math.round(l.wind.fromDeg)+"° / "+Math.round(l.wind.speedKt)+" kt":"Wind fehlt")).join("\n"):""
+    x.briefing.weather=x.windSummary
     x.phaseTrajectory=route.phases
     x.legDistances=route.legs.map(l=>l.nm)
     // Never use a generic "all clear": preserve the schematic briefing and

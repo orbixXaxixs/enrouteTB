@@ -14,6 +14,28 @@ function blankTemplate(profile,oldPlan,departureEpoch,depFt,destFt){
         plan:{cruiseProfileId:"normal",departureUtcSec:n(departureEpoch),loadsKg:loads,fuelUsableL:fuel,burnOrder:[],
             fuel:{contingencyPct:p(old.extraPct),alternateMode:null,holdingMin:null,finalReserveMin:p(old.reserveMin)}}}
 }
+// All heights share the native route/wind editor's supported range, in ft MSL.
+function height(v){return n(v)!==null&&v>=500&&v<=15000?v:null}
+function nativeHeights(routeKey,providerKey,common,overrides,legCount){
+    const legs={}
+    if(routeKey===providerKey)for(let i=0;i<legCount;i++){
+        const v=height((overrides||{})[String(i)])
+        if(v!==null)legs[String(i)]=v
+    }
+    return {commonFt:height(common),legAltitudes:legs}
+}
+function sameHeights(a,b){
+    return a.altitudeFt===b.commonFt&&JSON.stringify(a.legAltitudes)===JSON.stringify(b.legAltitudes)
+}
+function nativeWind(routeKey,providerKey,mode,from,speed,previous){
+    if(routeKey!==providerKey)mode="none"
+    if(mode==="forecast")return {mode:"forecast",explicit:false}
+    if(mode==="manual"){
+        if(previous&&previous.mode==="stillAir"&&speed===0)return {mode:"stillAir",explicit:true}
+        return {mode:"manual",explicit:true,manual:{fromDeg:n(from),speedKt:n(speed),source:"Manuelle Eingabe"}}
+    }
+    return {mode:"none",explicit:false,manual:{fromDeg:null,speedKt:null,source:"Manuelle Eingabe"}}
+}
 // Build a UI state based only on native waypoints; never use schematic geometry.
 function sessionForRoute(base,waypointNames,commonFt,legElevations,departureLabel,revision){
     let s=copy(base)
@@ -40,4 +62,4 @@ function flightInput(session,template,route,routeIdentity,wind,weatherKey,now){
             t.plan,t.wind,weatherKey||""])}
     return t
 }
-if(typeof module!=="undefined"&&module.exports)module.exports={blankTemplate,sessionForRoute,flightInput}
+if(typeof module!=="undefined"&&module.exports)module.exports={blankTemplate,sessionForRoute,flightInput,nativeHeights,sameHeights,nativeWind}
