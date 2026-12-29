@@ -147,3 +147,69 @@ test("cold planner initialization with an empty route and empty aircraft leaves 
  assert.equal(v.mass.takeoffKg,null);
  assert.equal(R.tableDraft({},"takeoff",i.profile,r,R.conditionsForDraft({})),null);
 });
+
+test("cold low-density departure with variable leg altitudes: native estimate completes phases, fuel, CG, navlog and report",()=>{
+ const i=input();
+ assert.equal(i.route.allowLowerReferenceEstimate,true);
+ i.route.mode="curve";i.profile.planningCurve.basis="density";
+ i.route.performanceOatC=3;i.route.performanceQnh=1023;
+ i.route.legs[0].altitudeFtMSL=4200;i.route.legs[1].altitudeFtMSL=3300;
+ i.route.departureElevationFtMSL=350;i.route.arrivalElevationFtMSL=650;
+ i.profile.landingAllowanceL=0;
+ i.wind={mode:"manual",explicit:true,manual:{fromDeg:200,speedKt:22,source:"SYNTHETIC WIND"}};
+ assert.ok(E.planningAir(350,1023,3).density<0);
+ const strict=structuredClone(i);strict.route.allowLowerReferenceEstimate=false;
+ const broken=E.calculate(strict);
+ assert.equal(broken.route.durationKind,"cruise-estimate");
+ assert.ok(broken.route.issues.some(a=>a.code==="phase-data"));
+ assert.equal(broken.fuel.requiredL,null);assert.equal(broken.mass.arrival,null);
+ const r=E.calculate(i),phases=r.route.phases;
+ assert.equal(r.route.durationKind,"phased-estimate");
+ assert.equal(r.route.lowerReferenceUsed,true);
+ assert.equal(r.route.issues.filter(a=>a.code==="lower-reference").length,1);
+ assert.deepEqual(phases.map(p=>p.name),["Steigen","Reise","Sinken","Reise","Sinken"]);
+ assert.equal(phases[0].lowerReferenceUsed,true);
+ assert.equal(phases[0].fromFtMSL,350);assert.equal(phases.at(-1).toFtMSL,650);
+ near(phases.reduce((v,p)=>v+p.distanceNM,0),50);
+ near(phases.reduce((v,p)=>v+p.minutes,0),r.route.flightMinutes);
+ near(phases.reduce((v,p)=>v+p.fuelL,0),r.route.flightFuelL);
+ for(let k=1;k<phases.length;k++){
+    near(phases[k-1].endNM,phases[k].startNM);
+    near(phases[k-1].toFtMSL,phases[k].fromFtMSL);
+ }
+ near(r.fuel.requiredL,r.fuel.taxiL+r.fuel.tripL+r.fuel.landingAllowanceL+r.fuel.contingencyL+r.fuel.alternateL+r.fuel.holdingL+r.fuel.finalReserveL);
+ near(r.fuel.marginL,r.fuel.availableL-r.fuel.requiredL);
+ near(r.navlog.at(-1).fuelRemainingL,r.fuel.arrivalL);
+ near(r.mass.arrival.massKg,r.mass.takeoff.massKg-r.route.flightFuelL*i.profile.weight.densityKgL);
+ assert.ok(Number.isFinite(r.mass.arrival.cgM));assert.ok(r.mass.trajectory.length>=2);
+ const trajectory=E.visualTrajectory(i,r,null);
+ assert.deepEqual(trajectory.phases,phases);assert.match(trajectory.label,/Randwert-Schätzung/);
+ const s=B.sessionForRoute(S.demo(),["SYNTHETIC A","SYNTHETIC B","SYNTHETIC C"],2500,{},"10:00",0);
+ const v=T.project(s,r,i);
+ assert.ok(S.fuelBarParts(v.fuel));assert.match(v.fuel.note,/Schätzung/);
+ assert.equal(v.mass.landingKg,r.mass.arrival.massKg);
+ near(v.log.at(-1).fuelRemainingL,r.fuel.arrivalL);
+ assert.match(T.reportText(v,"2000-01-01"),/unterer Tabellenrand/);
+ assert.match(T.project(s,broken,strict).fuel.note,/Flugphase außerhalb/);
+});
+
+test("low cruise reference is labelled; no above-table extrapolation or invalid weather or impossible phase is hidden",()=>{
+ const i=input();i.route.mode="curve";i.profile.landingAllowanceL=0;
+ i.profile.planningCurve={...i.profile.planningCurve,basis:"density",cLow:1200};
+ i.route.performanceOatC=0;i.route.performanceQnh=1020;
+ i.route.legs[0].altitudeFtMSL=1500;i.route.legs[1].altitudeFtMSL=1700;
+ const r=E.calculate(i);
+ assert.equal(r.route.durationKind,"phased-estimate");
+ assert.ok(r.route.phases.some(p=>p.name==="Reise"&&p.lowerReferenceUsed));
+ for(const mutate of [
+    q=>q.route.legs[1].altitudeFtMSL=9000,
+    q=>q.route.performanceOatC=null,
+    q=>q.route.performanceQnh=700,
+    q=>q.route.legs[0].distanceNM=.1,
+    q=>{q.wind={mode:"manual",explicit:true,manual:{fromDeg:0,speedKt:150,source:"SYNTHETIC"}}}
+ ]){
+    const j=structuredClone(i);mutate(j);
+    const x=E.calculate(j);assert.equal(x.route.flightMinutes,null);assert.equal(x.fuel.requiredL,null);
+    assert.deepEqual(x.route.phases,[]);
+ }
+});

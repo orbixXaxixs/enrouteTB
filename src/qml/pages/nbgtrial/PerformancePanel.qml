@@ -81,7 +81,7 @@ ScrollView {
                         Label{text:State.fmt(modelData.v,1,"l");font.bold:true;color:theme.ink;font.pixelSize:14}
                     }
                 }
-                Label{visible:!State.finite(root.snapshot.fuel.requiredL);Layout.fillWidth:true;wrapMode:Text.Wrap;text:"Vollständiger Bedarf erst mit Flugdaten und Wind.";color:theme.amber;font.pixelSize:12}
+                Label{visible:!!text;Layout.fillWidth:true;wrapMode:Text.Wrap;text:root.snapshot.fuel.note||"";color:theme.amber;font.pixelSize:12}
                 ToolButton{Layout.fillWidth:true;text:root.detailsExpanded?"Einzelposten ausblenden":"Einzelposten anzeigen";onClicked:root.detailsExpanded=!root.detailsExpanded}
                 Repeater {
                     model:root.detailsExpanded?root.snapshot.fuel.details:[]

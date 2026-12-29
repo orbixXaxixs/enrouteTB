@@ -60,6 +60,8 @@ function sessionForRoute(base,waypointNames,commonFt,legElevations,departureLabe
 function flightInput(session,template,route,routeIdentity,wind,weatherKey,now,qnh){
     const t=copy(template)
     t.route=copy(route)
+    // Draft-only lower-table estimate; strict engine clients remain bounded.
+    t.route.allowLowerReferenceEstimate=true
     t.route.performanceQnh=n(qnh)
     t.route.performanceOatC=n(t.plan.performanceOatC)
     t.wind=copy(wind||{mode:"none"})

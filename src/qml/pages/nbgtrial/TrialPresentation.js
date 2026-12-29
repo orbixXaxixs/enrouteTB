@@ -38,7 +38,13 @@ function project(s,r,input){
     x.takeoffReviewOnly=!!(input.context&&input.context.takeoffReviewOnly)
     x.phaseModel=input.route.mode
     x.phaseModelLabel=input.route.mode==="allowances"?"Profil-Pauschalen (FL95-Prinzip)":input.route.mode==="curve"?"FL95-Höhenkurve (Schätzung)":input.route.mode==="nativeCurve"?"Profil-Höhenkurve (Schätzung)":input.route.mode==="cruiseOnly"?"Nur Reiseflug":"Flugphasen"
-    x.fuel={availableL:f.availableL,requiredL:f.requiredL,tripL:sum([f.taxiL,f.tripL,f.landingAllowanceL]),
+    if(route.lowerReferenceUsed)x.phaseModelLabel+=" · unterer Tabellenrand"
+    const routeProblem=route.issues.find(i=>i.code!=="lower-reference")
+    const fuelProblem=f.issues.find(i=>i.code!=="trip")
+    const missingReason=route.flightFuelL===null&&routeProblem?routeProblem.text:
+        fuelProblem?fuelProblem.text:"Vollständiger Kraftstoffbedarf noch offen."
+    x.fuel={note:f.requiredL===null?missingReason:route.lowerReferenceUsed?"Unterer Tabellenrand verwendet · Schätzung, kein Handbuchnachweis.":"",
+        availableL:f.availableL,requiredL:f.requiredL,tripL:sum([f.taxiL,f.tripL,f.landingAllowanceL]),
         reserveL:sum([f.contingencyL,f.alternateL,f.holdingL,f.finalReserveL]),marginL:f.marginL,
         cruiseEstimateL:f.cruiseEstimateL,allowanceEstimate:f.allowanceEstimate||null,reserveBasis:f.reserveBasis||"",
         afterLandingL:f.afterLandingL,phaseBreakdown:route.phaseBreakdown||null,
