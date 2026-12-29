@@ -63,9 +63,12 @@ Dialog {
         if(k==="qnh")d.manualQnh=true
         if(k==="oat")d.manualOat=true
         if(k==="elevation")d.manualElevation=true
-        if(["lengthM","widthM","heading","slope","surface","toraM","todaM","declaredSource"].includes(k))
+        if(["lengthM","widthM","heading","slope","surface","toraM","todaM","declaredSource","thresholdM","oppositeThresholdM"].includes(k))
             d.autoRunwayFields=Object.assign({},d.autoRunwayFields||{},{[k]:false})
-        d.submitted=false;draft=d;errors=[];persist()
+        // Chart metadata and declared distances don't change the FL95
+        // estimate. Keep a previously submitted basis when only these change.
+        if(!["lengthM","widthM","heading","slope","thresholdM","oppositeThresholdM","toraM","todaM","declaredSource"].includes(k))d.submitted=false
+        draft=d;errors=[];persist()
     }
     function selectRunway(id){
         persist()
@@ -154,7 +157,7 @@ Dialog {
             ToolButton{Layout.fillWidth:true;text:(root.geometryOpen?"Bahndaten ausblenden": "Bahndaten")+
                 (root.draft.lengthM?" · "+root.value("lengthM")+" m"+(root.draft.widthM?" × "+root.value("widthM")+" m":""):"")
                 onClicked:root.geometryOpen=!root.geometryOpen}
-            Repeater{model:root.geometryOpen?[["Bahnlänge (m)","lengthM"],["Breite (m)","widthM"],["Pistenkurs (° wahr)","heading"],["Neigung (%)","slope"]]:[]
+            Repeater{model:root.geometryOpen?[["Bahnlänge (m)","lengthM"],["Breite (m)","widthM"],["Pistenkurs (° wahr)","heading"],["Neigung (%)","slope"],["Versetzte Schwelle (m)","thresholdM"],["Gegenschwelle: Versatz (m)","oppositeThresholdM"]]:[]
                 delegate:RowLayout{required property var modelData;Layout.fillWidth:true
                     Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:modelData[0]}
                     TextField{Layout.preferredWidth:100;placeholderText:"—";text:root.value(modelData[1]);inputMethodHints:Qt.ImhFormattedNumbersOnly;onTextEdited:root.edit(modelData[1],text)}}}
@@ -162,7 +165,8 @@ Dialog {
             Repeater{model:root.availableOpen?[["TORA (m)","toraM"],["TODA (m)","todaM"]]:[]
                 delegate:RowLayout{required property var modelData;Layout.fillWidth:true;Label{Layout.fillWidth:true;text:modelData[0]}
                     TextField{Layout.preferredWidth:100;placeholderText:"—";text:root.value(modelData[1]);inputMethodHints:Qt.ImhFormattedNumbersOnly;onTextEdited:root.edit(modelData[1],text)}}}
-            TextField{visible:root.availableOpen;Layout.fillWidth:true;placeholderText:"Quelle der veröffentlichten Distanzen";text:root.value("declaredSource");onTextEdited:root.edit("declaredSource",text)}
+            TextField{visible:root.availableOpen;Layout.fillWidth:true;placeholderText:"Quelle (optional bei manueller Eingabe)";text:root.value("declaredSource");onTextEdited:root.edit("declaredSource",text)}
+            Label{visible:root.availableOpen&&Reference.declaredDistances(root.draft,"").conflict;Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#ad463b";text:"TODA ist kleiner als TORA. Strecken prüfen; kein Vergleich."}
             Label{visible:root.errors.length>0;Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#ad463b";text:root.errors.join("\n")}
         }
     }

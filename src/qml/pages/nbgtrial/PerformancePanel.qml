@@ -22,6 +22,7 @@ ScrollView {
             implicitHeight:runway.implicitHeight+20;color:theme.surface;border.color:theme.border;radius:8
             readonly property var result:root.snapshot.runway.takeoff
             readonly property var plot:State.runwayGraph(result)
+            readonly property var experiment:result.windExperiment||null
             ColumnLayout {
                 id:runway;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:10;spacing:7
                 RowLayout{
@@ -30,6 +31,16 @@ ScrollView {
                     ToolButton{visible:runwayCard.plot!==null;text:root.runwayGraphic?"Zahlen":"Grafik";onClicked:root.runwayGraphic=!root.runwayGraphic}
                 }
                 Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;text:root.snapshot.waypoints.length?root.snapshot.waypoints[0].name+((runwayCard.result.runwayId||(runwayCard.plot&&runwayCard.plot.id))?" · "+(runwayCard.result.runwayId||runwayCard.plot.id):""):"Startplatz fehlt"}
+                CheckBox{
+                    objectName:"plannerWindExperiment"
+                    Layout.fillWidth:true
+                    visible:!!runwayCard.experiment
+                    enabled:!!runwayCard.experiment&&runwayCard.experiment.canToggle
+                    text:"Windkorrektur (experimentell)"
+                    font.pixelSize:12
+                    checked:!!runwayCard.experiment&&runwayCard.experiment.enabled
+                    onToggled:root.intent({type:"runway.windExperiment",enabled:checked})
+                }
                 Repeater {
                     model:root.runwayGraphic&&runwayCard.plot?[]:[{k:"Startrollstrecke / TORA",need:runwayCard.result.needRollM,available:runwayCard.result.availableRollM},
                            {k:"Startstrecke / TODA",need:runwayCard.result.needTotalM,available:runwayCard.result.availableTotalM}]
@@ -51,7 +62,7 @@ ScrollView {
                             "Bahnlänge "+State.fmt(runwayCard.plot.length,0,"m")+(runwayCard.plot.width!==null?" · Breite "+State.fmt(runwayCard.plot.width,0,"m"):"")+" · Breite schematisch":
                             "Physische Bahnlänge unbekannt · Distanzvergleich"}
                     Item {
-                        Layout.fillWidth:true;Layout.preferredHeight:110
+                        Layout.fillWidth:true;Layout.preferredHeight:138
                         // A horizontal top-down strip, drawn in the selected takeoff
                         // direction. Physical geometry is never a declared distance.
                         Canvas {
@@ -63,7 +74,7 @@ ScrollView {
                             onPaint:{
                                 const c=getContext("2d");c.clearRect(0,0,width,height)
                                 const g=plot;if(!g||width<30)return
-                                const x=12,span=width-24,y=34,roll=g.rows[0],total=g.rows[1]
+                                const x=12,span=width-24,y=49
                                 const px=f=>x+span*f
                                 function stroke(a,b,h,col,w){
                                     c.strokeStyle=col;c.lineWidth=w;c.beginPath();c.moveTo(a,h);c.lineTo(b,h);c.stroke()
@@ -75,8 +86,22 @@ ScrollView {
                                     c.fillRect(x,y-h/2,span*length,h)
                                     for(let a=x+4;a<end;a+=9)stroke(a,Math.min(a+5,end),y,"#ffffff",1)
                                     c.fillStyle="#233d3e";c.font="bold 11px sans-serif"
-                                    c.textAlign="left";c.fillText(g.id,x,15)
-                                    c.textAlign="right";c.fillText(g.oppositeId,end,15)
+                                    c.textAlign="left";c.fillText(g.id,x,18)
+                                    c.textAlign="right";c.fillText(g.oppositeId,end,18)
+                                    // True physical mid-point, not a declared intersection.
+                                    const middle=px(g.halfM/g.scale)
+                                    c.strokeStyle="#f8d980";c.lineWidth=2;c.beginPath();c.moveTo(middle,y-h/2);c.lineTo(middle,y+h/2);c.stroke()
+                                    c.fillStyle="#233d3e";c.textAlign="center";c.font="10px sans-serif"
+                                    c.fillText("½",middle,18)
+                                    // Displaced LANDING thresholds, only when explicit.
+                                    // They do not shift takeoff origin or declared distances.
+                                    function threshold(distance,reverse){
+                                        if(distance===null||distance<=0)return
+                                        const mark=px((reverse?g.length-distance:distance)/g.scale)
+                                        c.strokeStyle="#ffffff";c.lineWidth=3;c.beginPath();c.moveTo(mark,y-h/2);c.lineTo(mark,y+h/2);c.stroke()
+                                        c.fillStyle="#233d3e";c.textAlign="center";c.fillText("▼",mark,y+h/2+12)
+                                    }
+                                    threshold(g.thresholdM,false);threshold(g.oppositeThresholdM,true)
                                 }
                                 // Aircraft silhouette, nose points along the selected direction.
                                 if(g.id){
@@ -88,7 +113,7 @@ ScrollView {
                                     c.lineTo(x-5,y+10);c.lineTo(x-3,y+10);c.lineTo(x+1,y+2);c.closePath();c.fill()
                                 }
                                 for(let i=0;i<2;i++){
-                                    const r=g.rows[i],h=61+i*21,col=i===0?"#22a39b":"#26718a"
+                                    const r=g.rows[i],h=86+i*21,col=i===0?"#22a39b":"#26718a"
                                     if(r.availableFraction!==null){
                                         stroke(x,px(r.availableFraction),h,"#a4b4b4",10)
                                         c.strokeStyle="#52696a";c.beginPath();c.moveTo(px(r.availableFraction),h-7);c.lineTo(px(r.availableFraction),h+7);c.stroke()
@@ -101,8 +126,62 @@ ScrollView {
                                         c.moveTo(px(r.needFraction),h-6);c.lineTo(px(r.needFraction),h+6);c.stroke()
                                     }
                                 }
-                                c.font="10px sans-serif";c.fillStyle="#607674";c.textAlign="left";c.fillText("0 m",x,107)
-                                c.textAlign="right";c.fillText(Math.round(g.scale)+" m",width-12,107)
+                                c.font="10px sans-serif";c.fillStyle="#607674";c.textAlign="left";c.fillText("0 m",x,134)
+                                c.textAlign="right";c.fillText(Math.round(g.scale)+" m",width-12,134)
+                            }
+                        }
+                    }
+                    Label{visible:runwayCard.plot&&runwayCard.plot.halfM!==null;Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;font.pixelSize:11
+                        text:runwayCard.plot?"½ Halbbahn: "+State.fmt(runwayCard.plot.halfM,0,"m")+
+                            (runwayCard.plot.thresholdM>0?" · Schwelle "+runwayCard.plot.id+": "+State.fmt(runwayCard.plot.thresholdM,0,"m"):"")+
+                            (runwayCard.plot.oppositeThresholdM>0?" · Gegenschwelle: "+State.fmt(runwayCard.plot.oppositeThresholdM,0,"m"):""):""}
+                    Label{visible:runwayCard.plot&&(runwayCard.plot.thresholdM>0||runwayCard.plot.oppositeThresholdM>0);Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;font.pixelSize:10
+                        text:"▼ Versetzte Landeschwelle, keine abgeleitete Startposition"}
+                    Rectangle{
+                        id:windCard
+                        Layout.fillWidth:true;implicitHeight:windBody.implicitHeight+12;radius:6;color:theme.soft
+                        readonly property var windData:runwayCard.plot?runwayCard.plot.wind:null
+                        RowLayout{
+                            id:windBody;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:6;spacing:7
+                            Canvas{
+                                id:windArrow;Layout.preferredWidth:62;Layout.preferredHeight:64
+                                property var obs:windCard.windData
+                                onObsChanged:requestPaint()
+                                onWidthChanged:requestPaint()
+                                onHeightChanged:requestPaint()
+                                onPaint:{
+                                    const c=getContext("2d");c.clearRect(0,0,width,height)
+                                    const x=width/2,y=height/2,v=State.runwayWindVector(obs)
+                                    c.strokeStyle="#9caeaa";c.lineWidth=1;c.beginPath();c.arc(x,y,Math.min(x,y)-5,0,2*Math.PI);c.stroke()
+                                    // Runway direction is always right, same as the strip above.
+                                    c.fillStyle="#647c78";c.fillRect(6,y-2,width-12,4)
+                                    c.beginPath();c.moveTo(width-5,y);c.lineTo(width-13,y-5);c.lineTo(width-13,y+5);c.closePath();c.fill()
+                                    if(v){
+                                        const r=22,dx=v.dx,dy=v.dy,ex=x+r*dx,ey=y+r*dy
+                                        c.strokeStyle="#227d9a";c.lineWidth=3;c.beginPath();c.moveTo(x-r*dx,y-r*dy);c.lineTo(ex,ey);c.stroke()
+                                        c.fillStyle="#227d9a";c.beginPath();c.moveTo(ex,ey);c.lineTo(ex-10*dx+5*dy,ey-10*dy-5*dx);c.lineTo(ex-10*dx-5*dy,ey-10*dy+5*dx);c.closePath();c.fill()
+                                    }else{
+                                        c.fillStyle="#607674";c.font="bold 12px sans-serif";c.textAlign="center";c.fillText(obs&&obs.speed===0?"0":"?",x,y-8)
+                                    }
+                                }
+                            }
+                            ColumnLayout{
+                                Layout.fillWidth:true;Layout.minimumWidth:0;spacing:2
+                                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;font.bold:true;color:theme.ink
+                                    text:!windCard.windData?"Bodenwind unbekannt":windCard.windData.speed===0?"Windstill":
+                                        "Wind aus "+(windCard.windData.from===null?"wechselnd":String(Math.round(windCard.windData.from===0?360:windCard.windData.from)).padStart(3,"0")+"° T")+" / "+
+                                        State.fmt(windCard.windData.speed,0,"kt")+(windCard.windData.gust!==null&&windCard.windData.gust>windCard.windData.speed?" · Böen "+State.fmt(windCard.windData.gust,0,"kt"):"")+
+                                        (windCard.windData.variable&&windCard.windData.from!==null?" · wechselnd":"")}
+                                Label{visible:!!windCard.windData;Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.ink;font.pixelSize:12
+                                    text:!windCard.windData?"":windCard.windData.head===null?"Komponenten unbekannt (Richtung/Pistenkurs fehlt)":
+                                        (windCard.windData.head<0?"Rückenwind ":"Gegenwind ")+State.fmt(Math.abs(windCard.windData.head),1,"kt")+" · Querwind "+
+                                        State.fmt(Math.abs(windCard.windData.cross),1,"kt")+(windCard.windData.cross>0?" von rechts":windCard.windData.cross<0?" von links":"")}
+                                Label{visible:!!windCard.windData;Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;font.pixelSize:10
+                                    text:windCard.windData?(windCard.windData.station?"METAR "+windCard.windData.station+(windCard.windData.exact?"":" (Nachbarstation)"):"METAR")+
+                                        (windCard.windData.time?" · "+windCard.windData.time:"")+" · Mittelwind":""}
+                                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11
+                                    color:windCard.windData&&windCard.windData.head<0?"#ad463b":theme.amber
+                                    text:runwayCard.experiment&&runwayCard.experiment.enabled?"Grundrechnung ohne Wind. Testwert separat.":"Wind nicht in Startstreckenschätzung eingerechnet."}
                             }
                         }
                     }
@@ -123,8 +202,34 @@ ScrollView {
                     }
                     Label{visible:runwayCard.plot&&runwayCard.plot.restricted===true;Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#ad463b";text:"Piste laut Kartendaten eingeschränkt/gesperrt"}
                 }
+                Rectangle{
+                    id:experimentCard
+                    visible:!!runwayCard.experiment&&runwayCard.experiment.enabled
+                    Layout.fillWidth:true;implicitHeight:experimentBody.implicitHeight+12;radius:6;color:theme.soft
+                    readonly property bool calculated:!!runwayCard.experiment&&runwayCard.experiment.status==="calculated"
+                    readonly property bool exceeds:calculated&&(
+                        State.finite(runwayCard.result.availableRollM)&&runwayCard.experiment.needRollM>runwayCard.result.availableRollM||
+                        State.finite(runwayCard.result.availableTotalM)&&runwayCard.experiment.needTotalM>runwayCard.result.availableTotalM)
+                    ColumnLayout{
+                        id:experimentBody;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:6;spacing:4
+                        Label{Layout.fillWidth:true;wrapMode:Text.Wrap;font.bold:true; color:theme.ink;text:"Testwert mit Wind-Tabellenreferenz"}
+                        Label{visible:experimentCard.calculated;Layout.fillWidth:true;wrapMode:Text.Wrap;font.bold:true;font.pixelSize:17;color:experimentCard.exceeds?"#ad463b":theme.action
+                            text:experimentCard.calculated?State.fmt(runwayCard.experiment.needRollM,0,"m")+" Roll / "+State.fmt(runwayCard.experiment.needTotalM,0,"m")+" Gesamt":""}
+                        Label{visible:experimentCard.calculated;Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;font.pixelSize:11
+                            text:experimentCard.calculated?("Windreferenz: "+(runwayCard.experiment.referenceHeadKt<0?"Rückenwind ":"Gegenwind ")+State.fmt(Math.abs(runwayCard.experiment.referenceHeadKt),1,"kt")+" · Querwind nicht korrigiert"):""}
+                        Label{visible:experimentCard.exceeds;Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#ad463b";font.pixelSize:11;text:"Testwert überschreitet eingetragene Strecke."}
+                        Label{visible:!experimentCard.calculated;Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.amber;font.pixelSize:12
+                            text:runwayCard.experiment?runwayCard.experiment.reason:""}
+                        Label{visible:experimentCard.calculated;Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.amber;font.pixelSize:11
+                            text:"Experimenteller Vergleich · Grundrechnung unverändert · kein Handbuchnachweis"}
+                    }
+                }
                 Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.amber;font.pixelSize:12
                     text:runwayCard.result.comparisonStatus==="exceeds"?"Bedarf überschreitet verfügbare Strecke":runwayCard.result.estimateOnly?"FL95-Startstreckenschätzung · kein Handbuchnachweis":!State.finite(runwayCard.result.needTotalM)?"Startbedingungen und Handbuchwerte ergänzen.":!State.finite(runwayCard.result.availableTotalM)?"Veröffentlichte Pistenstrecken fehlen.":"Rechnerischer Vergleich"}
+                Label{visible:!!runwayCard.result.piste&&runwayCard.result.piste.declaredConflict===true;Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#ad463b";font.pixelSize:12
+                    text:"TODA kleiner als TORA · Vergleich nicht möglich"}
+                Label{visible:!!runwayCard.result.piste&&!!runwayCard.result.piste.declaredOrigin;Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;font.pixelSize:11
+                    text:runwayCard.result.piste?runwayCard.result.piste.declaredOrigin+" · Originalangaben prüfen":""}
                 Button{Layout.fillWidth:true;text:"Pistendaten ergänzen";onClicked:root.intent({type:"runway.open",stage:"takeoff"})}
                 Label{visible:!!runwayCard.result.source;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;color:theme.muted;text:runwayCard.result.source||""}
             }

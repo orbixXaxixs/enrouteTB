@@ -27,7 +27,9 @@ function validate(draft,stage,key,mass,partial){
     if(!line(draft.declaredSource)||draft.declaredReviewed!==true)errors.push("Quelle und Gültigkeit der erklärten Pistenstrecken bestätigen.")
     if(stage==="takeoff"){
         const tora=positive(draft.toraM),toda=positive(draft.todaM)
-        if(tora===null||toda===null||toda<tora)errors.push("TORA und TODA eingeben (TODA ≥ TORA).")
+        if(partial===true){
+            if(tora===null&&toda===null||tora!==null&&toda!==null&&toda<tora)errors.push("Gültige TORA/TODA eingeben (TODA ≥ TORA).")
+        }else if(tora===null||toda===null||toda<tora)errors.push("TORA und TODA eingeben (TODA ≥ TORA).")
     }else if(stage==="landing"&&positive(draft.ldaM)===null)errors.push("LDA eingeben.")
     return errors
 }
@@ -166,6 +168,22 @@ function baselineForTakeoff(profile,draft){
         referenceMass:defaults.referenceMass,minMass:defaults.minMass})
     return selected?Object.assign({},selected,{conditions:"Tabellenbasis "+selected.mass+" kg · "+selected.height+" m Druckhöhe · "+selected.temp+" °C · 0 kt Gegenwind · ebene Hartbahn"}):null
 }
+// The simple planner compares entered or chart-sourced distances independently.
+ // Neither a manual value nor a chart value is an operational clearance.
+function declaredDistances(draft,key){
+    const d=draft||{},tora=positive(d.toraM),toda=positive(d.todaM),f=d.autoRunwayFields||{}
+    const conflict=tora!==null&&toda!==null&&toda<tora
+    const hasManual=tora!==null&&f.toraM!==true||toda!==null&&f.todaM!==true
+    const hasChart=tora!==null&&f.toraM===true||toda!==null&&f.todaM===true
+    const origin=hasManual&&hasChart?"Manuelle Eingabe / Kartendaten":hasManual?"Manuelle Eingabe":hasChart?"Kartendaten":""
+    // Source is optional for manually entered values. Always identify their
+    // origin and keep the original-source field as an additional label.
+    const extra=f.declaredSource===true?"":line(d.declaredSource)
+    const source=origin?(origin+(extra?" · "+extra:"")+" · Originalangaben prüfen"):""
+    return {stage:"takeoff",runwayId:line(d.runwayId),planKey:key,source:source,
+        toraM:conflict?null:tora,todaM:conflict?null:toda,
+        reviewed:!!line(d.runwayId)&&!conflict&&(tora!==null||toda!==null),conflict:conflict,origin:origin}
+}
 function simpleTakeoffDraft(draft,profile){
     const d=Object.assign({},draft),manual=d.manual===true
     const row=manual?null:baselineForTakeoff(profile,d)
@@ -174,9 +192,10 @@ function simpleTakeoffDraft(draft,profile){
     if(!base||!base.source||grass===null||d.surface===2&&positive(profile.runwayDefaults&&profile.runwayDefaults.grassRollMinPct)!==null&&grass<profile.runwayDefaults.grassRollMinPct)return null
     const values=fl95Distances(base.roll,base.total,grass,d.safetyPct)
     if(!values)return null
+    const declared=declaredDistances(d,d.planKey)
     return Object.assign(d,values,{source:base.source,conditions:base.conditions+" · Belagszuschlag "+grass+" % · "+(manual?"Wind/Neigung in Handbuchwerten prüfen":"tatsächlicher Wind und Neigung nicht korrigiert"),
         distanceBasis:"Grundstrecke über Handbuch-Bezugshindernis; FL95-Rechenansatz",estimateOnly:true,corrected:true,
-        declaredReviewed:positive(d.toraM)!==null&&positive(d.todaM)!==null&&number(d.todaM)>=number(d.toraM)&&!!line(d.declaredSource)})
+        declaredSource:declared.source,declaredReviewed:declared.reviewed})
 }
 if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{fl95Distances,baselineForTakeoff,simpleTakeoffDraft})
 
@@ -194,7 +213,8 @@ function currentTakeoffDraft(saved,mass,key,elevation,weather){
     return Object.assign({},saved,{massKg:finite(m)?m:null,planKey:key,
         elevation:fallback("elevation",elevation),qnh:fallback("qnh",w.qnh),oat:fallback("oat",w.oat),
         weatherStation:freshWeather&&w.station?w.station:saved.weatherStation||"",
-        weatherTime:freshWeather&&w.time?w.time:saved.weatherTime||""})
+        weatherTime:freshWeather&&w.time?w.time:saved.weatherTime||"",
+        departureWind:w.departureWind||saved.departureWind||null})
 }
 // Keep automatic metadata distinct from user overrides. Legacy non-empty
 // values are treated as manual; an explicitly cleared value is also manual.
@@ -204,14 +224,15 @@ function runwayDraftWithMetadata(saved,option){
     const o=option||{}
     const surface=/^(GRASS|GRAS)$/.test(o.surface||"")?2:/^(ASPH(?:ALT)?|CONC(?:RETE)?|TAR)$/.test(o.surface||"")?1:null
     const values={lengthM:positive(o.length),widthM:positive(o.width),heading:number(o.heading),slope:number(o.slope),
-        surface:surface,toraM:o.restricted?null:positive(o.tora),todaM:o.restricted?null:positive(o.toda)}
+        surface:surface,toraM:o.restricted?null:positive(o.tora),todaM:o.restricted?null:positive(o.toda),
+        thresholdM:number(o.threshold),oppositeThresholdM:number(o.oppositeThreshold)}
     for(const k of Object.keys(values)){
         const val=values[k],existing=number(d[k])
         if(flags[k]===false||flags[k]===undefined&&existing!==null&&(k!=="surface"||existing!==0))continue
         if(val!==null){d[k]=val;flags[k]=true}
         // Missing chart rows can be transient. Explicit conflicts, however,
         // invalidate the affected automatically imported value.
-        const chartKey={lengthM:"length",widthM:"width",heading:"heading",slope:"slope",surface:"surface",toraM:"tora",todaM:"toda"}[k]
+        const chartKey={lengthM:"length",widthM:"width",heading:"heading",slope:"slope",surface:"surface",toraM:"tora",todaM:"toda",thresholdM:"threshold",oppositeThresholdM:"oppositeThreshold"}[k]
         if(flags[k]===true&&(o[chartKey]===null||o.restricted&&(k==="toraM"||k==="todaM")))d[k]=""
     }
     if(flags.declaredSource!==false&&(!line(d.declaredSource)||flags.declaredSource===true)&&
@@ -225,10 +246,74 @@ function runwayDraftWithMetadata(saved,option){
     }
     return d
 }
+function runwayWind(draft){
+    const d=draft||{},w=d.departureWind||{},speed=number(w.speed),gust=number(w.gust),from=number(w.from),heading=number(d.heading)
+    if(speed===null||speed<0)return null
+    const direction=from!==null&&from>=0&&from<360?from:null
+    const course=heading!==null&&heading>=0&&heading<=360?heading%360:null
+    const relative=direction!==null&&course!==null?(direction-course+360)%360:null
+    const a=relative===null?null:relative*Math.PI/180
+    // Components are of the reported mean wind only. Positive crosswind
+    // comes from the right, negative from the left. Direction is true north.
+    const clean=x=>Math.abs(x)<1e-8?0:x
+    return {from:direction,speed:speed,gust:gust!==null&&gust>=speed?gust:null,variable:w.variable===true,
+        station:line(w.station),time:line(w.time),exact:w.exact===true,heading:course,
+        relative:speed>0?relative:null,head:speed===0?0:a===null?null:clean(speed*Math.cos(a)),
+        cross:speed===0?0:a===null?null:clean(speed*Math.sin(a))}
+}
+// Opt-in comparison using the aircraft's documented longitudinal-wind
+// grid only. It never replaces the existing estimate or its declared-distance
+// comparison, and never derives a wind factor from generic speed ratios.
+function experimentalWindTakeoff(draft,profile,canToggle){
+    const d=draft||{},p=profile||{},enabled=d.windExperiment===true
+    const out={enabled:enabled,canToggle:canToggle===true,status:enabled?"unavailable":"off",
+        reason:"",needRollM:null,needTotalM:null,deltaRollM:null,deltaTotalM:null,
+        usedHeadKt:null,referenceHeadKt:null,source:""}
+    if(!enabled)return out
+    const unavailable=reason=>Object.assign(out,{reason:reason})
+    if(d.submitted!==true)return unavailable("Startleistungsdaten zuerst übernehmen.")
+    if(d.manual===true)return unavailable("Manuelle Grundstrecken: bereits enthaltene Windkorrekturen unbekannt.")
+    const base=baselineForTakeoff(p,d),baseline=simpleTakeoffDraft(d,p)
+    if(!base||!baseline)return unavailable("Keine passende Grundstreckenreferenz.")
+    const w=runwayWind(d)
+    if(!w||w.variable||w.head===null||w.gust===null)
+        return unavailable("Keine eindeutige Windrichtung, Böenangabe oder Pistenrichtung.")
+    const components=windComponents(w.heading,w.from,w.speed,w.gust)
+    if(!components)return unavailable("Bodenwind nicht bestimmbar.")
+    const defaults=p.runwayDefaults||{}
+    // No extra crosswind correction is assumed. A nonzero lateral component
+    // needs a documented lateral reference; do not treat it as a wind limit.
+    const crossRef=positive(defaults.crosswindKt)
+    if(components.cross>1e-8&&(crossRef===null||components.cross>crossRef))
+        return unavailable("Querwind außerhalb der hinterlegten Referenz oder keine Querwindreferenz.")
+    const grid=JSON.parse(p.runwayTableJson).filter(r=>r.stage==="takeoff"&&r.reference===true&&
+        r.surface===1&&r.slope===0&&r.mass===defaults.referenceMass)
+    if(!grid.some(r=>r.head!==0))return unavailable("Flugzeugprofil enthält keine Wind-Tabellenwerte.")
+    // A tailwind uses the reported gust if more adverse, a headwind never
+    // receives gust credit. Existing selection rounds down to the next
+    // documented longitudinal component; it refuses extrapolation.
+    const row=selectRunwayPoint(p.runwayTableJson,"takeoff",{mass:number(d.massKg),
+        height:base.height,temp:base.temp,head:components.head,surface:1,slope:0,
+        referenceMass:defaults.referenceMass,minMass:defaults.minMass})
+    if(!row||row.reference!==true||row.mass!==base.mass||row.height!==base.height||row.temp!==base.temp)
+        return unavailable("Windkomponente liegt außerhalb der passenden Handbuchreferenzen.")
+    const grass=d.surface===2?number(d.grassPct):0,values=fl95Distances(row.roll,row.total,grass,d.safetyPct)
+    if(!values)return unavailable("Wind-Referenz nicht berechenbar.")
+    return Object.assign(out,{status:"calculated",needRollM:values.needRollM,needTotalM:values.needTotalM,
+        deltaRollM:values.needRollM-baseline.needRollM,deltaTotalM:values.needTotalM-baseline.needTotalM,
+        usedHeadKt:components.head,referenceHeadKt:row.head,source:row.source})
+}
 function runwayMetadata(d){
     if(!d)return null
-    return {id:line(d.runwayId),oppositeId:line(d.oppositeId),lengthM:positive(d.lengthM),widthM:positive(d.widthM),
-        heading:number(d.heading),slope:number(d.slope),surface:number(d.surface),restricted:d.restricted===true}
+    const length=positive(d.lengthM)
+    const threshold=k=>{const v=number(d[k]);return length!==null&&v!==null&&v>=0&&v<length?v:null}
+    const declared=declaredDistances(d,"")
+    const first=threshold("thresholdM"),last=threshold("oppositeThresholdM")
+    const overlap=length!==null&&first!==null&&last!==null&&first+last>=length
+    return {id:line(d.runwayId),oppositeId:line(d.oppositeId),lengthM:length,widthM:positive(d.widthM),
+        heading:number(d.heading),slope:number(d.slope),surface:number(d.surface),restricted:d.restricted===true,
+        thresholdM:overlap?null:first,oppositeThresholdM:overlap?null:last,
+        wind:runwayWind(d),declaredConflict:declared.conflict,declaredOrigin:declared.origin}
 }
 function recalculateTakeoff(saved,input,result,elevation,weather){
     if(!saved||saved.submitted!==true)return null
@@ -239,4 +324,4 @@ function recalculateTakeoff(saved,input,result,elevation,weather){
     const installed=install(input,input,result,"takeoff",calculated,true)
     return installed.errors.length?null:installed.template.runways.takeoff
 }
-if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{currentTakeoffDraft,recalculateTakeoff,runwayDraftWithMetadata,runwayMetadata})
+if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{currentTakeoffDraft,recalculateTakeoff,runwayDraftWithMetadata,runwayMetadata,runwayWind,declaredDistances,experimentalWindTakeoff})

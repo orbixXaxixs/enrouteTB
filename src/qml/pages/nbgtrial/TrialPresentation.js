@@ -64,7 +64,7 @@ function project(s,r,input){
         const a=r.runways[k]
         x.runway[k]={name:k==="takeoff"?(s.waypoints[0]?s.waypoints[0].name:"Start"):k==="landing"?(s.waypoints.length?s.waypoints[s.waypoints.length-1].name:"Ziel"):"Ausweich",
             needRollM:a.needRollM,needTotalM:a.needTotalM,availableRollM:a.availableRollM,availableTotalM:a.availableTotalM,
-            reasons:a.issues.map(i=>i.text),comparisonStatus:a.comparisonStatus,estimateOnly:a.estimateOnly===true,source:a.source,runwayId:a.runwayId||"",conditions:a.conditions||"",distanceBasis:a.distanceBasis||"",referenceMassKg:a.referenceMassKg,safetyPct:a.safetyPct,piste:a.piste||null}
+            reasons:a.issues.map(i=>i.text),comparisonStatus:a.comparisonStatus,estimateOnly:a.estimateOnly===true,source:a.source,runwayId:a.runwayId||"",conditions:a.conditions||"",distanceBasis:a.distanceBasis||"",referenceMassKg:a.referenceMassKg,safetyPct:a.safetyPct,piste:a.piste||null,windExperiment:a.windExperiment||null}
     }
     x.log=r.navlog.map(l=>({name:l.name,nm:l.nm,track:l.track,heading:l.heading,gs:l.gs,min:l.min,etaUtcSec:l.etaUtcSec,
         fuelL:number(l.fuelL),fuelRemainingL:number(l.fuelRemainingL),headingKind:l.headingKind}))

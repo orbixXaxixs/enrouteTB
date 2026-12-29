@@ -123,3 +123,106 @@ test("expandable overview shares navlog distance time altitude and leg fuel, not
  assert.ok(Math.abs(v.log.reduce((sum,l)=>sum+l.min,0)-v.summary.minutes)<1e-8);
  assert.ok(v.summary.requiredL>c.route.flightFuelL);
 });
+
+test("build52 manual directional distances need no optional source, survive reopen, and compare independently",()=>{
+ const t=template(),s=B.sessionForRoute(S.demo(),["A","B"],2500,{},"",1),i=input(s,t,"route"),c=E.calculate(i);
+ const draft={runwayId:"01",surface:2,grassPct:20,safetyPct:25,manual:false,submitted:true,toraM:"490",todaM:"650",
+  autoRunwayFields:{toraM:false,todaM:false}};
+ const w={qnh:1013.25,oat:10,station:"XXXX"};
+ const raw=R.currentTakeoffDraft(draft,c.mass.takeoff,i.context.planKey,120,w);
+ const saved=B.runwayDraft(B.rememberRunway("","TEST-A",raw),"TEST-A");
+ const ref=R.recalculateTakeoff(saved,i,c,NaN,{}),result=E.runwayPlan("takeoff",ref,c.mass.takeoff,i.context);
+ assert.deepEqual([result.needRollM,result.needTotalM,result.availableRollM,result.availableTotalM],[510,660,490,650]);
+ assert.equal(result.comparisonStatus,"exceeds");assert.match(ref.declared.source,/Manuelle Eingabe/);
+ const single=R.recalculateTakeoff({...saved,todaM:""},i,c,NaN,{}),r1=E.runwayPlan("takeoff",single,c.mass.takeoff,i.context);
+ assert.equal(r1.availableRollM,490);assert.equal(r1.availableTotalM,null);
+ const d=R.declaredDistances({...saved,toraM:"",todaM:"650"},i.context.planKey);
+ const noReference=E.runwayPlan("takeoff",{declared:d},c.mass.takeoff,i.context);
+ assert.equal(noReference.availableTotalM,650);assert.equal(noReference.needTotalM,null);
+ const conflict=R.declaredDistances({...saved,toraM:650,todaM:490},i.context.planKey);
+ assert.equal(conflict.conflict,true);assert.equal(conflict.reviewed,false);assert.equal(conflict.toraM,null);
+ const opt=B.runwayOptions(["RWY 01 TORA 900 m TODA 950 m"])[0];
+ const override=R.runwayDraftWithMetadata(saved,opt);
+ assert.equal(override.toraM,"490");assert.equal(override.todaM,"650");
+ assert.equal(R.declaredDistances(override,i.context.planKey).origin,"Manuelle Eingabe");
+});
+test("build52 ground wind components and vector are referenced to true runway course and not used as a distance correction",()=>{
+ const obs=B.takeoffWeather({metar:"METAR XXXX 011200Z 05510G18KT CAVOK 10/04 Q1013",station:"XXXX",time:"SYNTHETIC"});
+ const draft={runwayId:"01",heading:10,surface:1,safetyPct:25,manual:false,submitted:true};
+ const t=template(),s=B.sessionForRoute(S.demo(),["A","B"],2500,{},"",1),i=input(s,t,"route"),c=E.calculate(i);
+ const a=R.currentTakeoffDraft(draft,c.mass.takeoff,i.context.planKey,120,obs),wind=R.runwayWind(a);
+ assert.ok(Math.abs(wind.head-Math.sqrt(50))<1e-8);assert.ok(Math.abs(wind.cross-Math.sqrt(50))<1e-8);
+ assert.equal(wind.gust,18);assert.equal(wind.station,"XXXX");assert.equal(wind.exact,false);
+ const arrow=S.runwayWindVector(wind);
+ assert.ok(arrow.dx<0&&arrow.dy<0);
+ const left=R.runwayWind({...a,heading:100});assert.ok(left.cross<0&&left.head>0);
+ const tail=R.runwayWind({...a,heading:235});assert.equal(tail.head,-10);assert.equal(tail.cross,0);
+ const unknown=R.runwayWind({...a,heading:""});assert.equal(unknown.head,null);assert.equal(S.runwayWindVector(unknown),null);
+ const variable=R.runwayWind({...a,departureWind:B.takeoffWeather({metar:"XXXX 011200Z VRB05KT"}).departureWind});
+ assert.equal(variable.head,null);assert.equal(variable.from,null);assert.equal(variable.speed,5);
+ const calm=R.runwayWind({...a,heading:"",departureWind:B.takeoffWeather({metar:"XXXX 011200Z 00000KT"}).departureWind});
+ assert.equal(calm.head,0);assert.equal(calm.cross,0);
+ const saved=B.runwayDraft(B.rememberRunway("","TEST-A",a),"TEST-A");
+ assert.deepEqual(R.runwayWind(R.currentTakeoffDraft(saved,c.mass.takeoff,i.context.planKey,NaN,{})),wind);
+ const missing=R.currentTakeoffDraft(saved,c.mass.takeoff,i.context.planKey,120,B.takeoffWeather({metar:"XXXX 011200Z CAVOK"}));
+ assert.equal(R.runwayWind(missing),null);
+ const R1=R.recalculateTakeoff({...saved,qnh:1013.25,oat:10},i,c,120,{}),R2=R.recalculateTakeoff({...saved,qnh:1013.25,oat:10,departureWind:{from:190,speed:30,gust:40}},i,c,120,{});
+ assert.ok(R1);assert.deepEqual(R1,R2);
+ assert.match(R1.reference.conditions,/tatsächlicher Wind und Neigung nicht korrigiert/);
+});
+test("build52 midpoint and displaced thresholds are independent of takeoff and declared distances",()=>{
+ const rows=B.runwayOptions(["RWY 01/19 900 x 30 m GRASS; 01 DTHR 120 m; 19 displaced threshold 50 m"]);
+ assert.equal(rows[0].threshold,120);assert.equal(rows[0].oppositeThreshold,50);
+ assert.equal(rows[1].threshold,50);assert.equal(rows[1].oppositeThreshold,120);
+ const data=R.runwayDraftWithMetadata({runwayId:"01"},rows[0]),meta=R.runwayMetadata(data);
+ assert.equal(meta.thresholdM,120);assert.equal(meta.oppositeThresholdM,50);
+ const g=S.runwayGraph({piste:meta,needRollM:500,needTotalM:650});
+ assert.equal(g.halfM,450);assert.equal(g.rows[0].available,null);assert.equal(g.rows[0].need,500);
+ assert.equal(R.runwayMetadata({...data,thresholdM:900}).thresholdM,null);
+ assert.equal(R.runwayMetadata({...data,thresholdM:880,oppositeThresholdM:40}).thresholdM,null);
+ assert.equal(B.runwayOptions(["RWY 01/19 900 x 30 m GRASS DTHR 100 m"])[0].threshold,undefined);
+ assert.equal(B.runwayOptions(["RWY 01 900 x 30 m GRASS LDA 700 m"])[0].threshold,undefined);
+ assert.equal(R.runwayDraftWithMetadata({...data,thresholdM:80,autoRunwayFields:{thresholdM:false}},rows[0]).thresholdM,80);
+});
+
+test("experimental wind option is off by default, uses documented headwind grid, and leaves regular takeoff unchanged",()=>{
+ const t=template(),s=B.sessionForRoute(S.demo(),["A","B"],2500,{},"",1),i=input(s,t,"route"),c=E.calculate(i);
+ const draft={runwayId:"01",heading:10,surface:2,grassPct:20,safetyPct:25,manual:false,submitted:true,
+  departureWind:{from:10,speed:10,gust:18,station:"XXXX",time:"SYNTHETIC",exact:true,variable:false}};
+ const d=R.currentTakeoffDraft(draft,c.mass.takeoff,i.context.planKey,120,{qnh:1013.25,oat:10});
+ assert.equal(R.experimentalWindTakeoff(d,profile,true).status,"off");
+ const on={...d,windExperiment:true};
+ const e=R.experimentalWindTakeoff(on,profile,true);
+ assert.equal(e.status,"calculated");assert.equal(e.referenceHeadKt,10);assert.equal(e.usedHeadKt,10);
+ assert.deepEqual([e.needRollM,e.needTotalM,e.deltaRollM,e.deltaTotalM],[465,615,-45,-45]);
+ assert.deepEqual(R.recalculateTakeoff(d,i,c,120,{}),R.recalculateTakeoff(on,i,c,120,{}));
+ const saved=B.runwayDraft(B.rememberRunway("","TEST-A",on),"TEST-A");
+ assert.equal(saved.windExperiment,true);
+ assert.equal(R.experimentalWindTakeoff(R.currentTakeoffDraft(saved,c.mass.takeoff,i.context.planKey,NaN,{}),profile,true).needRollM,465);
+ const five=R.experimentalWindTakeoff({...on,departureWind:{...on.departureWind,speed:5,gust:8}},profile,true);
+ assert.equal(five.status,"calculated");assert.equal(five.referenceHeadKt,0);assert.equal(five.deltaRollM,0);
+ assert.equal(R.experimentalWindTakeoff({...on,departureWind:{...on.departureWind,speed:11,gust:12}},profile,true).status,"unavailable");
+ assert.equal(R.experimentalWindTakeoff({...on,manual:true},profile,true).status,"unavailable");
+ assert.equal(R.experimentalWindTakeoff({...on,submitted:false},profile,true).status,"unavailable");
+ assert.equal(R.experimentalWindTakeoff({...on,departureWind:{...on.departureWind,variable:true}},profile,true).status,"unavailable");
+ assert.equal(R.experimentalWindTakeoff({...on,departureWind:null},profile,true).status,"unavailable");
+ const noWind={...profile,runwayTableJson:JSON.stringify(JSON.parse(profile.runwayTableJson).filter(r=>r.head===0))};
+ assert.match(R.experimentalWindTakeoff(on,noWind,true).reason,/keine Wind-Tabellenwerte/);
+});
+test("experimental tailwind uses adverse gust and only explicitly supported values; crosswind reference guards",()=>{
+ const t=template(),s=B.sessionForRoute(S.demo(),["A","B"],2500,{},"",1),i=input(s,t,"route"),c=E.calculate(i);
+ const d=R.currentTakeoffDraft({runwayId:"01",heading:10,surface:1,grassPct:20,safetyPct:25,manual:false,submitted:true,windExperiment:true,
+  departureWind:{from:190,speed:5,gust:8,variable:false}},c.mass.takeoff,i.context.planKey,120,{qnh:1013.25,oat:10});
+ assert.equal(R.experimentalWindTakeoff(d,profile,true).status,"unavailable");
+ const rows=JSON.parse(profile.runwayTableJson);
+ const tailRows=rows.filter(r=>r.head===0).map(r=>({...r,head:-10,roll:r.roll+50,total:r.total+50,source:"SYNTHETISCH"}));
+ const p={...profile,runwayTableJson:JSON.stringify([...rows,...tailRows])};
+ const tail=R.experimentalWindTakeoff(d,p,true);
+ assert.equal(tail.status,"calculated");assert.equal(tail.usedHeadKt,-8);assert.equal(tail.referenceHeadKt,-10);
+ assert.ok(tail.deltaRollM>0&&tail.deltaTotalM>0);
+ assert.equal(R.experimentalWindTakeoff({...d,departureWind:{...d.departureWind,gust:15}},p,true).status,"unavailable");
+ const cross={...d,departureWind:{from:100,speed:10,gust:12,variable:false}};
+ assert.equal(R.experimentalWindTakeoff(cross,p,true).status,"unavailable");
+ assert.equal(R.experimentalWindTakeoff(cross,{...p,runwayDefaults:{...p.runwayDefaults,crosswindKt:11}},true).status,"unavailable");
+ assert.equal(R.experimentalWindTakeoff(cross,{...p,runwayDefaults:{...p.runwayDefaults,crosswindKt:15}},true).status,"calculated");
+});

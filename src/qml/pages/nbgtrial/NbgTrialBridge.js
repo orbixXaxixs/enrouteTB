@@ -257,13 +257,21 @@ function runwayOptions(description, orientation) {
             var slope=line.match(/\b(?:slope|neigung)\s*[:=]?\s*([+-]?\d+(?:[.,]\d+)?)\s*%/i)
             // Signed direction-specific gradients only; pair rows are ambiguous.
             if(slope&&Math.abs(number(slope[1]))<=100)merge(current,"slope",number(slope[1]))
+            // Only explicitly direction-specific displaced landing thresholds.
+            // Never infer a threshold from LDA/TORA or from a shared pair row.
+            var threshold=line.match(/\b(?:DTHR|DISPLACED\s+(?:LANDING\s+)?THRESHOLD|VERSETZTE\s+(?:LANDE)?SCHWELLE)\s*[:=]?\s*(\d{1,5}(?:[.,]\d+)?)\s*m\b/i)
+            if(threshold)merge(current,"threshold",number(threshold[1]))
             for(var key of ["TORA","TODA","LDA","ASDA"]){
                 var match=line.match(new RegExp("\\b"+key+"\\s*[:=]?\\s*(\\d{1,5})\\s*m\\b","i"))
                 if(match&&Number(match[1])>0)merge(current,key.toLowerCase(),Number(match[1]))
             }
         }
     }
-    for(var row of rows)if(byId[reciprocal(row.id)])merge(row,"oppositeId",reciprocal(row.id))
+    for(var row of rows)if(byId[reciprocal(row.id)]){
+        var opposite=byId[reciprocal(row.id)]
+        merge(row,"oppositeId",opposite.id)
+        if(opposite.threshold!==undefined)merge(row,"oppositeThreshold",opposite.threshold)
+    }
     // ORI represents the preferred runway only. Use it when the dataset
     // identifies exactly one physical axis, never for a different runway.
     if(Number.isFinite(orientation)&&orientation>=0&&orientation<=360&&rows.length>0&&
@@ -335,8 +343,9 @@ function decodeMetar(raw){
     let from=null,speed=null,gust=null,variable=false
     if(wind){
         const factor=wind[4]==="MPS"?1.943844:wind[4]==="KMH"?1/1.852:1
-        from=wind[1]==="VRB"?null:Number(wind[1])%360
+        from=wind[1]==="VRB"||Number(wind[1])>360?null:Number(wind[1])%360
         speed=Number(wind[2])*factor;gust=wind[3]?Number(wind[3])*factor:speed
+        if(gust<speed)gust=null
         variable=wind[1]==="VRB"||tokens.some(t=>/^\d{3}V\d{3}$/.test(t))
         lines.push({label:"Wind",value:speed===0?"Windstill":(wind[1]==="VRB"?"wechselnd":wind[1]+"°")+" / "+Math.round(speed)+" kt"+(gust>speed?" · Böen "+Math.round(gust)+" kt":"")})
     }
@@ -366,7 +375,18 @@ function decodeMetar(raw){
     if(wx.length)lines.push({label:"Wetter",value:wx.join(", ")})
     return {lines:lines,from:from,speed:speed,gust:gust,variable:variable,oat:oat,qnh:qnh}
 }
-if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{rememberFlightInputs,restoreFlightInputs,restoreOverrides,decodeMetar})
+// Use the ground observation for the selected departure field, never the
+// enroute forecast. Retain the station and time as an explicit provenance.
+function takeoffWeather(row){
+    const w=Object.assign({},row||{})
+    if(w.metar){
+        const m=decodeMetar(w.metar)
+        w.departureWind={from:m.from,speed:m.speed,gust:m.gust,variable:m.variable,
+            station:w.station||"",time:w.time||"",exact:w.exact===true,distance:n(w.distance)}
+    }
+    return w
+}
+if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{rememberFlightInputs,restoreFlightInputs,restoreOverrides,decodeMetar,takeoffWeather})
 
 // V3 active draft: one local owner. Route keys identify ordered geometry; the
 // native wind/height session is used only for the initial migration.
@@ -435,7 +455,7 @@ function rememberRunway(raw,fieldKey,draft){
     const d=readLocal(raw),fields=d&&d.version===1&&Array.isArray(d.fields)?d.fields.filter(r=>r.key!==fieldKey).slice(0,29):[]
     const prev=runwayRecord(raw,fieldKey),rows=prev&&Array.isArray(prev.rows)?prev.rows.filter(r=>r.runwayId!==draft.runwayId).slice(0,35):[]
     const r={}
-    for(const k of ["runwayId","source","rollM","totalM","safetyPct","declaredSource","toraM","todaM","elevation","qnh","oat","surface","grassPct","manual","manualMassKg","manualQnh","manualOat","manualElevation","weatherStation","weatherTime","submitted","lengthM","widthM","heading","slope","oppositeId","restricted","autoRunwayFields"])
+    for(const k of ["runwayId","source","rollM","totalM","safetyPct","declaredSource","toraM","todaM","elevation","qnh","oat","surface","grassPct","manual","manualMassKg","manualQnh","manualOat","manualElevation","weatherStation","weatherTime","windExperiment","departureWind","thresholdM","oppositeThresholdM","submitted","lengthM","widthM","heading","slope","oppositeId","restricted","autoRunwayFields"])
         if(Object.prototype.hasOwnProperty.call(draft,k))r[k]=draft[k]
     rows.unshift(r);fields.unshift({key:fieldKey,selected:draft.runwayId,rows:rows})
     return JSON.stringify({version:1,fields:fields})

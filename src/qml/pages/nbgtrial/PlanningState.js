@@ -178,7 +178,14 @@ function runwayGraph(result){
     if(scale<=0)return null
     return {scale:scale,length:length,width:width,id:piste.id||result.runwayId||"",oppositeId:piste.oppositeId||"",
         surface:piste.surface,heading:piste.heading,slope:piste.slope,restricted:piste.restricted===true,
+        wind:piste.wind||null,thresholdM:finite(piste.thresholdM)?piste.thresholdM:null,oppositeThresholdM:finite(piste.oppositeThresholdM)?piste.oppositeThresholdM:null,
+        halfM:length===null?null:length/2,declaredOrigin:piste.declaredOrigin||"",declaredConflict:piste.declaredConflict===true,
         rows:rows.map(r=>Object.assign({},r,{needFraction:r.need===null?null:r.need/scale,availableFraction:r.available===null?null:r.available/scale,exceeds:r.available!==null&&r.need!==null&&r.need>r.available}))}
+}
+function runwayWindVector(w){
+    if(!w||!finite(w.relative)||!finite(w.speed)||w.speed<=0)return null
+    const a=w.relative*Math.PI/180
+    return {dx:-Math.cos(a),dy:-Math.sin(a)}
 }
 function barRatio(need, available) {
     return finite(need)&&need>=0&&finite(available)&&available>0 ? clamp(need/available,0,1) : null
@@ -194,7 +201,7 @@ function fuelBarParts(fuel) {
     return {trip,reserve,surplus:Math.max(0,1-trip-reserve),stock:clamp(a/scale,0,1),
         shortage:clamp((n-a)/scale,0,1)}
 }
-if(typeof module!=="undefined"&&module.exports)module.exports={demo,transition,finite,fmt,legHeight,displayWind,barRatio,fuelBarParts,profileWindow,profileZoom,runwayGraph}
+if(typeof module!=="undefined"&&module.exports)module.exports={demo,transition,finite,fmt,legHeight,displayWind,barRatio,fuelBarParts,profileWindow,profileZoom,runwayGraph,runwayWindVector}
 // Device-independent pixel-space hit test. Prioritize draggable interior
 // waypoints, then route segments; endpoints are deliberately protected.
 function hitTest(points,x,y,width,height,maxPx) {
