@@ -1,0 +1,59 @@
+name: NBG Build 46 Android runtime retest
+# Retest the exact x86_64 APK already compiled and host-tested by Build 46.
+# This diagnostic run cannot build, sign or publish an ARM APK.
+on:
+  push:
+    branches: [nbg-emulator-retest-build46]
+    paths:
+      - '.github/scripts/start_android_emulator.sh'
+      - '.github/workflows/android-nbg-emulator-retest-46.yml'
+      - '.github/scripts/android_emulator_smoke.py'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: nbg-emulator-retest-46
+  cancel-in-progress: true
+jobs:
+  runtime-smoke:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout test script
+        uses: actions/checkout@v7
+        with:
+          path: enroute
+      - name: Download internal APK
+        uses: actions/download-artifact@v4
+        with:
+          name: NBG-emulator-x86_64-INTERNAL-not-for-install
+          path: emulator-apk
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: 52551095016
+      - name: Start clean Android 16 emulator
+        shell: bash
+        run: |
+          bash enroute/.github/scripts/start_android_emulator.sh emulator-results
+      - name: Open real application and navigate flight planner
+        run: |
+          python3 enroute/.github/scripts/android_emulator_smoke.py \
+            --apk emulator-apk/Enroute-NBG-EMULATOR-x86_64.apk --out emulator-results
+      - name: Collect diagnostic evidence
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p emulator-results
+          if command -v adb >/dev/null && adb get-state 2>/dev/null | grep -q '^device$'; then
+            adb logcat -d -v brief > emulator-results/android-runtime.log 2>&1 || true
+            adb exec-out screencap -p > emulator-results/final-screen.png || rm -f emulator-results/final-screen.png
+            adb emu kill || true
+          fi
+      - name: Upload emulator screenshots and test results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: NBG-46-emulator-retest-evidence
+          path: emulator-results/
+          if-no-files-found: error
+          retention-days: 14

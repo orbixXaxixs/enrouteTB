@@ -174,34 +174,7 @@ jobs:
       - name: Start clean Android 16 emulator
         shell: bash
         run: |
-          set -euo pipefail
-          mkdir -p emulator-results
-          test -c /dev/kvm
-          sudo chmod 666 /dev/kvm
-          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "emulator" "system-images;android-36;google_apis;x86_64"
-          export PATH="$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/emulator:$PATH"
-          echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
-          echo "$ANDROID_SDK_ROOT/emulator" >> "$GITHUB_PATH"
-          test -x "$ANDROID_SDK_ROOT/platform-tools/adb"
-          adb version
-          adb start-server
-          "$ANDROID_SDK_ROOT/emulator/emulator" -accel-check
-          echo no | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager" create avd --force --name nbg_smoke --package "system-images;android-36;google_apis;x86_64"
-          nohup "$ANDROID_SDK_ROOT/emulator/emulator" -avd nbg_smoke -no-window -no-audio -no-snapshot -wipe-data \
-            -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none -accel on \
-            -memory 3072 -cores 2 > emulator-results/emulator-startup.log 2>&1 < /dev/null &
-          timeout 300 adb wait-for-device
-          for i in $(seq 1 120); do
-            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == "1" ]]; then break; fi
-            sleep 3
-          done
-          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
-          adb shell input keyevent 82
-          adb shell wm size 1080x1920
-          adb shell wm density 420
-          adb shell settings put global window_animation_scale 0
-          adb shell settings put global transition_animation_scale 0
-          adb shell settings put global animator_duration_scale 0
+          bash enroute/.github/scripts/start_android_emulator.sh emulator-results
       - name: Open real application and navigate flight planner
         run: |
           python3 enroute/.github/scripts/android_emulator_smoke.py \
