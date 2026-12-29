@@ -395,8 +395,8 @@ test('runway endpoint selection uses the requested stage, not delayed reactive t
     assert.doesNotMatch(page,/runwayOptions:page\.runwayOptions/);
     assert.ok(dialog.includes('stage=s;runwayOptions='));
     assert.doesNotMatch(dialog,/text:"Platzwetter aktualisieren"/); // Weather refresh lives in Briefing.
-    assert.ok(dialog.includes('root.draft.planKey!==root.input.context.planKey'));
-    assert.ok(dialog.includes('enabled:(root.synthetic||root.hasEndpoint)&&root.draft.planKey===root.input.context.planKey'));
+    assert.ok(dialog.includes('Reference.currentTakeoffDraft'));
+    assert.ok(dialog.includes('root.autoDraft.planKey===root.input.context.planKey'));
 });
 
 test('opt-in published maximum-mass grid uses unchanged conservative reference only within bounds',()=>{

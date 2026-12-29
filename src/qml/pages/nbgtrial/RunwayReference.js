@@ -179,3 +179,26 @@ function simpleTakeoffDraft(draft,profile){
         declaredReviewed:positive(d.toraM)!==null&&positive(d.todaM)!==null&&number(d.todaM)>=number(d.toraM)&&!!line(d.declaredSource)})
 }
 if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{fl95Distances,baselineForTakeoff,simpleTakeoffDraft})
+
+// Re-evaluate the saved inputs at the present takeoff mass, with a new table
+// lookup. Manually entered handbook distances must be checked again after a
+// mass change; never silently relabel them as applicable.
+function currentTakeoffDraft(saved,mass,key,elevation,weather){
+    if(!saved)return null
+    const w=weather||{},m=mass&&mass.massKg
+    return Object.assign({},saved,{massKg:finite(m)?m:null,planKey:key,
+        elevation:saved.manualElevation===true?saved.elevation:finite(elevation)?elevation:"",
+        qnh:saved.manualQnh===true?saved.qnh:finite(w.qnh)?w.qnh:"",
+        oat:saved.manualOat===true?saved.oat:finite(w.oat)?w.oat:"",
+        weatherStation:w.station||""})
+}
+function recalculateTakeoff(saved,input,result,elevation,weather){
+    if(!saved||saved.submitted!==true)return null
+    const m=stageMass(result,"takeoff"),d=currentTakeoffDraft(saved,m,input.context.planKey,elevation,weather)
+    if(!m||d.manual===true&&(!finite(d.manualMassKg)||Math.abs(m.massKg-d.manualMassKg)>0.01))return null
+    const calculated=simpleTakeoffDraft(d,input.profile)
+    if(!calculated)return null
+    const installed=install(input,input,result,"takeoff",calculated,true)
+    return installed.errors.length?null:installed.template.runways.takeoff
+}
+if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{currentTakeoffDraft,recalculateTakeoff})

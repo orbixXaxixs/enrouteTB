@@ -28,7 +28,8 @@ test("approved layout projects real suite results, not the static placeholders",
  const {s,t}=initial(),i=Trial.flightInput(s,t),r=Engine.calculate(i),v=Trial.project(s,r,i);
  assert.ok(r.route.flightMinutes>0);assert.equal(v.summary.distanceNM,r.route.distanceNM);
  assert.equal(v.summary.requiredL,r.fuel.requiredL);assert.equal(v.log.length,s.waypoints.length-1);
- assert.equal(v.fuel.details.length,7);assert.equal(v.phaseTrajectory.length,r.route.phases.length);
+ assert.equal(v.fuel.details.length,9);assert.equal(v.phaseTrajectory.length,r.route.phases.length);
+ assert.ok(Math.abs(v.fuel.details.filter(x=>["Steigen","Reiseflug","Sinken"].includes(x.label)).reduce((a,x)=>a+x.value,0)-r.route.flightFuelL)<1e-8);
  assert.equal(v.runway.takeoff.availableRollM,650);assert.equal(v.runway.takeoff.needRollM,null);
 });
 test("changed altitude/route recomputes and invalidates verified runway reference",()=>{

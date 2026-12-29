@@ -211,7 +211,8 @@ function rememberFlightInputs(raw,key,template){
     try{const x=JSON.parse(raw||"{}");if(x.version===1&&Array.isArray(x.records))records=x.records.filter(r=>r&&typeof r.key==="string"&&r.key!==key).slice(0,19)}catch(e){}
     const plan=template.plan
     records.unshift({key:key,loadsKg:copy(plan.loadsKg),fuelUsableL:copy(plan.fuelUsableL),
-        fuel:copy(plan.fuel),burnOrder:copy(plan.burnOrder),cruiseProfileId:plan.cruiseProfileId})
+        fuel:copy(plan.fuel),burnOrder:copy(plan.burnOrder),cruiseProfileId:plan.cruiseProfileId,
+        flightOverrides:copy(template.flightOverrides||{})})
     return JSON.stringify({version:1,records:records})
 }
 function restoreFlightInputs(template,raw,key){
@@ -233,6 +234,17 @@ function restoreFlightInputs(template,raw,key){
     if(record.fuel&&[null,"none","route"].includes(record.fuel.alternateMode))plan.fuel.alternateMode=record.fuel.alternateMode
     if(t.profile.cruiseProfiles.some(p=>p.id===record.cruiseProfileId))plan.cruiseProfileId=record.cruiseProfileId
     if(Array.isArray(record.burnOrder)&&record.burnOrder.every(id=>t.profile.tanks.some(tank=>tank.id===id))&&new Set(record.burnOrder).size===record.burnOrder.length)plan.burnOrder=record.burnOrder.slice()
+    const allowed={"profile.climb.speed.kt":[1,300],"profile.climb.rateFtMin":[1,3000],"profile.climb.fuelLph":[0,300],
+        "profile.descent.speed.kt":[1,300],"profile.descent.rateFtMin":[1,3000],"profile.descent.fuelLph":[0,300],
+        "profile.landingAllowanceL":[0,100],"profile.reserveFuelLph":[1,300],"plan.performanceOatC":[-80,60]}
+    t.flightOverrides={}
+    for(const k of Object.keys(allowed)){
+        const v=record.flightOverrides&&record.flightOverrides[k],range=allowed[k]
+        if(v!==null&&(n(v)===null||v<range[0]||v>range[1]))continue
+        const parts=k.split("."),last=parts.pop();let target=t
+        for(const part of parts)target=target[part]
+        if(target){target[last]=v;t.flightOverrides[k]=v}
+    }
     return t
 }
 // Compact, partial METAR presentation; preserve the complete original report
@@ -275,3 +287,81 @@ function decodeMetar(raw){
     return {lines:lines,from:from,speed:speed,gust:gust,variable:variable,oat:oat,qnh:qnh}
 }
 if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{rememberFlightInputs,restoreFlightInputs,decodeMetar})
+
+// V3 active draft: one local owner. Route keys identify ordered geometry; the
+// native wind/height session is used only for the initial migration.
+function readLocal(raw,max){
+    try{if(typeof raw!=="string"||!raw||raw.length>(max||262144))return null
+        const d=JSON.parse(raw);return d&&typeof d==="object"?d:null}catch(e){return null}
+}
+function pointsOf(key){
+    const p=readLocal(key)
+    return Array.isArray(p)&&p.length<=200?p.map(x=>JSON.stringify(Array.isArray(x)?x.slice(0,3):x)):[]
+}
+function explicitHeights(oldKey,newKey,common,overrides){
+    const old=pointsOf(oldKey),next=pointsOf(newKey),out={}
+    const h=i=>height((overrides||{})[String(i)])??height(common)
+    for(let i=0;i<next.length-1;i++){
+        let at=-1
+        // Preserve the same ordered pair, even when inserted earlier.
+        for(let j=0;j<old.length-1;j++)if(old[j]===next[i]&&old[j+1]===next[i+1]){at=j;break}
+        if(at<0){
+            // A split inherits the original leg's height on both sides.
+            const a=old.indexOf(next[i]),b=old.indexOf(next[i+1])
+            if(a>=0&&a<old.length-1&&b<0)at=a
+            else if(a<0&&b>0)at=b-1
+            // A merged leg uses the first constituent height; the route
+            // change is visible to the pilot and must be reviewed.
+            else if(a>=0&&b>a)at=a
+        }
+        const v=at>=0?h(at):height(common)
+        if(v!==null)out[String(i)]=v
+    }
+    return out
+}
+function activeDraft(routeKey,session,template,qnh,metars,aircraftKey){
+    return JSON.stringify({version:3,routeKey:routeKey,commonFt:height(session.altitudeFt),
+        legAltitudes:copy(session.legAltitudes),departureUtcSec:n(template.plan.departureUtcSec),
+        wind:copy(template.wind),qnh:n(qnh),metars:copy(metars||[]),aircraftKey:aircraftKey,
+        mode:template.route.mode,performanceOatC:n(template.plan.performanceOatC)})
+}
+function readActive(raw){
+    const d=readLocal(raw)
+    if(!d||d.version!==3||typeof d.routeKey!=="string"||!d.legAltitudes||!d.wind||
+        !["none","forecast","manual","stillAir"].includes(d.wind.mode))return null
+    return d
+}
+function preferredPhaseMode(profile){
+    if(profile.planningCurve)return "curve"
+    if(profile.nativeCurve)return "nativeCurve"
+    if(profile.climb&&profile.climb.rateFtMin>0&&profile.descent&&profile.descent.rateFtMin>0)return "phased"
+    const a=profile.phaseAllowance
+    return a&&n(a.climbMin)!==null&&n(a.descentMin)!==null&&n(a.descentFlow)!==null&&a.climbMin>=0&&a.descentMin>=0&&a.climbFlow>0&&a.descentFlow>=0?"allowances":"phased"
+}
+function mergeMetars(oldRows,newRows,refreshIndex){
+    return newRows.map(r=>{
+        const old=(oldRows||[]).find(x=>x.key===r.key)
+        return old&&old.metar&&(r.index!==refreshIndex||!r.metar)?Object.assign({},old,{index:r.index,name:r.name,role:r.role}):r
+    })
+}
+// Raw inputs are local and never operational approvals. Keep the selected
+// runway and each runway's own draft independently of the route revision.
+function runwayRecord(raw,fieldKey){
+    const d=readLocal(raw)
+    return d&&d.version===1&&Array.isArray(d.fields)?d.fields.find(r=>r.key===fieldKey)||null:null
+}
+function rememberRunway(raw,fieldKey,draft){
+    if(!fieldKey||!draft)return raw
+    const d=readLocal(raw),fields=d&&d.version===1&&Array.isArray(d.fields)?d.fields.filter(r=>r.key!==fieldKey).slice(0,29):[]
+    const prev=runwayRecord(raw,fieldKey),rows=prev&&Array.isArray(prev.rows)?prev.rows.filter(r=>r.runwayId!==draft.runwayId).slice(0,35):[]
+    const r={}
+    for(const k of ["runwayId","source","rollM","totalM","safetyPct","declaredSource","toraM","todaM","elevation","qnh","oat","surface","grassPct","manual","manualMassKg","manualQnh","manualOat","manualElevation","weatherStation","submitted"])
+        if(Object.prototype.hasOwnProperty.call(draft,k))r[k]=draft[k]
+    rows.unshift(r);fields.unshift({key:fieldKey,selected:draft.runwayId,rows:rows})
+    return JSON.stringify({version:1,fields:fields})
+}
+function runwayDraft(raw,fieldKey,id){
+    const r=runwayRecord(raw,fieldKey)
+    return r&&Array.isArray(r.rows)?r.rows.find(x=>x.runwayId===(id===undefined?r.selected:id))||null:null
+}
+if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{explicitHeights,activeDraft,readActive,preferredPhaseMode,mergeMetars,rememberRunway,runwayDraft})

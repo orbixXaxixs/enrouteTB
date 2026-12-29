@@ -40,10 +40,10 @@ Dialog {
             Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#52696a";text:(root.snapshot.selectedCruise&&root.snapshot.selectedCruise.speed&&Number.isFinite(root.snapshot.selectedCruise.speed.kt)?root.snapshot.selectedCruise.speed.kt+" kt TAS":"TAS fehlt")+" · "+(root.snapshot.selectedCruise&&Number.isFinite(root.snapshot.selectedCruise.fuelLph)?root.snapshot.selectedCruise.fuelLph+" l/h":"Verbrauch fehlt")}
             RowLayout{Layout.fillWidth:true;Label{Layout.fillWidth:true;text:"Abflug (lokal)"}
                 Button{text:root.snapshot.departureLocal||"Zeit wählen";onClicked:root.navigate({type:"departure.open"})}}
-            RowLayout{Layout.fillWidth:true;Label{Layout.fillWidth:true;text:"Reisehöhe (ft MSL)";wrapMode:Text.Wrap}
+            RowLayout{Layout.fillWidth:true;Label{Layout.fillWidth:true;text:"Höhenvorgabe für neue Schenkel (ft MSL)";wrapMode:Text.Wrap}
                 TextField{Layout.preferredWidth:108;text:Number.isFinite(root.snapshot.altitudeFt)?String(root.snapshot.altitudeFt):"";placeholderText:"—";inputMethodHints:Qt.ImhDigitsOnly
                     onEditingFinished:{const v=Number(text);if(text.trim()&&Number.isFinite(v)&&v>=500&&v<=15000)root.intent({type:"altitude.common",ft:v})}}}
-            Button{visible:root.snapshot.legAltitudes&&Object.keys(root.snapshot.legAltitudes).length>0;Layout.fillWidth:true;text:"Einzelhöhen zurücksetzen";onClicked:root.intent({type:"altitude.clearOverrides"})}
+            Button{visible:root.snapshot.legAltitudes&&Object.keys(root.snapshot.legAltitudes).length>0&&Number.isFinite(root.snapshot.altitudeFt);Layout.fillWidth:true;text:"Vorgabe auf alle Schenkel anwenden";onClicked:root.intent({type:"altitude.clearOverrides"})}
             RowLayout{Layout.fillWidth:true;Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:root.snapshot.windSummary||"Wind nicht bestätigt";font.pixelSize:12}
                 Button{text:"Wind";onClicked:root.navigate({type:"native.windEdit"})}}
             Label{text:"Beladung";font.bold:true}

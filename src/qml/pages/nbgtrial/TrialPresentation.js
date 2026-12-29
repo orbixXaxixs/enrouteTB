@@ -44,7 +44,8 @@ function project(s,r,input){
         afterLandingL:f.afterLandingL,phaseBreakdown:route.phaseBreakdown||null,
         details:[{label:"Rollen/Start",value:f.taxiL},...(route.phaseBreakdown?
             [{label:"Abflugpauschale",value:route.phaseBreakdown.departureL},{label:"Reiseflug",value:route.phaseBreakdown.cruiseL},{label:"Anflugpauschale",value:route.phaseBreakdown.arrivalL}]:
-            [{label:"Flugphasen",value:f.tripL},{label:"Landepauschale",value:f.landingAllowanceL}]),
+            (route.phases.length?["Steigen","Reise","Sinken"].map(name=>({label:name==="Reise"?"Reiseflug":name,value:sum(route.phases.filter(p=>p.name===name).map(p=>p.fuelL))})).concat([{label:"Landepauschale",value:f.landingAllowanceL}]):
+                [{label:"Flugphasen",value:f.tripL},{label:"Landepauschale",value:f.landingAllowanceL}])),
             {label:"Zuschlag",value:f.contingencyL},{label:"Ausweich",value:f.alternateL},{label:"Holding",value:f.holdingL},{label:"Endreserve",value:f.finalReserveL}]}
     x.mass={takeoffKg:m.takeoff?m.takeoff.massKg:null,landingKg:m.arrival?m.arrival.massKg:null,
         cgMm:m.takeoff&&m.takeoff.cgM!==null?m.takeoff.cgM*1000:null,

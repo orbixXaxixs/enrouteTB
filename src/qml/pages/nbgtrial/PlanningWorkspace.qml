@@ -14,6 +14,7 @@ Item {
     readonly property bool compact: width < 720
     property int section: 0
     property bool profileOpen: false
+    property bool fullMap: false
     property bool mapReloading: false
     property bool experimentalInputButton: false
     clip: true
@@ -26,7 +27,7 @@ Item {
     function showRunway(){selectSection(2);performanceBody.focusRunway()}
     Rectangle { anchors.fill: parent; color: theme.background }
     ColumnLayout {
-        anchors.fill: parent;spacing:0
+        anchors.fill: parent;spacing:0;visible:!root.fullMap
         // The native page already owns its header. Never show a demo/reset
         // header on failure to construct the snapshot.
         Rectangle {
@@ -48,7 +49,8 @@ Item {
                     Repeater {
                         model:[{k:"Strecke",v:State.fmt(root.snapshot.summary.distanceNM,1,"NM")},
                             {k:root.snapshot.summary.durationKind==="cruise-estimate"?"Reisezeit":"Flugzeit",v:State.fmt(root.snapshot.summary.minutes,0,"min")},
-                            {k:"Reisehöhe",v:State.fmt(root.snapshot.altitudeFt,0,"ft")},
+                            {k:"Höhe",v:root.snapshot.log.length&&root.snapshot.log.every(l=>Number.isFinite(l.altitudeFt))?
+                                (root.snapshot.log.every(l=>l.altitudeFt===root.snapshot.log[0].altitudeFt)?State.fmt(root.snapshot.log[0].altitudeFt,0,"ft"):"variabel"):State.fmt(root.snapshot.altitudeFt,0,"ft")},
                             {k:"Bedarf",v:State.fmt(root.snapshot.summary.requiredL,1,"l")}]
                         delegate:ColumnLayout{
                             required property var modelData
@@ -89,8 +91,8 @@ Item {
                         Layout.fillWidth:true;Layout.preferredHeight:root.compact?Math.max(225,Math.min(295,root.height*0.40)):340
                         clip:true
                         Loader {
-                            id:mapLoader;anchors.fill:parent
-                            active:!root.mapReloading;visible:active&&!root.profileOpen
+                            id:mapLoader;parent:root.fullMap?fullMapViewport:mapViewport;anchors.fill:parent
+                            active:!root.mapReloading;visible:active&&(root.fullMap||!root.profileOpen)
                             sourceComponent:root.mapComponent
                         }
                         Loader {
@@ -142,5 +144,9 @@ Item {
             Layout.fillWidth:true;implicitHeight:22;color:theme.amberBackground
             Label{anchors.fill:parent;anchors.leftMargin:8;text:"Planungsentwurf · keine Flugfreigabe";color:theme.amber;font.pixelSize:10;verticalAlignment:Text.AlignVCenter}
         }
+    }
+    Item {
+        id:fullMapViewport;anchors.fill:parent;visible:root.fullMap
+        // Same Loader/map instance and camera in both views.
     }
 }

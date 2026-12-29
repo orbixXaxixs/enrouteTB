@@ -106,13 +106,15 @@ test("native profile convention and legacy planning assumptions are reused witho
  assert.equal(r.mass.arrival,null);
  assert.equal(Profile.adapt(raw,{}).weight.emptyIncludesUnusable,false);
 });
-test("shared provider mutation paths do not write QVariantMap wrappers or overwrite state when the wind editor opens",()=>{
+test("NB48 uses native settings only for initial migration; no bidirectional callbacks or writes",()=>{
  const fs=require("node:fs"),path=require("node:path");
  const src=path.resolve(__dirname,"../../src");
  const page=fs.readFileSync(path.join(src,"qml/pages/nbgtrial/NbgTrialPage.qml"),"utf8");
  const editor=fs.readFileSync(path.join(src,"qml/pages/FlightRouteEditor.qml"),"utf8");
  const provider=fs.readFileSync(path.join(src,"weather/ForecastWindProvider.cpp"),"utf8");
- assert.match(page,/onPlanningSessionChanged\(\)/);
+ assert.doesNotMatch(page,/function onPlanningSessionChanged\(/);
+ assert.doesNotMatch(page,/ForecastWindProvider\.(setPlanningHeights|setPlanningLegAltitude|bindPlanningRoute|setPlanningCommonAltitude)\(/);
+ assert.match(page,/Bridge\.readActive\(draftSettings\.activeJson\)/);
  assert.match(page,/StackView\.onActivated:/);
  assert.match(page,/JSON\.parse\(ForecastWindProvider\.planningLegAltitudesJson\)/);
  assert.match(editor,/setPlanningLegAltitude\(windTab\.routeKey,index,value\)/);
