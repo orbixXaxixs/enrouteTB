@@ -45,7 +45,7 @@ def matching(tree, names, prefix=False, click=False):
     # A clickable parent is preferable. Qt virtual accessibility labels can
     # appear as non-clickable child nodes, whose center is still tappable.
     if click:
-        nodes.sort(key=lambda n:n.get("clickable")!="true")
+        nodes.sort(key=lambda n:(n.get("clickable")!="true",n.get("ocr_complete")=="false"))
     return nodes[0] if nodes else None
 
 def read_png_size(data):
@@ -53,7 +53,7 @@ def read_png_size(data):
         raise RuntimeError("screencap did not return a PNG")
     return struct.unpack(">II",data[16:24])
 
-def ocr_nodes(tsv, package):
+def ocr_nodes(tsv, package, y_offset=0):
     """Build bounds from the current pixels, not guessed coordinates.
     Each token span stays within one OCR line; low-confidence text is ignored.
     """
@@ -69,6 +69,7 @@ def ocr_nodes(tsv, package):
             continue
         if confidence < 65 or w <= 0 or h <= 0:
             continue
+        y+=y_offset
         key = tuple(row[k] for k in ("page_num", "block_num", "par_num", "line_num"))
         lines.setdefault(key, []).append((row["text"], x, y, x+w, y+h))
     tree = ET.Element("hierarchy", {"source": "screenshot-ocr"})
@@ -81,10 +82,50 @@ def ocr_nodes(tsv, package):
                     break
                 x1=min(a[1] for a in group); y1=min(a[2] for a in group)
                 x2=max(a[3] for a in group); y2=max(a[4] for a in group)
-                ET.SubElement(tree, "node", {"text":" ".join(a[0] for a in group),
+                # A word span inside a sentence is not an independent button.
+                left=i==0 or words[i][1]-words[i-1][3]>max(45,2*(words[i-1][4]-words[i-1][2]))
+                right=j==len(words) or words[j][1]-words[j-1][3]>max(45,2*(words[j-1][4]-words[j-1][2]))
+                ET.SubElement(tree, "node", {"ocr_complete":str(left and right).lower(), "text":" ".join(a[0] for a in group),
                     "bounds":f"[{x1},{y1}][{x2},{y2}]", "package":package,
                     "enabled":"true", "visible-to-user":"true", "source":"ocr"})
     return tree
+
+def footer_ocr(png, package, language="eng+deu"):
+    """Read the real footer pixels separately: sparse full-screen OCR can
+    omit isolated white-on-dark Material actions. Preserve absolute bounds."""
+    w,h=read_png_size(png)
+    y=int(h*.78)
+    crop=subprocess.run(["convert","png:-","-crop",f"{w}x{h-y}+0+{y}","+repage",
+                         "-channel","G","-separate","+channel","-auto-level","png:-"],
+                        input=png,capture_output=True,timeout=15,check=True).stdout
+    result=subprocess.run(["tesseract","stdin","stdout","-l",language,"--psm","6","tsv"],
+                          input=crop,capture_output=True,timeout=20,check=True)
+    return ocr_nodes(result.stdout.decode(errors="replace"),package,y_offset=y)
+
+def planner_tabs(tree,w,h):
+    """Count tabs in the actual navigation strip, not words inside prose."""
+    names=("Route","Briefing","Leistung","Navlog")
+    nodes={}
+    for name in names:
+        candidates=[]
+        for n in tree.iter("node"):
+            r=rect(n)
+            if (r and r[1]>=h*.75 and r[3]<=h and
+                normalize(name) in labels(n) and n.get("visible-to-user")!="false"
+                and n.get("ocr_complete")!="false"):
+                candidates.append(n)
+        # Native Qt can expose the same control and its nested label; remove
+        # contained rectangles, without hiding genuinely separate buttons.
+        unique={rect(n):n for n in candidates}
+        outer=[n for r,n in unique.items() if not any(r!=q and q[0]<=r[0] and q[1]<=r[1]
+                     and q[2]>=r[2] and q[3]>=r[3] for q in unique)]
+        if len(outer)!=1:
+            raise RuntimeError(f"Expected one {name} tab in navigation strip, got {len(outer)}")
+        nodes[name]=outer[0]
+    centers=[((rect(nodes[n])[0]+rect(nodes[n])[2])/2,(rect(nodes[n])[1]+rect(nodes[n])[3])/2) for n in names]
+    if any(a[0]>=b[0] for a,b in zip(centers,centers[1:])) or max(y for x,y in centers)-min(y for x,y in centers)>h*.04:
+        raise RuntimeError("Planner tabs must be aligned in Route/Briefing/Leistung/Navlog order")
+    return nodes
 
 class Smoke:
     def __init__(self, out):
@@ -166,6 +207,29 @@ class Smoke:
     def tap(self,names,prefix=False,timeout=35):
         tree=self.wait("/".join(names),lambda t:matching(t,names,prefix=prefix,click=True) is not None,timeout)
         self.tap_node(matching(tree,names,prefix=prefix,click=True))
+
+    def tap_footer(self,names):
+        selected=[]
+        def find(tree):
+            png=self.screen()
+            w,h=read_png_size(png)
+            candidates=footer_ocr(png,PACKAGE) if tree.get("source")=="screenshot-ocr" else tree
+            node=matching(candidates,names,click=True)
+            if node is None or rect(node)[1]<h*.75:
+                return False
+            selected[:]=[node]
+            return True
+        self.wait("footer "+" / ".join(names),find,timeout=45)
+        self.tap_node(selected[0])
+
+    def tap_tab(self,name):
+        selected=[]
+        def find(tree):
+            w,h=read_png_size(self.screen())
+            selected[:]=[planner_tabs(tree,w,h)[name]]
+            return True
+        self.wait("tab "+name,find,timeout=45)
+        self.tap_node(selected[0])
 
     def screen(self):
         return self.adb("exec-out","screencap","-p",binary=True,timeout=30)
@@ -292,11 +356,11 @@ class Smoke:
         self.tap(("Close","Schließen"))
         t=self.wait("return to planner",lambda t:self.exists(t,"Noch keine Route"))
         self.assert_tabs(t)
-        self.tap(("Briefing",))
+        self.tap_tab("Briefing")
         t=self.wait("briefing body",lambda t:self.exists(t,"Streckenbriefing") and self.exists(t,"Hinweise"))
         self.assert_tabs(t)
         self.save("04_briefing","portrait")
-        self.tap(("Leistung",))
+        self.tap_tab("Leistung")
         t=self.wait("start performance",lambda t:self.exists(t,"Startleistung") and
                     self.exists(t,"Startrollstrecke / TORA") and self.exists(t,"Startstrecke / TODA"))
         self.assert_tabs(t)
@@ -311,12 +375,12 @@ class Smoke:
         self.save("06b_fuel","portrait")
         self.scroll_to(("Masse & Schwerpunkt",))
         self.save("06c_mass_balance","portrait")
-        self.tap(("Navlog",))
+        self.tap_tab("Navlog")
         t=self.wait("navlog body",lambda t:self.exists(t,"Navigationslog · wahre Kurse") and
                     self.exists(t,"Planungsentwurf / PDF"))
         self.assert_tabs(t)
         self.save("07_navlog","portrait")
-        self.tap(("Leistung",))
+        self.tap_tab("Leistung")
         self.shell("settings","put","system","user_rotation","1")
         deadline=time.monotonic()+30
         while time.monotonic()<deadline:
@@ -337,7 +401,7 @@ class Smoke:
         w,h=read_png_size(self.screen())
         for node in tree.iter("node"):
             r=rect(node)
-            if r and r[0]<w and r[1]<h and r[2]>0 and r[3]>0 and normalize(label) in labels(node) and node.get("visible-to-user")!="false":
+            if r and r[0]<w and r[1]<h and r[2]>0 and r[3]>0 and normalize(label) in labels(node) and node.get("visible-to-user")!="false" and node.get("ocr_complete")!="false":
                 bounds.add(r)
         # Some Qt controls expose nested text at slightly different bounds.
         # Count only disjoint rectangles, never a containing parent + child.
@@ -346,8 +410,8 @@ class Smoke:
             raise RuntimeError(f"Expected one visible {label!r}, got {len(outer)} distinct bounds: {outer}")
 
     def assert_tabs(self,tree):
-        for label in ("Route","Briefing","Leistung","Navlog"):
-            self.assert_unique(tree,label)
+        w,h=read_png_size(self.screen())
+        planner_tabs(tree,w,h)
         for label in ("enroute NBG · Demo","Reset","Flugplanung konnte nicht berechnet werden. Bitte erneut öffnen."):
             if self.exists(tree,label):
                 raise RuntimeError("Unexpected planner UI: "+label)
@@ -411,7 +475,19 @@ def self_test():
     fake.tap_node=lambda node: tapped.append(rect(node))
     fake.tap(("Flugplanung",),timeout=0.1)
     assert tapped==[(10,20,60,40)], tapped
-    print("UI matcher, screenshot, OCR and wait/tap regression self-test passed")
+    tabs=ET.Element("hierarchy",{"source":"screenshot-ocr"})
+    for n,x in zip(("Route","Briefing","Leistung","Navlog"),(10,260,510,760)):
+        ET.SubElement(tabs,"node",{"text":n,"bounds":f"[{x},850][{x+90},890]","ocr_complete":"true"})
+    ET.SubElement(tabs,"node",{"text":"Route","bounds":"[20,200][100,235]","ocr_complete":"true"})
+    assert rect(planner_tabs(tabs,1000,1000)["Route"])==(10,850,100,890)
+    ET.SubElement(tabs,"node",{"text":"Route","bounds":"[150,850][240,890]","ocr_complete":"true"})
+    try:
+        planner_tabs(tabs,1000,1000)
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("duplicate actual tab was not detected")
+    print("UI matcher, screenshot, OCR, wait/tap and tab-region regression self-test passed")
 
 def main():
     parser=argparse.ArgumentParser()
