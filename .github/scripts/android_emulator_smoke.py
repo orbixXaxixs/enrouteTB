@@ -53,6 +53,39 @@ def read_png_size(data):
         raise RuntimeError("screencap did not return a PNG")
     return struct.unpack(">II",data[16:24])
 
+def ocr_nodes(tsv, package):
+    """Build bounds from the current pixels, not guessed coordinates.
+    Each token span stays within one OCR line; low-confidence text is ignored.
+    """
+    import csv
+    lines = {}
+    for row in csv.DictReader(tsv.splitlines(), delimiter="\t"):
+        if row.get("level") != "5" or not row.get("text", "").strip():
+            continue
+        try:
+            confidence = float(row["conf"])
+            x, y, w, h = (int(row[k]) for k in ("left", "top", "width", "height"))
+        except (ValueError, KeyError):
+            continue
+        if confidence < 65 or w <= 0 or h <= 0:
+            continue
+        key = tuple(row[k] for k in ("page_num", "block_num", "par_num", "line_num"))
+        lines.setdefault(key, []).append((row["text"], x, y, x+w, y+h))
+    tree = ET.Element("hierarchy", {"source": "screenshot-ocr"})
+    for words in lines.values():
+        for i in range(len(words)):
+            for j in range(i+1, min(len(words), i+9)+1):
+                group = words[i:j]
+                # Do not combine words across a large horizontal gap.
+                if any(b[1]-a[3] > max(45, 2*(a[4]-a[2])) for a,b in zip(group,group[1:])):
+                    break
+                x1=min(a[1] for a in group); y1=min(a[2] for a in group)
+                x2=max(a[3] for a in group); y2=max(a[4] for a in group)
+                ET.SubElement(tree, "node", {"text":" ".join(a[0] for a in group),
+                    "bounds":f"[{x1},{y1}][{x2},{y2}]", "package":package,
+                    "enabled":"true", "visible-to-user":"true", "source":"ocr"})
+    return tree
+
 class Smoke:
     def __init__(self, out):
         self.out=Path(out)
@@ -60,6 +93,7 @@ class Smoke:
         self.results=[]
         self.last_tree=None
         self.last_xml=b""
+        self.ocr_fallback=False
 
     def adb(self,*args, timeout=30, check=True, binary=False):
         result=subprocess.run(["adb",*args],capture_output=True,timeout=timeout)
@@ -86,6 +120,23 @@ class Smoke:
             raise RuntimeError("Android accessibility dump not available")
         xml=xml[start:]
         tree=ET.fromstring(xml)
+        nodes=list(tree.iter("node"))
+        app_present=any(n.get("package")==PACKAGE for n in nodes)
+        app_labels=any(n.get("package")==PACKAGE and any(labels(n)) and rect(n) for n in nodes)
+        other_labels=any(n.get("package")!=PACKAGE and any(labels(n)) and rect(n) for n in nodes)
+        if app_present and not app_labels and not other_labels:
+            # Qt Android can expose only a SurfaceView even with accessibility enabled.
+            # Read the actual screenshot; never mark an absent control as passed.
+            # Preserve contrast for Material's pink action buttons by using
+            # the green channel; pixel positions remain unchanged.
+            png=subprocess.run(["convert","png:-","-channel","G","-separate","+channel",
+                                "-auto-level","png:-"],input=self.screen(),capture_output=True,
+                               timeout=15,check=True).stdout
+            result=subprocess.run(["tesseract","stdin","stdout","-l","eng+deu","--psm","11","tsv"],
+                                  input=png,capture_output=True,timeout=20,check=True)
+            tree=ocr_nodes(result.stdout.decode(errors="replace"),PACKAGE)
+            xml=ET.tostring(tree,encoding="utf-8")
+            self.ocr_fallback=True
         self.last_tree=tree
         self.last_xml=xml
         return tree
@@ -161,6 +212,16 @@ class Smoke:
             # opening may use a coordinate fallback; tests must still locate
             # the real Flugplanung entry and visible page controls afterwards.
             w,h=read_png_size(self.screen())
+            # Do not tap behind an unrecognized first-run dialog. The map
+            # drawer fallback is permitted only on a visible map screen.
+            if t.get("source")=="screenshot-ocr" and self.exists(t,"Welcome!","Privacy","Download Maps","Willkommen!","Datenschutz","Karten herunterladen"):
+                time.sleep(1)
+                continue
+            if t.get("source")=="screenshot-ocr" and not (
+                self.exists(t,"Live-Hinweise",prefix=True) or self.exists(t,"No aviation map",prefix=True)
+                or self.exists(t,"Keine Luftfahrtkarte",prefix=True)):
+                time.sleep(1)
+                continue
             if attempt%2==0:
                 self.shell("input","tap",str(int(w*.065)),str(int(h*.16)))
             else:
@@ -280,6 +341,7 @@ class Smoke:
         (self.out/"test-result.json").write_text(json.dumps({
             "status":"passed" if passed else "failed",
             "checks":self.results,
+            "screenshot_ocr_used":self.ocr_fallback,
             "error":error,
             "scope":"Clean x86_64 test APK; empty planner navigation; no actual flight, private profile, PDF-save or ARM64 runtime test"
         },indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
@@ -312,7 +374,11 @@ def self_test():
         pass
     else:
         raise AssertionError("Invalid screenshot accepted")
-    print("UI matcher and screenshot self-test passed")
+    tsv="level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"+"5\t1\t1\t1\t1\t1\t10\t20\t50\t20\t95\tFlugplanung\n"+"5\t1\t2\t1\t1\t1\t60\t20\t50\t20\t20\tAccept\n"
+    ocr=ocr_nodes(tsv,PACKAGE)
+    assert matching(ocr,("Flugplanung",),click=True) is not None
+    assert matching(ocr,("Accept",)) is None
+    print("UI matcher, screenshot and OCR self-test passed")
 
 def main():
     parser=argparse.ArgumentParser()

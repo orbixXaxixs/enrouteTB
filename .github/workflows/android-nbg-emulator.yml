@@ -9,6 +9,7 @@ on:
       - 'tests/**'
       - 'CMakeLists.txt'
       - '.github/qt-version'
+      - '.github/install_qtlocation.py'
       - '.github/scripts/android_emulator_smoke.py'
       - '.github/scripts/start_android_emulator.sh'
       - '.github/workflows/android-nbg-emulator.yml'
