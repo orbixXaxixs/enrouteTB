@@ -72,3 +72,16 @@ test("Luftraumbänder are contiguous only while data exists",()=>{
  assert.ok(Math.abs(regions[0].parts[0].hi-10000)<1);
  assert.equal(ctx.airspaceRegions([sample(0,[a]),sample(1,[a])],NaN).length,0);
 });
+
+test("fuel diagram represents consumption, reserve, surplus and shortage without inventing unknown values",()=>{
+ const parts=(a,t,r,n=t+r)=>S.fuelBarParts({availableL:a,tripL:t,reserveL:r,requiredL:n});
+ const ok=parts(50,15,10);assert.equal(ok.trip,0.3);assert.equal(ok.reserve,0.2);assert.ok(Math.abs(ok.surplus-0.5)<1e-9);assert.equal(ok.shortage,0);
+ const short=parts(20,15,10);
+ assert.equal(short.trip,0.6);assert.equal(short.reserve,0.4);assert.equal(short.stock,0.8);assert.equal(short.shortage,0.2);
+ assert.equal(parts(0,15,10).shortage,1);
+ assert.equal(parts(25,15,10).shortage,0);
+ assert.equal(parts(null,15,10),null);
+ assert.equal(parts(50,null,10),null);
+ assert.equal(parts(50,15,10,26),null);
+ assert.equal(parts(0,0,0),null);
+});

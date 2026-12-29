@@ -49,13 +49,34 @@ ScrollView {
             ColumnLayout {
                 id:fuel;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:10;spacing:6
                 Label{Layout.fillWidth:true;text:"Kraftstoff";font.bold:true;font.pixelSize:18;color:theme.ink}
+                Rectangle {
+                    id:fuelBar;objectName:"plannerFuelBar"
+                    readonly property var parts:State.fuelBarParts(root.snapshot.fuel)
+                    visible:parts!==null
+                    Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:18
+                    color:theme.border;radius:4;clip:true
+                    Accessible.name:"Kraftstoffdiagramm: Verbrauch, Reserve / Ausweich und Überschuss. Fehlmenge rot markiert."
+                    Row {
+                        anchors.fill:parent;spacing:0
+                        Rectangle{objectName:"plannerFuelTrip";height:parent.height;width:parent.width*(fuelBar.parts?fuelBar.parts.trip:0);color:theme.action}
+                        Rectangle{objectName:"plannerFuelReserve";height:parent.height;width:parent.width*(fuelBar.parts?fuelBar.parts.reserve:0);color:"#d4a84e"}
+                    }
+                    Rectangle {
+                        objectName:"plannerFuelShortage"
+                        visible:fuelBar.parts!==null&&fuelBar.parts.shortage>0
+                        x:parent.width*(fuelBar.parts?fuelBar.parts.stock:0)
+                        width:parent.width*(fuelBar.parts?fuelBar.parts.shortage:0)
+                        height:parent.height;color:"#66bd5549";border.color:"#ad463b";border.width:2
+                    }
+                }
                 Label{Layout.fillWidth:true;text:"Vorrat minus Gesamtbedarf";color:theme.muted;font.pixelSize:12}
                 Label{Layout.fillWidth:true;text:State.fmt(root.snapshot.fuel.marginL,1,"l");font.pixelSize:26;font.bold:true;color:State.finite(root.snapshot.fuel.marginL)&&root.snapshot.fuel.marginL<0?"#ad463b":theme.action}
                 Repeater{
-                    model:[{k:"Vorrat",v:root.snapshot.fuel.availableL},{k:"Verbrauch",v:root.snapshot.fuel.tripL},{k:"Reserve / Ausweich",v:root.snapshot.fuel.reserveL},{k:"Gesamtbedarf",v:root.snapshot.fuel.requiredL}]
+                    model:[{k:"Vorrat",v:root.snapshot.fuel.availableL},{k:"Verbrauch",v:root.snapshot.fuel.tripL,swatch:theme.action},{k:"Reserve / Ausweich",v:root.snapshot.fuel.reserveL,swatch:"#d4a84e"},{k:"Gesamtbedarf",v:root.snapshot.fuel.requiredL}]
                     delegate:RowLayout{
                         required property var modelData
                         Layout.fillWidth:true;Layout.minimumWidth:0
+                        Rectangle{visible:fuelBar.visible&&!!modelData.swatch;Layout.preferredWidth:9;Layout.preferredHeight:9;radius:2;color:modelData.swatch||"transparent"}
                         Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:modelData.k;color:theme.muted;font.pixelSize:13}
                         Label{text:State.fmt(modelData.v,1,"l");font.bold:true;color:theme.ink;font.pixelSize:14}
                     }

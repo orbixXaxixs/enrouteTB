@@ -22,6 +22,10 @@ Item {
             verify(!fixture.view.isSynthetic);verify(!fixture.view.presentationError)
             verify(fixture.view.summary.distanceNM===null)
             shot("qt-empty-route")
+            fixture.workspace.selectSection(2)
+            const missingBar=findChild(fixture.workspace,"plannerFuelBar");verify(!!missingBar)
+            tryVerify(()=>!missingBar.visible)
+            fixture.workspace.selectSection(0)
         }
         function test_feedback_profile_and_start() {
             fixture.populated=true;fixture.editedLegs={};fixture.width=360;fixture.height=740
@@ -62,6 +66,14 @@ Item {
             one("METAR-Rohtext anzeigen");shot("qt-feedback-weather")
             fixture.workspace.selectSection(2);one("Startleistung");one("425 m / 900 m");one("550 m / 950 m");one("Pistendaten ergänzen");shot("qt-populated-start")
             const perf=findChild(fixture.workspace,"plannerPerformanceScroll");verify(perf!==null)
+            const bar=findChild(fixture.workspace,"plannerFuelBar")
+            const trip=findChild(fixture.workspace,"plannerFuelTrip"),reserve=findChild(fixture.workspace,"plannerFuelReserve")
+            verify(!!bar&&!!trip&&!!reserve)
+            tryVerify(()=>bar.visible&&bar.width>0&&trip.width>0&&reserve.width>0)
+            fuzzyCompare(trip.width/bar.width,fixture.view.fuel.tripL/fixture.view.fuel.availableL,0.001)
+            fuzzyCompare(reserve.width/bar.width,fixture.view.fuel.reserveL/fixture.view.fuel.availableL,0.001)
+            fuzzyCompare(reserve.x,trip.width,0.01)
+            verify(!findChild(fixture.workspace,"plannerFuelShortage").visible)
             perf.contentItem.contentY=Math.min(perf.contentHeight-perf.availableHeight,300);wait(150);one("Kraftstoff");one("24,1 l");shot("qt-populated-fuel")
             fixture.workspace.selectSection(3);one("Navigationslog · wahre Kurse");one("Planungsentwurf / PDF");shot("qt-populated-navlog")
             fixture.width=900;fixture.height=540;fixture.workspace.selectSection(2);perf.contentItem.contentY=0

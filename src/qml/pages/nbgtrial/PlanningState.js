@@ -155,7 +155,18 @@ function displayWind(w) {
 function barRatio(need, available) {
     return finite(need)&&need>=0&&finite(available)&&available>0 ? clamp(need/available,0,1) : null
 }
-if(typeof module!=="undefined"&&module.exports)module.exports={demo,transition,finite,fmt,legHeight,displayWind,barRatio}
+// Only render measured/planned values when the fuel balance is complete.
+function fuelBarParts(fuel) {
+    if(!fuel)return null
+    const a=fuel.availableL,t=fuel.tripL,r=fuel.reserveL,n=fuel.requiredL
+    if(![a,t,r,n].every(v=>finite(v)&&v>=0))return null
+    const scale=Math.max(a,n)
+    if(scale<=0||Math.abs(t+r-n)>1e-6*Math.max(1,n))return null
+    const trip=clamp(t/scale,0,1),reserve=clamp(r/scale,0,1-trip)
+    return {trip,reserve,surplus:Math.max(0,1-trip-reserve),stock:clamp(a/scale,0,1),
+        shortage:clamp((n-a)/scale,0,1)}
+}
+if(typeof module!=="undefined"&&module.exports)module.exports={demo,transition,finite,fmt,legHeight,displayWind,barRatio,fuelBarParts}
 // Device-independent pixel-space hit test. Prioritize draggable interior
 // waypoints, then route segments; endpoints are deliberately protected.
 function hitTest(points,x,y,width,height,maxPx) {
