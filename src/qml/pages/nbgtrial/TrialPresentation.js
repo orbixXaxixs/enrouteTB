@@ -80,14 +80,18 @@ function project(s,r,input){
         }
         const primary={"profile":"Flugzeugprofil abgleichen","route":"Flugphasen oder Wind prüfen","fuel":"Kraftstoffplanung ergänzen","mass":"Beladung / Schwerpunkt prüfen","runway":"Pistenleistung ergänzen","alternate":"Ausweichroute ergänzen"}
         const seen={}
-        x.issues=x.issues.flatMap(issue=>{
+        // QML's ECMAScript engine does not expose every V8 Array method.
+        // Use the common subset, including when opening a real (not demo) plan.
+        const grouped=[]
+        for(const issue of x.issues){
             const k=issue.id.startsWith("calc-")&&issue.severity!=="warning"?issue.category:null
-            if(!k)return [issue]
-            if(seen[k])return []
+            if(!k){grouped.push(issue);continue}
+            if(seen[k])continue
             seen[k]=true
-            return [Object.assign({},issue,{category:primary[k]||k,text:primary[k]||issue.text,
-                detail:Array.from(new Set(groups[k].map(i=>i.text))).join("\n")})]
-        })
+            grouped.push(Object.assign({},issue,{category:primary[k]||k,text:primary[k]||issue.text,
+                detail:Array.from(new Set(groups[k].map(i=>i.text))).join("\n")}))
+        }
+        x.issues=grouped
     }
     x.message=route.durationKind==="allowance-estimate"?"Flugzeit inkl. Profil-Pauschalen; kein berechneter Vertikalpfad":route.durationKind==="phased-estimate"?(x.isSynthetic?"Neue Modellrechnung · synthetische Daten · kein operatives Ergebnis":"Neue Modellrechnung · ungeprüfter Test · keine Freigabe"):
         route.durationKind==="cruise-estimate"?"Nur Reisezeit-Schätzung · vollständige Flugphasen offen":"Teilberechnungen · Eingaben fehlen"

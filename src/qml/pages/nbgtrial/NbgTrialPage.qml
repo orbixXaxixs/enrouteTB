@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Local candidate for placement in src/qml/pages/nbgtrial/. Not run on Qt.
+// Native planner; the shared workspace never falls back to synthetic content.
 import QtCore
 import QtQml
 import QtQml.Models
@@ -111,6 +111,7 @@ Page {
     readonly property var calculationInput: Bridge.flightInput(session,template,route,routeIdentity,wx.wind,wx.key,nowEpoch,profileQnh)
     readonly property var calculation: Engine.calculate(calculationInput)
     readonly property var viewSnapshot: {
+        try {
         const view=Trial.project(session,calculation,calculationInput)
         if(wx.reason){view.windSummary=wx.reason;view.briefing.weather=wx.reason}
         view.routeKey=nativeWaypointKey
@@ -135,6 +136,10 @@ Page {
         view.notice=notice
         view.hasSavedDraft=hasDraft
         return view
+        } catch(e) {
+            console.error("NBG_PLANNER_SNAPSHOT: "+e)
+            return State.unavailableNative(nativeNames||[],nativeProfile?nativeProfile.name:"")
+        }
     }
     Timer{interval:30000;running:page.visible&&page.initialized;repeat:true;onTriggered:page.nowEpoch=Date.now()/1000}
 
@@ -245,6 +250,7 @@ Page {
         notice="Lokaler Entwurf geladen; Anwendbarkeit und aktuelle Wetter-/Pistenbedingungen prüfen."
     }
     function savePdf(){
+        if(viewSnapshot.presentationError){notice="PDF nicht verfügbar: Planungsberechnung fehlgeschlagen.";return}
         const t=Trial.reportText(viewSnapshot,new Date().toISOString())
         const bytes=pdfReport.render(t)
         if(bytes.byteLength===0||bytes.length===0){notice="PDF konnte nicht erzeugt werden.";return}
@@ -468,7 +474,6 @@ Page {
         }
         if(action.type==="runway.open"){openRunwayReference(action.stage);return}
         if(action.type==="runway.apply"){template=Reference.install(template,calculationInput,calculation,action.stage,action.draft,true).template;return}
-        if(action.type==="demo.reset"){initFromNative(true);return}
         if(["altitude.common","altitude.leg","altitude.clearOverrides","route.selectLeg","runway.stage","briefing.select"].includes(action.type)){
             if(action.type.indexOf("altitude.")===0)adoptSharedSession()
             const prev=session
@@ -497,8 +502,7 @@ Page {
                     id:planMenu
                     MenuItem{text:"Entwurf speichern";onTriggered:page.saveDraft()}
                     MenuItem{text:"Entwurf laden";enabled:page.viewSnapshot.hasSavedDraft;onTriggered:loadDraftDialog.open()}
-                    MenuItem{text:"Route verwalten";onTriggered:page.dispatch({type:"native.routeEdit"})}
-                    MenuItem{text:"Kartenansicht";onTriggered:Global.stackView.pop(null)}
+                    MenuItem{text:"Routen öffnen / speichern";onTriggered:page.dispatch({type:"native.routeEdit"})}
                 }
             }
         }
@@ -676,7 +680,6 @@ Page {
                 }
                 Row{
                     anchors.left:parent.left;anchors.top:parent.top;anchors.margins:4;spacing:4
-                    Button{text:"Wegpunkt suchen";font.pixelSize:11;onClicked:page.dispatch({type:"route.search"})}
                     ToolButton{
                         icon.source:"/icons/material/ic_layers.svg";Accessible.name:"Kartenebenen";onClicked:layerMenu.open()
                         Menu{
@@ -704,10 +707,9 @@ Page {
                 Row{
                     anchors.left:parent.left;anchors.bottom:parent.bottom;anchors.margins:4;spacing:3
                     Button{
-                        text:mapPane.editMode?"Bearbeiten beenden":"Route bearbeiten";font.pixelSize:11;checkable:true;checked:mapPane.editMode
+                        text:mapPane.editMode?"Ziehen beenden":"Route ziehen";font.pixelSize:11;checkable:true;checked:mapPane.editMode
                         onClicked:mapPane.editMode=!mapPane.editMode
                     }
-                    Button{visible:page.viewSnapshot.canUndo;text:"↶";Accessible.name:"Letzte Routeänderung rückgängig";onClicked:page.undoRoute()}
                 }
                 Label{
                     visible:mapPane.editMode;anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.bottomMargin:48
@@ -810,7 +812,8 @@ Page {
         }
     }
     TrialInputDialog{
-        id:inputDialog;template:page.template
+        id:inputDialog;template:page.template;snapshot:page.viewSnapshot
+        onIntent:action=>page.dispatch(action)
         onEdit:function(path,value){page.dispatch({type:"input.set",path:path,value:value})}
     }
     TrialRunwayDialog{

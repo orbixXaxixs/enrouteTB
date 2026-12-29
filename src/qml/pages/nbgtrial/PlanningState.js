@@ -177,3 +177,18 @@ function hitTest(points,x,y,width,height,maxPx) {
     return best
 }
 if(typeof module!=="undefined"&&module.exports)module.exports.hitTest=hitTest
+
+// Complete safe native shape when any projection binding fails. No demo
+// scenario, invented distances or stale values may leak to production UI.
+function unavailableNative(names,aircraft){
+    const s={waypoints:(names||[]).map((name,i)=>({name:name,id:"point-"+i})),aircraft:aircraft||"Flugzeug wählen",
+        isSynthetic:false,readOnlyRoute:true,presentationError:true,altitudeFt:null,legAltitudes:{},selectedLeg:-1,
+        summary:{distanceNM:null,minutes:null,requiredL:null},cruiseProfiles:[],selectedCruise:null,log:[],
+        fuel:{availableL:null,requiredL:null,marginL:null,tripL:null,reserveL:null,details:[]},
+        mass:{takeoffKg:null,landingKg:null,cgMm:null,landingCgMm:null,shape:[],trajectory:[],status:"unknown"},
+        runway:{takeoff:{needRollM:null,needTotalM:null,availableRollM:null,availableTotalM:null,reasons:[]}},
+        issues:[],briefingLocations:[],briefing:{weather:"Nicht verfügbar",notam:"Nicht verfügbar",airfields:"Nicht verfügbar",terrain:"Nicht verfügbar"},
+        legDistances:[],phaseTrajectory:[],windDetail:"",windSummary:"Nicht verfügbar",departureLocal:"",canUndo:false}
+    return s
+}
+if(typeof module!=="undefined"&&module.exports)module.exports.unavailableNative=unavailableNative

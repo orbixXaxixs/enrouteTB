@@ -210,7 +210,8 @@ test('piste entry reuses the active new planner and focuses its runway card',()=
     assert.match(planner,/function showRunwayTab\(\)\{workspace\.showRunway\(\)\}/);
     assert.match(workspace,/function showRunway\(\)\{selectSection\(2\);performanceBody\.focusRunway\(\)\}/);
     assert.match(performance,/function focusRunway\(\)/);
-    assert.match(performance,/f\.contentY=.*runwayCard\.y/);
+    assert.match(performance,/contentItem\.contentY=0/);
+    assert.ok(performance.indexOf("id:runwayCard")<performance.indexOf("id:fuel"));
 });
 
 test('remember only explicit defaults, never current weather or approval',()=>{
@@ -276,17 +277,21 @@ test('new four-section planner preserves the required workflows without a legacy
     assert.doesNotMatch(entry,/openSection|ScrollView|FlightPlanning\.js/);
     for(const name of ['RoutePanel','BriefingPanel','PerformancePanel','NavigationLog','mapComponent','profileComponent'])
         assert.ok(workspace.includes(name),name);
-    assert.ok(workspace.includes('model:4'));
-    for(const action of ['aircraft.select','departure.open','altitude.common','native.windEdit'])
-        assert.ok(route.includes(action),action);
-    assert.ok(page.includes("route.search"));assert.ok(workspace.includes("Streckenprofil anzeigen"));
+    assert.ok(workspace.includes('model:["Route","Briefing","Leistung","Navlog"]'));
+    const inputs=read('nbgtrial/TrialInputDialog.qml');
+    for(const action of ['aircraft.select','departure.open','altitude.common','native.windEdit']){
+        assert.ok(inputs.includes(action),action);
+        assert.ok(!route.includes(action),"duplicate input: "+action);
+    }
+    assert.ok(page.includes("route.search"));assert.ok(workspace.includes("Streckenprofil"));
+    assert.doesNotMatch(workspace,/Demo|Reset|sheetFraction|detailsOpen/);
     assert.doesNotMatch(route,/route.search|profile.show|type:"input.open"/);
     for(const name of ['FlightMap','terrainElevationAMSL','airspacesAtPosition','forecastForPlan','savePdf','saveDraft','restoreDraft'])
         assert.ok(page.includes(name),name);
     assert.ok(profile.includes('altitude.leg'));
     for(const name of ['briefing.weatherFetch','briefing.notam','briefing.field','briefing.select'])
         assert.ok(brief.includes(name),name);
-    for(const name of ['Kraftstoff','Masse & Schwerpunkt','Start & Landung','runway.open'])
+    for(const name of ['Kraftstoff','Masse & Schwerpunkt','Startleistung','runway.open'])
         assert.ok(performance.includes(name),name);
     assert.ok(navlog.includes('pdf.save'));assert.doesNotMatch(performance,/pdf.save|draft.save|type:"input.open"/);
     assert.ok(page.includes('property string rememberedJson'));
@@ -389,7 +394,7 @@ test('runway endpoint selection uses the requested stage, not delayed reactive t
     assert.ok(page.includes('WeatherDataProvider.requestPlanningWeather(wp)'));
     assert.doesNotMatch(page,/runwayOptions:page\.runwayOptions/);
     assert.ok(dialog.includes('stage=s;runwayOptions='));
-    assert.ok(dialog.includes('root.requestWeather(root.stage)'));
+    assert.doesNotMatch(dialog,/text:"Platzwetter aktualisieren"/); // Weather refresh lives in Briefing.
     assert.ok(dialog.includes('root.draft.planKey!==root.input.context.planKey'));
     assert.ok(dialog.includes('enabled:(root.synthetic||root.hasEndpoint)&&root.draft.planKey===root.input.context.planKey'));
 });

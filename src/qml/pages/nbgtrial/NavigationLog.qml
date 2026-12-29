@@ -6,11 +6,12 @@ ScrollView {
     id:root
     required property var snapshot
     signal intent(var action)
-    clip:true;contentWidth:availableWidth
+    clip:true;contentWidth:availableWidth;contentHeight:logBody.implicitHeight
+    ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
     Theme{id:theme}
     function utc(t){return State.finite(t)?new Date(t*1000).toISOString().slice(11,16):"—"}
     ColumnLayout {
-        width:root.availableWidth;spacing:6
+        id:logBody;width:root.availableWidth;spacing:6
         Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:"Navigationslog · wahre Kurse";font.bold:true;font.pixelSize:18;color:theme.ink}
         Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:"TC = wahrer Kurs · TH = wahrer Steuerkurs der Reisephase · ETA UTC";color:theme.amber;font.pixelSize:12}
         RowLayout{
@@ -80,7 +81,7 @@ ScrollView {
                 }
             }
         }
-        Button{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Planungsentwurf / PDF";onClicked:root.intent({type:"pdf.save"})}
+        Button{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Planungsentwurf / PDF";enabled:!root.snapshot.presentationError&&root.snapshot.log.length>0;onClicked:root.intent({type:"pdf.save"})}
         Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;visible:root.snapshot.log.length===0;text:"Kein aktuelles Navigationslog. Eingaben oder Route prüfen.";color:theme.amber}
     }
 }

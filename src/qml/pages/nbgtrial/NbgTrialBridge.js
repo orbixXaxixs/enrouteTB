@@ -12,7 +12,7 @@ function blankTemplate(profile,oldPlan,departureEpoch,depFt,destFt){
     const fuel={tank1:p(old.fuel1)}
     if(profile.tanks.some(t=>t.id==="tank2"))fuel.tank2=p(old.fuel2)
     return {demoOnly:false,profile:copy(profile),
-        route:{mode:profile.nativeCurve?"nativeCurve":profile.phaseAllowance&&n(profile.phaseAllowance.climbMin)!==null&&n(profile.phaseAllowance.descentMin)!==null&&profile.phaseAllowance.climbMin>=0&&profile.phaseAllowance.descentMin>=0&&profile.phaseAllowance.climbFlow>0&&n(profile.phaseAllowance.descentFlow)!==null&&profile.phaseAllowance.descentFlow>=0?"allowances":"phased",departureElevationFtMSL:n(depFt),arrivalElevationFtMSL:n(destFt),legs:[]},
+        route:{mode:profile.phaseAllowance&&n(profile.phaseAllowance.climbMin)!==null&&n(profile.phaseAllowance.descentMin)!==null&&profile.phaseAllowance.climbMin>=0&&profile.phaseAllowance.descentMin>=0&&profile.phaseAllowance.climbFlow>0&&n(profile.phaseAllowance.descentFlow)!==null&&profile.phaseAllowance.descentFlow>=0?"allowances":profile.nativeCurve?"nativeCurve":profile.planningCurve?"curve":"phased",departureElevationFtMSL:n(depFt),arrivalElevationFtMSL:n(destFt),legs:[]},
         context:{runwayReferenceSchema:2},runways:{takeoff:{},landing:{},alternate:{}},
         wind:{mode:"none",explicit:false,manual:{fromDeg:null,speedKt:null,source:"Manuelle Eingabe"}},
         plan:{cruiseProfileId:"normal",performanceOatC:null,departureUtcSec:n(departureEpoch),loadsKg:loads,fuelUsableL:fuel,burnOrder:[],

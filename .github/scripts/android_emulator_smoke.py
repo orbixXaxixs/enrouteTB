@@ -175,7 +175,7 @@ class Smoke:
     def scroll_to(self,names,prefix=False):
         for _ in range(7):
             t=self.snapshot()
-            node=matching(t,names,prefix=prefix,click=True)
+            node=matching(t,names,prefix=prefix)
             if node is not None:
                 # UIAutomator can expose scrolled-away nodes. Rect has to
                 # intersect the realized screen, and be above nav controls.
@@ -210,44 +210,95 @@ class Smoke:
         self.onboarding_and_open_menu()
         self.save("01_main_menu","portrait")
         self.tap(("Flugplanung",))
-        self.wait("planner header and route",lambda t:self.exists(t,"Flugdaten") and
-                  self.exists(t,"Noch keine Route") and self.exists(t,"Route"))
+        t=self.wait("planner header and route",lambda t:self.exists(t,"Flugdaten") and
+                    self.exists(t,"Noch keine Route") and self.exists(t,"Wegpunkt suchen"))
+        self.assert_tabs(t)
+        self.assert_unique(t,"Wegpunkt suchen")
+        self.assert_unique(t,"Streckenprofil")
+        for label in ("Strecke","Flugzeit","Reisehöhe","Bedarf"):
+            if not self.exists(t,label):
+                raise RuntimeError("Missing summary field: "+label)
         self.save("02_route","portrait")
+        self.scroll_to(("Wegpunkte",))
+        self.save("02b_route_list","portrait")
         self.tap(("Flugdaten",))
-        self.wait("flight-data dialog",lambda t:self.exists(t,"Beladung") and self.exists(t,"Kraftstoff"))
+        self.wait("flight-data dialog",lambda t:self.exists(t,"Flugzeug wählen") and
+                  self.exists(t,"Abflug (lokal)"))
         self.save("03_flight_data","portrait")
+        self.scroll_to(("Beladung",))
+        self.scroll_to(("Kraftstoff",))
+        self.save("03b_flight_load_and_fuel","portrait")
         self.tap(("Close","Schließen"))
-        self.wait("return to planner",lambda t:self.exists(t,"Noch keine Route"))
-        self.tap(("Briefing (",),prefix=True)
-        self.wait("briefing body",lambda t:self.exists(t,"Streckenbriefing") and self.exists(t,"Hinweise"))
+        t=self.wait("return to planner",lambda t:self.exists(t,"Noch keine Route"))
+        self.assert_tabs(t)
+        self.tap(("Briefing",))
+        t=self.wait("briefing body",lambda t:self.exists(t,"Streckenbriefing") and self.exists(t,"Hinweise"))
+        self.assert_tabs(t)
         self.save("04_briefing","portrait")
-        self.tap(("Leistung","Flugleistung"))
-        self.wait("performance body",lambda t:self.exists(t,"Kraftstoff") and self.exists(t,"Vorrat minus Gesamtbedarf"))
-        self.save("05_performance","portrait")
-        self.tap_node(self.scroll_to(("Pistendaten ergänzen",)))
-        # This is the component that prevented opening Build #43. With no
-        # route or mass, it must still open and show unknowns, not invented data.
+        self.tap(("Leistung",))
+        t=self.wait("start performance",lambda t:self.exists(t,"Startleistung") and
+                    self.exists(t,"Startrollstrecke / TORA") and self.exists(t,"Startstrecke / TODA"))
+        self.assert_tabs(t)
+        self.assert_unique(t,"Pistendaten ergänzen")
+        self.save("05_start_performance","portrait")
+        self.tap(("Pistendaten ergänzen",))
         self.wait("runway dialog",lambda t:self.exists(t,"Startleistung") and
                   self.exists(t,"Kein Routenendpunkt",prefix=True))
         self.save("06_runway_dialog","portrait")
         self.tap(("Close","Schließen"))
-        self.tap(("Navlog","Navigationslog"))
-        self.wait("navlog body",lambda t:self.exists(t,"Navigationslog · wahre Kurse") and
-                  self.exists(t,"Planungsentwurf / PDF"))
+        self.scroll_to(("Kraftstoff",))
+        self.save("06b_fuel","portrait")
+        self.scroll_to(("Masse & Schwerpunkt",))
+        self.save("06c_mass_balance","portrait")
+        self.tap(("Navlog",))
+        t=self.wait("navlog body",lambda t:self.exists(t,"Navigationslog · wahre Kurse") and
+                    self.exists(t,"Planungsentwurf / PDF"))
+        self.assert_tabs(t)
         self.save("07_navlog","portrait")
-        self.tap(("Leistung","Flugleistung"))
+        self.tap(("Leistung",))
         self.shell("settings","put","system","user_rotation","1")
-        # Wait until rotation actually occurred, not merely until its command
-        # returns. Never label an unrotated screenshot landscape.
         deadline=time.monotonic()+30
         while time.monotonic()<deadline:
             w,h=read_png_size(self.screen())
             if w>h:
                 break
             time.sleep(1)
-        self.wait("landscape planner",lambda t:self.exists(t,"Flugdaten") and self.exists(t,"Kraftstoff"))
+        t=self.wait("landscape planner",lambda t:self.exists(t,"Flugdaten") and self.exists(t,"Kraftstoff"))
+        self.assert_tabs(t)
         self.save("08_performance_landscape","landscape")
+        self.assert_no_planner_errors()
         self.alive()
+
+    def assert_unique(self,tree,label):
+        # Deduplicate the same accessible element exposed as both text and
+        # content description; distinct touch areas count as duplicates.
+        bounds=set()
+        w,h=read_png_size(self.screen())
+        for node in tree.iter("node"):
+            r=rect(node)
+            if r and r[0]<w and r[1]<h and r[2]>0 and r[3]>0 and normalize(label) in labels(node) and node.get("visible-to-user")!="false":
+                bounds.add(r)
+        # Some Qt controls expose nested text at slightly different bounds.
+        # Count only disjoint rectangles, never a containing parent + child.
+        outer=[r for r in bounds if not any(r!=q and q[0]<=r[0] and q[1]<=r[1] and q[2]>=r[2] and q[3]>=r[3] for q in bounds)]
+        if len(outer)!=1:
+            raise RuntimeError(f"Expected one visible {label!r}, got {len(outer)} distinct bounds: {outer}")
+
+    def assert_tabs(self,tree):
+        for label in ("Route","Briefing","Leistung","Navlog"):
+            self.assert_unique(tree,label)
+        for label in ("enroute NBG · Demo","Reset","Flugplanung konnte nicht berechnet werden. Bitte erneut öffnen."):
+            if self.exists(tree,label):
+                raise RuntimeError("Unexpected planner UI: "+label)
+
+    def assert_no_planner_errors(self):
+        log=self.adb("logcat","-d","-v","brief",timeout=60)
+        issue=re.compile(r"TypeError|ReferenceError|Cannot read|is not a function|Unable to assign|Binding loop|Cannot assign|NBG_PLANNER_SNAPSHOT",re.I)
+        error_lines=[line for line in log.splitlines() if issue.search(line) and
+                     ("nbgtrial/" in line.lower() or "NBG_PLANNER_SNAPSHOT" in line)]
+        if error_lines:
+            (self.out/"planner-binding-errors.txt").write_text("\n".join(error_lines),encoding="utf-8")
+            raise RuntimeError("Planner runtime binding errors detected: "+error_lines[0][:300])
 
     def report(self,passed,error=None):
         (self.out/"test-result.json").write_text(json.dumps({

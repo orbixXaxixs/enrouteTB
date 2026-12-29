@@ -63,11 +63,11 @@ Dialog {
             }
             TextField{visible:!root.runwayOptions.length;Layout.fillWidth:true;placeholderText:"Piste / Richtung";text:root.value("runwayId");onEditingFinished:root.edit("runwayId",text)}
             ComboBox{
-                Layout.fillWidth:true;model:root.stageRows.length?["Profiltabelle","Manuell korrigierte Handbuchwerte"]:["Manuell korrigierte Handbuchwerte"]
+                visible:root.stageRows.length>0;Layout.fillWidth:true;model:["Profiltabelle","Manuell korrigierte Handbuchwerte"]
                 currentIndex:root.stageRows.length?(root.manual?1:0):0
                 onActivated:{root.manual=!root.stageRows.length||index===1;root.edit("corrected",false)}
             }
-            Button{visible:!root.synthetic&&!root.manual;Layout.fillWidth:true;text:"Platzwetter aktualisieren";onClicked:root.requestWeather(root.stage)}
+            Label{visible:root.stageRows.length===0;Layout.fillWidth:true;wrapMode:Text.Wrap;text:"Korrigierte Handbuchwerte eingeben (keine Profiltabelle vorhanden)."}
             Repeater{
                 model:[["Platzhöhe (m MSL)","elevation"],["QNH (hPa)","qnh"],["OAT (°C)","oat"],["Pistenkurs (° wahr)","heading"],
                     ["Wind aus (° wahr)","windFrom"],["Wind (kt)","windSpeed"],["Böe (kt; ohne Böen = Wind)","gust"],["Neigung (%)","slope"]]

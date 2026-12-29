@@ -2,16 +2,6 @@ name: Android NBG emulator smoke test
 # Independent qualification workflow: never accesses the ARM signing key and
 # cannot cancel the existing stable APK workflow. The x86 APK is internal only.
 on:
-  push:
-    branches: [nbg-planning-abb-test]
-    paths:
-      - 'src/**'
-      - 'CMakeLists.txt'
-      - 'tests/**'
-      - '.github/qt-version'
-      - '.github/install_qtlocation.py'
-      - '.github/scripts/android_emulator_smoke.py'
-      - '.github/workflows/android-nbg-emulator.yml'
   workflow_dispatch:
   workflow_call:
 
@@ -19,7 +9,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: nbg-emulator-${{ github.ref }}
+  group: nbg-emulator-${{ github.ref }}-${{ github.run_id }}
   cancel-in-progress: true
 
 jobs:
@@ -54,6 +44,27 @@ jobs:
           target: 'android'
           version: ${{ env.QT_VERSION }}
           arch: 'android_x86_64'
+      - name: Test actual Qt Quick planner UI with synthetic flights
+        shell: bash
+        run: |
+          set -euo pipefail
+          HOST_QT="$(readlink -f "$QT_ROOT_DIR/../gcc_64")"
+          RUNNER="$HOST_QT/bin/qmltestrunner"
+          if [[ ! -x "$RUNNER" ]]; then RUNNER="$HOST_QT/libexec/qmltestrunner"; fi
+          test -x "$RUNNER"
+          mkdir -p qt-ui-results
+          cd qt-ui-results
+          export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material
+          "$RUNNER" -input "$GITHUB_WORKSPACE/enroute/tests/nbgtrial/ui" -o qt-ui-tests.txt,txt || { cat qt-ui-tests.txt; exit 1; }
+          cat qt-ui-tests.txt
+      - name: Upload Qt UI test evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: NBG-Qt-UI-synthetic-evidence
+          path: qt-ui-results/
+          if-no-files-found: warn
+          retention-days: 14
       - name: Install Qt Location
         run: python3 enroute/.github/install_qtlocation.py android_x86_64 "$QT_ROOT_DIR"
       - name: Set up OpenJDK
@@ -138,6 +149,12 @@ jobs:
           test -c /dev/kvm
           sudo chmod 666 /dev/kvm
           "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "emulator" "system-images;android-36;google_apis;x86_64"
+          export PATH="$ANDROID_SDK_ROOT/platform-tools:$ANDROID_SDK_ROOT/emulator:$PATH"
+          echo "$ANDROID_SDK_ROOT/platform-tools" >> "$GITHUB_PATH"
+          echo "$ANDROID_SDK_ROOT/emulator" >> "$GITHUB_PATH"
+          test -x "$ANDROID_SDK_ROOT/platform-tools/adb"
+          adb version
+          adb start-server
           "$ANDROID_SDK_ROOT/emulator/emulator" -accel-check
           echo no | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager" create avd --force --name nbg_smoke --package "system-images;android-36;google_apis;x86_64"
           nohup "$ANDROID_SDK_ROOT/emulator/emulator" -avd nbg_smoke -no-window -no-audio -no-snapshot -wipe-data \
@@ -164,9 +181,11 @@ jobs:
         shell: bash
         run: |
           mkdir -p emulator-results
-          adb logcat -d -t 2000 -v brief 'AndroidRuntime:E' 'Qt:W' 'libc:F' '*:S' > emulator-results/android-runtime.log 2>&1 || true
-          adb exec-out screencap -p > emulator-results/final-screen.png || true
-          adb emu kill || true
+          if command -v adb >/dev/null && adb get-state 2>/dev/null | grep -q '^device$'; then
+            adb logcat -d -v brief > emulator-results/android-runtime.log 2>&1 || true
+            adb exec-out screencap -p > emulator-results/final-screen.png || rm -f emulator-results/final-screen.png
+            adb emu kill || true
+          fi
       - name: Upload emulator screenshots and test results
         if: always()
         uses: actions/upload-artifact@v6

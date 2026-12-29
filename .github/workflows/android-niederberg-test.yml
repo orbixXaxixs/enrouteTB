@@ -9,6 +9,9 @@ on:
       - 'tests/**'
       - '.github/qt-version'
       - '.github/scripts/android_update.py'
+      - '.github/scripts/android_emulator_smoke.py'
+      - '.github/install_qtlocation.py'
+      - '.github/workflows/android-nbg-emulator.yml'
       - '.github/workflows/android-niederberg-test.yml'
   workflow_dispatch:
 permissions:
@@ -18,7 +21,10 @@ concurrency:
   group: nbg-android-test-${{ github.ref }}
   cancel-in-progress: true
 jobs:
+  emulator-qualification:
+    uses: ./.github/workflows/android-nbg-emulator.yml
   test-apk:
+    needs: emulator-qualification
     if: github.ref == 'refs/heads/nbg-planning-abb-test'
     runs-on: ubuntu-24.04
     env:
