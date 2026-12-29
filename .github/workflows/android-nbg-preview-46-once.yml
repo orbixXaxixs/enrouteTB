@@ -1,0 +1,211 @@
+name: NBG Build 46 once - ARM64 preview before emulator qualification
+# One-time, explicitly requested preview of the already selected Build 46 source.
+# The normal test workflow, qualified artifacts and release branch are unchanged.
+on:
+  push:
+    branches: [nbg-preview-build-46-once]
+    paths:
+      - '.github/workflows/android-nbg-preview-46-once.yml'
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: nbg-android-preview-46-once-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  preview-arm64:
+    if: github.ref == 'refs/heads/nbg-preview-build-46-once'
+    runs-on: ubuntu-24.04
+    env:
+      ENROUTE_ANDROID_TEST_BUILD: '1'
+      TEST_PACKAGE: de.akaflieg_freiburg.enroute.niederberg.test.stable
+      TEST_ARTIFACT: Enroute-NBG-ABB-TEST-STABLE-arm64
+    steps:
+    - name: Checkout enroute
+      uses: actions/checkout@v7
+      with:
+        path: enroute
+        fetch-depth: 0
+        ref: eb72271a62071b772990e65186dc2e3178012e9a
+    - name: Confirm exact Build 46 application source
+      run: test "$(git -C enroute rev-parse HEAD)" = eb72271a62071b772990e65186dc2e3178012e9a
+    - name: Require dedicated test signing identity
+      env:
+        TEST_CERT: ${{ vars.ANDROID_TEST_SIGNING_CERT_SHA256 }}
+        TEST_KEYSTORE: ${{ secrets.ANDROID_TEST_KEYSTORE_BASE64 }}
+        TEST_STORE_PASSWORD: ${{ secrets.ANDROID_TEST_KEYSTORE_PASSWORD }}
+        TEST_KEY_ALIAS: ${{ secrets.ANDROID_TEST_KEY_ALIAS }}
+        TEST_KEY_PASSWORD: ${{ secrets.ANDROID_TEST_KEY_PASSWORD }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        for name in TEST_CERT TEST_KEYSTORE TEST_STORE_PASSWORD TEST_KEY_ALIAS TEST_KEY_PASSWORD; do
+          if [[ -z "${!name}" ]]; then
+            echo "::error::Missing dedicated test signing configuration ($name). No debug or production key fallback."
+            exit 1
+          fi
+        done
+        [[ "$TEST_CERT" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "::error::Invalid test certificate pin"; exit 1; }
+    - name: Allocate test-only version
+      run: |
+        code=$(python3 enroute/.github/scripts/android_update.py version 46 1)
+        echo "ENROUTE_ANDROID_VERSION_CODE=$code" >> "$GITHUB_ENV"
+    # Not left to the checkout action, which would fetch the submodules with their
+    # history as well. That of MapLibre Native alone has more than 6 GB.
+    - name: Checkout submodules
+      run: |
+        git -C enroute submodule update --init --recursive --depth 1 --jobs 8
+    - name: Test planning, wind and OPERA projection on host
+      run: |
+        python3 -m unittest discover -s enroute/tests -p test_android_update.py
+        node --test enroute/tests/*.test.cjs
+        node --test enroute/tests/nbgtrial/*.test.cjs
+        node enroute/tests/tst_WindForecastMath.js
+        g++ -std=c++20 -Wall -Wextra -pedantic -Ienroute/src enroute/tests/tst_OperaProjection.cpp -o "${RUNNER_TEMP}/opera-projection-test"
+        "${RUNNER_TEMP}/opera-projection-test"
+    - name: Read Qt version
+      run: echo "QT_VERSION=$(cat enroute/.github/qt-version)" >> "$GITHUB_ENV"
+    - name: Install Qt for Android arm64
+      uses: jurplel/install-qt-action@v4
+      with:
+        aqtversion: ==3.3.*
+        cache: 'true'
+        cache-key-prefix: 'install-qt-action-android'
+        # Qt >= 6.8 ships its Android packages under the 'all_os' host, not 'linux'.
+        # install-qt-action >= 4.4.0 queries 'aqt list-qt <host> android' before
+        # installing, and that query only finds 6.8+ under 'all_os'.
+        host: 'all_os'
+        modules: 'qtconnectivity qthttpserver qtimageformats qtmultimedia qtpositioning qtsensors qtserialport qtshadertools qtspeech qttasktree qtwebsockets qtwebview'
+        target: 'android'
+        version: ${{ env.QT_VERSION }}
+        arch: 'android_arm64_v8a'
+    - name: Install Qt Location
+      run: |
+        python3 enroute/.github/install_qtlocation.py android_arm64_v8a "$QT_ROOT_DIR"
+    - name: Set up OpenJDK 21
+      uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: 21
+    - name: Install Additional Software
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ninja-build
+        echo "y" | ${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager "platforms;android-36" "platform-tools" "build-tools;36.0.0"
+        echo "y" | ${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager "ndk;30.0.16248370"
+        echo ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/30.0.16248370 >> $GITHUB_ENV
+    - name: Remove Unwanted Software
+      run: |
+        # Remove whatever SDK extension and preview platforms the runner image ships,
+        # without depending on their exact names. Qt builds against the latest platform,
+        # and Gradle does not accept names such as android-37.2-beta3.
+        SDKMANAGER=${ANDROID_SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager
+        UNWANTED=$($SDKMANAGER --list_installed | awk '$1 ~ /^platforms;/ && $1 !~ /^platforms;android-[0-9.]+$/ {print $1}')
+        if [ -n "$UNWANTED" ]; then
+          echo "y" | $SDKMANAGER --uninstall $UNWANTED
+        fi
+    - name: ccache
+      uses: hendrikmuhs/ccache-action@v1.2.26
+      with:
+        key: android
+        max-size: "500M"  # Limit cache size (default is 2G)
+    - name: Cache Gradle distribution
+      # The Gradle wrapper downloads its distribution from services.gradle.org,
+      # which occasionally fails (HTTP 504)
+      uses: actions/cache@v6
+      with:
+        path: ~/.gradle/wrapper/dists
+        key: gradle-wrapper-${{ hashFiles('enroute/src/android/gradle/wrapper/gradle-wrapper.properties') }}
+    - name: Cache Gradle dependencies
+      # Gradle downloads its plugins and libraries from Maven Central, which
+      # rate-limits the shared runner IPs (HTTP 429). The versions come from
+      # our build.gradle and from Qt's Gradle templates, hence the key.
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.gradle/caches/modules-2
+          !~/.gradle/caches/modules-2/*.lock
+        key: gradle-deps-${{ env.QT_VERSION }}-${{ hashFiles('enroute/src/android/build.gradle', 'enroute/src/android/gradle/wrapper/gradle-wrapper.properties') }}
+        restore-keys: |
+          gradle-deps-${{ env.QT_VERSION }}-
+          gradle-deps-
+    - name: Configure Enroute
+      run: |
+        export QT_HOST_PATH="$(readlink -f "$QT_ROOT_DIR/../gcc_64")"
+        $QT_ROOT_DIR/bin/qt-cmake \
+          -S enroute \
+          -B build-enroute\
+          -G Ninja\
+          -DCMAKE_BUILD_TYPE:STRING=Debug \
+          -DFLIGHTLOG=ON \
+          -DENROUTE_DIRECT_OPERA=ON \
+          -DCMAKE_C_COMPILER_LAUNCHER="ccache" \
+          -DCMAKE_CXX_COMPILER_LAUNCHER="ccache"
+    # Compile the actual generated Qt QML/JS cache targets first. Ninja -k 0
+    # collects all independent syntax errors in the new planner in one pass.
+    # No separate parser or guessed Qt command-line flags.
+    - name: Validate planning QML with Qt
+      shell: bash
+      run: |
+        set -euo pipefail
+        export QT_HOST_PATH="$(readlink -f "$QT_ROOT_DIR/../gcc_64")"
+        mapfile -t targets < <(ninja -C build-enroute -t targets all | awk -F ': ' '$1 ~ /^src\/\.rcc\/qmlcache\/enroute_qml_pages_(nbgtrial_.*|FlightPlanningPage_qml|FlightRouteEditor_qml|AircraftPage_qml|AircraftProfileData_js)\.cpp$/ {print $1}' | sort -u)
+        if [ "${#targets[@]}" -lt 5 ]; then
+          echo "Expected planning QML targets were not found in the generated build"
+          exit 1
+        fi
+        printf 'Validating %s\n' "${targets[@]}"
+        ninja -C build-enroute -k 0 "${targets[@]}"
+
+    - name: Compile Enroute
+      run: |
+        export QT_HOST_PATH="$(readlink -f "$QT_ROOT_DIR/../gcc_64")"
+        cmake --build build-enroute
+
+    - name: Sign APK with permanent test key
+      env:
+        TEST_KEYSTORE: ${{ secrets.ANDROID_TEST_KEYSTORE_BASE64 }}
+        TEST_STORE_PASSWORD: ${{ secrets.ANDROID_TEST_KEYSTORE_PASSWORD }}
+        TEST_KEY_ALIAS: ${{ secrets.ANDROID_TEST_KEY_ALIAS }}
+        TEST_KEY_PASSWORD: ${{ secrets.ANDROID_TEST_KEY_PASSWORD }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        umask 077
+        keystore=$(mktemp "$RUNNER_TEMP/test-keystore.XXXXXX")
+        trap 'rm -f "$keystore"' EXIT
+        printf '%s' "$TEST_KEYSTORE" | base64 --decode > "$keystore"
+        mkdir -p test-output
+        "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" sign \
+          --ks "$keystore" --ks-key-alias "$TEST_KEY_ALIAS" \
+          --ks-pass env:TEST_STORE_PASSWORD --key-pass env:TEST_KEY_PASSWORD \
+          --out test-output/Enroute-NBG-B46-VORAB.apk \
+          build-enroute/src/android-build/build/outputs/apk/debug/android-build-debug.apk
+    - name: Verify stable test APK
+      env:
+        TEST_CERT: ${{ vars.ANDROID_TEST_SIGNING_CERT_SHA256 }}
+        GH_TOKEN: ${{ github.token }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        APK=test-output/Enroute-NBG-B46-VORAB.apk
+        python3 enroute/.github/scripts/android_update.py verify "$APK" --package "$TEST_PACKAGE" --cert "$TEST_CERT" --code "$ENROUTE_ANDROID_VERSION_CODE" > test-output/test-apk.json
+        "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt" dump badging "$APK" | grep -Fx "application-label:'Enroute NBG Test (stabil)'"
+        "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml > "$RUNNER_TEMP/test-manifest.txt"
+        grep -F 'android:authorities' "$RUNNER_TEMP/test-manifest.txt" | grep -F "\"$TEST_PACKAGE\""
+        # Compare with the last already-published test APK (Build 44).
+        # The qualified Build 46 run may finish in parallel; the preview has
+        # the same application source and same version code, never a higher one.
+        mkdir -p previous-test-apk
+        gh run download 52540505420 --repo "$GITHUB_REPOSITORY" --name "$TEST_ARTIFACT" --dir previous-test-apk
+        python3 enroute/.github/scripts/android_update.py check "$APK" --previous previous-test-apk/Enroute-NBG-TEST-STABLE.apk --package "$TEST_PACKAGE" --cert "$TEST_CERT" --code "$ENROUTE_ANDROID_VERSION_CODE" > test-output/test-apk.json
+        echo 'BUILD 46 VORAB: noch nicht Android-Emulator-qualifiziert. Nur zum Testen am Boden, nicht fuer den Flugbetrieb. Signatur und Versionscode gegen Build 44 geprueft. Regulärer Build 46 laeuft separat.' > test-output/README.txt
+        echo "Build 46 preview, not emulator-qualified. Same test identity and version as regular Build 46." >> "$GITHUB_STEP_SUMMARY"
+        cat test-output/test-apk.json >> "$GITHUB_STEP_SUMMARY"
+    - name: Upload explicitly unqualified Build 46 preview
+      uses: actions/upload-artifact@v6
+      with:
+        name: Enroute-NBG-B46-VORAB-NICHT-EMULATORGEPRUEFT-arm64
+        path: test-output/
+        if-no-files-found: error
+        retention-days: 7
