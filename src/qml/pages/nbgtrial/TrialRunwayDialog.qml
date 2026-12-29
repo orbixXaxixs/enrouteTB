@@ -69,7 +69,7 @@ Dialog {
         draft=Reference.currentTakeoffDraft(base,Reference.stageMass(calculation,stage),input.context.planKey,fieldElevation,fieldWeather)
         persist();errors=[]
     }
-    function value(k){const v=draft[k];return v===null||v===undefined?"":String(v)}
+    function value(k){const v=draft[k];return v===null||v===undefined?"":k==="qnh"&&Number.isFinite(v)?String(Number(v.toFixed(1))):String(v)}
     readonly property var preparedDraft: input&&calculation?Reference.currentTakeoffDraft(Object.assign({},draft,{manual:manual}),Reference.stageMass(calculation,stage),input.context.planKey,fieldElevation,fieldWeather):null
     readonly property var autoDraft:input&&input.profile&&stage==="takeoff"&&preparedDraft?Reference.simpleTakeoffDraft(preparedDraft,input.profile):null
     function submit(){

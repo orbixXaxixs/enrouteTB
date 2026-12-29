@@ -10,6 +10,7 @@ ScrollView {
     clip:true;contentWidth:availableWidth;contentHeight:cards.implicitHeight+16
     ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
     property bool detailsExpanded:false
+    property bool runwayGraphic:false
     function focusRunway(){Qt.callLater(function(){if(root.contentItem)root.contentItem.contentY=0})}
     Theme{id:theme}
     GridLayout {
@@ -20,12 +21,17 @@ ScrollView {
             Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignTop;Layout.preferredWidth:1
             implicitHeight:runway.implicitHeight+20;color:theme.surface;border.color:theme.border;radius:8
             readonly property var result:root.snapshot.runway.takeoff
+            readonly property var plot:State.runwayGraph(result)
             ColumnLayout {
                 id:runway;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:10;spacing:7
-                Label{Layout.fillWidth:true;text:"Startleistung";font.bold:true;font.pixelSize:18;color:theme.ink}
+                RowLayout{
+                    Layout.fillWidth:true
+                    Label{Layout.fillWidth:true;text:"Startleistung";font.bold:true;font.pixelSize:18;color:theme.ink}
+                    ToolButton{visible:runwayCard.plot!==null;text:root.runwayGraphic?"Zahlen":"Grafik";onClicked:root.runwayGraphic=!root.runwayGraphic}
+                }
                 Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;text:root.snapshot.waypoints.length?root.snapshot.waypoints[0].name+(runwayCard.result.runwayId?" · "+runwayCard.result.runwayId:""):"Startplatz fehlt"}
                 Repeater {
-                    model:[{k:"Startrollstrecke / TORA",need:runwayCard.result.needRollM,available:runwayCard.result.availableRollM},
+                    model:root.runwayGraphic&&runwayCard.plot?[]:[{k:"Startrollstrecke / TORA",need:runwayCard.result.needRollM,available:runwayCard.result.availableRollM},
                            {k:"Startstrecke / TODA",need:runwayCard.result.needTotalM,available:runwayCard.result.availableTotalM}]
                     delegate:ColumnLayout {
                         required property var modelData
@@ -35,6 +41,53 @@ ScrollView {
                         Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:State.fmt(modelData.need,0,"m")+" / "+State.fmt(modelData.available,0,"m");color:theme.action;font.bold:true;font.pixelSize:20}
                         Rectangle{visible:State.finite(modelData.need);Layout.fillWidth:true;implicitHeight:12;radius:4;color:theme.border;clip:true
                             Rectangle{anchors.left:parent.left;anchors.top:parent.top;height:parent.height;width:parent.width*(ratio===null?Math.min(1,modelData.need/Math.max(1,runwayCard.result.needTotalM||modelData.need)):ratio);color:ratio!==null&&modelData.need>modelData.available?"#bd5549":theme.action;radius:4}}
+                    }
+                }
+                ColumnLayout {
+                    visible:root.runwayGraphic&&runwayCard.plot!==null
+                    Layout.fillWidth:true;spacing:5
+                    Label{Layout.fillWidth:true;color:theme.muted;font.pixelSize:11;text:"Streckenvergleich · gleicher Maßstab"}
+                    Repeater{
+                        model:root.runwayGraphic&&runwayCard.plot?runwayCard.plot.rows:[]
+                        delegate:ColumnLayout{
+                            required property var modelData
+                            Layout.fillWidth:true;spacing:3
+                            RowLayout{
+                                Layout.fillWidth:true
+                                Label{Layout.fillWidth:true;font.bold:true;text:modelData.name;color:theme.ink}
+                                Label{font.bold:true;color:modelData.exceeds?"#ad463b":theme.action;text:State.fmt(modelData.need,0,"m")+" / "+State.fmt(modelData.available,0,"m")}
+                            }
+                            Item{
+                                Layout.fillWidth:true;Layout.preferredHeight:30
+                                // Only actual published/entered distances get a runway rail.
+                                Rectangle{
+                                    visible:modelData.availableFraction!==null
+                                    anchors.left:parent.left;anchors.verticalCenter:parent.verticalCenter
+                                    height:26;width:parent.width*(modelData.availableFraction??0);radius:3;color:"#52696a"
+                                    Rectangle{anchors.left:parent.left;anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;height:1;color:"#dce6e6"}
+                                }
+                                Rectangle{
+                                    anchors.left:parent.left;anchors.verticalCenter:parent.verticalCenter
+                                    height:12;width:parent.width*modelData.needFraction;radius:2
+                                    color:modelData.exceeds?"#bd5549":"#22a39b"
+                                    Rectangle{anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;width:3;height:26;color:theme.ink}
+                                }
+                            }
+                            Label{visible:modelData.available===null;text:"Verfügbare Distanz fehlt";color:theme.muted;font.pixelSize:11}
+                        }
+                    }
+                    RowLayout{
+                        Layout.fillWidth:true
+                        Label{text:"0 m";font.pixelSize:11;color:theme.muted}
+                        Item{Layout.fillWidth:true}
+                        Label{text:runwayCard.plot?State.fmt(runwayCard.plot.scale,0,"m"):"";font.pixelSize:11;color:theme.muted}
+                    }
+                    RowLayout{
+                        Layout.fillWidth:true
+                        Rectangle{width:12;height:8;radius:2;color:"#22a39b"}
+                        Label{text:"Bedarf";font.pixelSize:11;color:theme.muted}
+                        Rectangle{width:12;height:8;radius:2;color:"#52696a"}
+                        Label{Layout.fillWidth:true;text:"Verfügbar";font.pixelSize:11;color:theme.muted}
                     }
                 }
                 Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.amber;font.pixelSize:12
@@ -107,7 +160,7 @@ ScrollView {
                         const left=34,right=Math.max(left+1,width-18),bottom=height-32
                         const m=root.snapshot.mass
                         const pts=[[m.cgMm,m.takeoffKg,"Start"],[m.landingCgMm,m.landingKg,"Ziel"]]
-                        const bounds=(m.shape||[]).concat(pts.filter(p=>State.finite(p[0])&&State.finite(p[1])))
+                        const bounds=(m.shape||[]).concat(m.trajectory||[]).concat(pts.filter(p=>State.finite(p[0])&&State.finite(p[1])))
                         let x0=0,x1=1,y0=0,y1=1
                         if(bounds.length){
                             x0=Math.min(...bounds.map(p=>p[0]));x1=Math.max(...bounds.map(p=>p[0]))
@@ -138,6 +191,8 @@ ScrollView {
                     Label{text:"Ziel";font.pixelSize:11;color:theme.muted}}
                 RowLayout{Layout.fillWidth:true;Label{Layout.fillWidth:true;text:"Landemasse";color:theme.muted}
                     Label{text:State.fmt(root.snapshot.mass.landingKg,1,"kg");font.bold:true;color:theme.ink}}
+                RowLayout{visible:State.finite(root.snapshot.mass.afterLandingKg)&&root.snapshot.mass.afterLandingKg!==root.snapshot.mass.landingKg;Layout.fillWidth:true;Label{Layout.fillWidth:true;text:"Nach Landepauschale";color:theme.muted}
+                    Label{text:State.fmt(root.snapshot.mass.afterLandingKg,1,"kg");font.bold:true;color:theme.ink}}
                 Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:root.snapshot.mass.status==="outside"?theme.amber:theme.muted;text:root.snapshot.mass.status==="within-input-limits"?"Innerhalb hinterlegter Grenzen":root.snapshot.mass.status==="outside"?"Außerhalb hinterlegter Grenzen":"Schwerpunktprüfung offen";font.pixelSize:12}
             }
         }

@@ -152,6 +152,28 @@ function displayWind(w) {
     if(w.status==="unavailable")return "Nicht verfügbar"
     return "DEMO · Cache"
 }
+// Horizontal profile zoom, independent of flight heights and route state.
+function profileWindow(total,zoom,start){
+    if(!finite(total)||total<=0)return {start:0,end:0,span:0,zoom:1}
+    const z=finite(zoom)?clamp(zoom,1,8):1,span=total/z
+    const a=clamp(finite(start)?start:0,0,total-span)
+    return {start:a,end:a+span,span:span,zoom:z}
+}
+function profileZoom(total,zoom,start,nextZoom,anchor){
+    const old=profileWindow(total,zoom,start),fraction=finite(anchor)?clamp(anchor,0,1):.5
+    if(!old.span)return old
+    const next=profileWindow(total,nextZoom,0)
+    return profileWindow(total,next.zoom,old.start+old.span*fraction-next.span*fraction)
+}
+// Distances share a single scale. Missing declared distances remain unknown.
+function runwayGraph(result){
+    if(!result||!finite(result.needRollM)||!finite(result.needTotalM)||result.needRollM<=0||result.needTotalM<result.needRollM)return null
+    const available=v=>finite(v)&&v>0?v:null
+    const rows=[{name:"Roll / TORA",need:result.needRollM,available:available(result.availableRollM)},
+        {name:"Gesamt / TODA",need:result.needTotalM,available:available(result.availableTotalM)}]
+    const scale=Math.max(...rows.map(r=>Math.max(r.need,r.available||0)))
+    return {scale:scale,rows:rows.map(r=>Object.assign({},r,{needFraction:r.need/scale,availableFraction:r.available===null?null:r.available/scale,exceeds:r.available!==null&&r.need>r.available}))}
+}
 function barRatio(need, available) {
     return finite(need)&&need>=0&&finite(available)&&available>0 ? clamp(need/available,0,1) : null
 }
@@ -166,7 +188,7 @@ function fuelBarParts(fuel) {
     return {trip,reserve,surplus:Math.max(0,1-trip-reserve),stock:clamp(a/scale,0,1),
         shortage:clamp((n-a)/scale,0,1)}
 }
-if(typeof module!=="undefined"&&module.exports)module.exports={demo,transition,finite,fmt,legHeight,displayWind,barRatio,fuelBarParts}
+if(typeof module!=="undefined"&&module.exports)module.exports={demo,transition,finite,fmt,legHeight,displayWind,barRatio,fuelBarParts,profileWindow,profileZoom,runwayGraph}
 // Device-independent pixel-space hit test. Prioritize draggable interior
 // waypoints, then route segments; endpoints are deliberately protected.
 function hitTest(points,x,y,width,height,maxPx) {

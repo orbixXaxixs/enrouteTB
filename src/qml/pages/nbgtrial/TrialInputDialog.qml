@@ -10,8 +10,8 @@ Dialog {
     title:"Flugdaten"
     property bool advancedOpen:false
     onOpened:{advancedOpen=false;if(scroll.contentItem)scroll.contentItem.contentY=0}
-    function navigate(action){close();intent(action)}
-    modal:true;standardButtons:Dialog.Close
+    function navigate(action){if(action.type==="aircraft.select")close();intent(action)}
+    modal:true;closePolicy:Popup.CloseOnEscape;standardButtons:Dialog.Close
     anchors.centerIn:Overlay.overlay
     width:Math.min(620,Overlay.overlay ? Overlay.overlay.width-24:620)
     height:Math.min(760,Overlay.overlay ? Overlay.overlay.height-24:760)
@@ -68,7 +68,7 @@ Dialog {
                 }
             }
             Repeater{
-                model:[["Endreserve (min)","plan.fuel.finalReserveMin"],["Zuschlag (%)","plan.fuel.contingencyPct"],["Wartezeit (min)","plan.fuel.holdingMin"]]
+                model:[["Rollen/Start (l)","profile.taxiL"],["Landepauschale (l; zusätzlich)","profile.landingAllowanceL"],["Endreserve (min)","plan.fuel.finalReserveMin"],["Zuschlag (%)","plan.fuel.contingencyPct"],["Wartezeit (min)","plan.fuel.holdingMin"]]
                 delegate:RowLayout{
                     required property var modelData
                     Layout.fillWidth:true;Layout.minimumWidth:0
@@ -100,16 +100,16 @@ Dialog {
             Label{visible:root.template.route.mode==="allowances"&&root.advancedOpen;Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#52696a"
                 text:root.template.profile.phaseAllowance?"Abflug "+root.valueAt("profile.phaseAllowance.climbMin")+" min · Anflug "+root.valueAt("profile.phaseAllowance.descentMin")+" min · keine berechnete Vertikallinie.":""}
             RowLayout{
-                visible:["curve","nativeCurve"].includes(root.template.route.mode);Layout.fillWidth:true
-                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:"Repräsentative OAT (°C)\n(gleichmäßig über Strecke/Höhen angenommen; QNH im Streckenprofil)"}
-                TextField{Layout.preferredWidth:108;text:root.valueAt("plan.performanceOatC");placeholderText:"—";onEditingFinished:root.edit("plan.performanceOatC",text)}
+                visible:root.advancedOpen&&["curve","nativeCurve"].includes(root.template.route.mode);Layout.fillWidth:true
+                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:"OAT-Rückfallebene (°C)\n"+(Number.isFinite(root.snapshot.effectiveOatC)?(root.snapshot.oatSource||"")+" · falls je Schenkel keine Vorhersage":"Falls keine Temperaturvorhersage vorhanden")}
+                TextField{Layout.preferredWidth:108;text:root.valueAt("plan.performanceOatC");placeholderText:Number.isFinite(root.snapshot.effectiveOatC)?String(Number(root.snapshot.effectiveOatC.toFixed(1))):"—";onEditingFinished:root.edit("plan.performanceOatC",text)}
             }
             // Only flight-specific overrides. Aircraft properties are maintained once in the aircraft library.
             CheckBox{id:advanced;text:"Weitere Flugannahmen";visible:root.advancedOpen&&root.template.route.mode!=="allowances";checked:false}
             Repeater{
                 model:[["Steiggeschwindigkeit TAS (kt)","profile.climb.speed.kt"],["Steigrate (ft/min)","profile.climb.rateFtMin"],["Steigverbrauch (l/h)","profile.climb.fuelLph"],
                     ["Sinkgeschwindigkeit TAS (kt)","profile.descent.speed.kt"],["Sinkrate (ft/min)","profile.descent.rateFtMin"],["Sinkverbrauch (l/h)","profile.descent.fuelLph"],
-                    ["Landepauschale (l; zusätzlich)","profile.landingAllowanceL"],["Reserveverbrauch (l/h; optional)","profile.reserveFuelLph"]]
+                    ["Reserveverbrauch (l/h; optional)","profile.reserveFuelLph"]]
                 delegate:RowLayout{
                     required property var modelData
                     visible:advanced.visible&&advanced.checked&&(root.template.route.mode==="phased"||!modelData[1].startsWith("profile.climb")&&!modelData[1].startsWith("profile.descent"))

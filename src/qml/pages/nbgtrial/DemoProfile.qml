@@ -11,6 +11,14 @@ Rectangle {
     property real qnh: NaN
     property string sampleStatus: ""
     property bool loaded: false
+    property bool fullScreen: false
+    property real zoomFactor: 1
+    property real viewStartNM: 0
+    property string renderedRouteKey:""
+    function zoomBy(factor){
+        const w=State.profileZoom(graph.total,zoomFactor,viewStartNM,zoomFactor*factor,.5)
+        zoomFactor=w.zoom;viewStartNM=w.start;graph.requestPaint()
+    }
     signal intent(var action)
     color:theme.surface;border.color:theme.border;radius:7;clip:true
     property int dragLeg:-1
@@ -18,7 +26,13 @@ Rectangle {
     property real dragLimit:NaN
     readonly property bool gestureActive:profileMouse.pressed
     Theme { id:theme }
-    onSnapshotChanged: if(graph)graph.requestPaint()
+    onSnapshotChanged:{
+        const key=snapshot.routeKey||snapshot.waypoints.map(w=>w.name).join("|")
+        if(key!==renderedRouteKey){renderedRouteKey=key;zoomFactor=1;viewStartNM=0}
+        if(graph)graph.requestPaint()
+    }
+    onZoomFactorChanged:if(graph)graph.requestPaint()
+    onViewStartNMChanged:if(graph)graph.requestPaint()
     onSamplesChanged:graph.requestPaint()
     onQnhChanged:graph.requestPaint()
     RowLayout{
@@ -26,8 +40,10 @@ Rectangle {
         Label{
             Layout.fillWidth:true;Layout.minimumWidth:0;elide:Text.ElideRight;text:"Streckenprofil · ft MSL";color:theme.ink;font.bold:true;font.pixelSize:13
         }
-        ToolButton{Layout.preferredHeight:30;font.pixelSize:11;text:"QNH";onClicked:root.intent({type:"profile.qnh"})}
-        ToolButton{Layout.preferredHeight:30;font.pixelSize:11;text:"Höhenvergleich";onClicked:root.intent({type:"altitude.compare"})}
+        ToolButton{Layout.preferredHeight:30;font.pixelSize:11;text:State.finite(root.qnh)?"QNH "+Math.round(root.qnh):"QNH —";Accessible.name:"QNH "+(State.finite(root.qnh)?Math.round(root.qnh)+" hPa, ":"unbekannt, ")+"einstellen";onClicked:root.intent({type:"profile.qnh"})}
+        ToolButton{Layout.preferredHeight:30;Layout.preferredWidth:36;text:"−";Accessible.name:"Profil herauszoomen";enabled:root.zoomFactor>1;onClicked:root.zoomBy(.5)}
+        ToolButton{Layout.preferredHeight:30;Layout.preferredWidth:36;text:"+";Accessible.name:"Profil hineinzoomen";enabled:graph.total>0&&root.zoomFactor<8;onClicked:root.zoomBy(2)}
+        ToolButton{Layout.preferredHeight:30;Layout.preferredWidth:36;text:root.fullScreen?"↙":"⛶";Accessible.name:root.fullScreen?"Profil-Vollbild beenden":"Profil im Querformat";onClicked:root.intent({type:"profile.full"})}
     }
     Label {
         id:windLine
@@ -43,18 +59,19 @@ Rectangle {
         id:phaseLine
         anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:windLine.top;anchors.leftMargin:6;anchors.rightMargin:6
         font.pixelSize:10;color:theme.muted;elide:Text.ElideRight
-        text:(root.snapshot.phaseTrajectoryLabel||"Sollhöhen · zum Ändern ziehen")+(root.snapshot.profileQnhSource?" · "+root.snapshot.profileQnhSource:"")
+        text:(root.snapshot.phaseTrajectoryLabel||"Sollhöhen · zum Ändern ziehen")
     }
     Canvas {
         id:graph;objectName:"plannerProfileGraph"
         anchors.left:parent.left;anchors.right:parent.right;anchors.top:heading.bottom;anchors.bottom:phaseLine.top;anchors.margins:5
         readonly property real leftMargin:40
         readonly property real rightMargin:20
-        readonly property real plotHeight:Math.max(1,height-22)
+        readonly property real plotHeight:Math.max(1,height-38)
         readonly property real plotWidth:Math.max(1,width-leftMargin-rightMargin)
         readonly property int n:Math.max(0,root.snapshot.waypoints.length-1)
         readonly property var lengths:root.snapshot.legDistances||[]
         readonly property real total:lengths.reduce((a,b)=>a+(State.finite(b)&&b>0?b:0),0)
+        readonly property var profileRange:State.profileWindow(total,root.zoomFactor,root.viewStartNM)
         readonly property real normalLimit:{
             let h=Math.max(3000,State.finite(root.snapshot.altitudeFt)?root.snapshot.altitudeFt+500:0)
             for(const v of Object.values(root.snapshot.legAltitudes))if(State.finite(v))h=Math.max(h,v+500)
@@ -64,10 +81,11 @@ Rectangle {
         }
         readonly property real limit:State.finite(root.dragLimit)?root.dragLimit:normalLimit
         function px(i){let d=0;for(let j=0;j<i;j++)d+=lengths[j]||0;return byNm(d)}
-        function byNm(nm){return leftMargin+plotWidth*nm/Math.max(0.001,total)}
+        function byNm(nm){return leftMargin+plotWidth*(nm-profileRange.start)/Math.max(0.001,profileRange.span)}
         function py(ft){return plotHeight*(1-ft/limit)}
         function levelAt(y){return Math.max(root.snapshot.readOnlyRoute?500:0,Math.min(15000,Math.round((1-y/plotHeight)*limit/100)*100))}
         function legAt(x){for(let i=0;i<n;i++)if(x<=px(i+1))return i;return n-1}
+        function nmAt(x){return profileRange.start+(x-leftMargin)*profileRange.span/plotWidth}
         onWidthChanged:requestPaint()
         onHeightChanged:requestPaint()
         onAvailableChanged:if(available)requestPaint()
@@ -152,10 +170,10 @@ Rectangle {
                 c.strokeStyle=theme.route;c.lineWidth=root.dragLeg===i?4:2
                 // The dashed line is a chosen cruise target, not a flight path.
                 if(!phases.length||root.dragLeg>=0||i===selected){
-                    for(let pos=a+2;pos<b-2;pos+=10){c.beginPath();c.moveTo(pos,py(ft));c.lineTo(Math.min(pos+6,b-2),py(ft));c.stroke()}
+                    for(let pos=Math.max(a+2,leftMargin);pos<Math.min(b-2,width-rightMargin);pos+=10){c.beginPath();c.moveTo(pos,py(ft));c.lineTo(Math.min(pos+6,b-2),py(ft));c.stroke()}
                 }
-                if(b-a>45){c.fillStyle=theme.muted;c.textAlign="center";c.fillText(ft+" ft",(a+b)/2,Math.max(10,py(ft)-5))}
-                if(i===selected&&root.dragLeg<0){const x=(a+b)/2,y=py(ft)
+                if(Math.min(b,width-rightMargin)-Math.max(a,leftMargin)>45){c.fillStyle=theme.muted;c.textAlign="center";c.fillText(ft+" ft",(Math.max(a,leftMargin)+Math.min(b,width-rightMargin))/2,Math.max(10,py(ft)-5))}
+                if(i===selected&&root.dragLeg<0){const x=(Math.max(a,leftMargin)+Math.min(b,width-rightMargin))/2,y=py(ft)
                     c.beginPath();c.arc(x,y,5,0,Math.PI*2);c.fillStyle="#ffffff";c.fill();c.strokeStyle=theme.route;c.lineWidth=2;c.stroke()}
             }
             if(root.dragLeg<0&&phases.length){
@@ -183,7 +201,28 @@ Rectangle {
             }
             c.restore()
             c.fillStyle=theme.muted;c.textAlign="center"
-            for(let v=0;v<=4;v++)c.fillText((total*v/4).toFixed(0)+" NM",byNm(total*v/4),height-2)
+            for(let v=0;v<=4;v++){
+                const nm=profileRange.start+profileRange.span*v/4
+                c.fillText(nm.toFixed(profileRange.span<10?1:0)+" NM",byNm(nm),height-2)
+            }
+            // Label waypoints at their exact along-track distance. Alternate
+            // rows and elide when the available width cannot fit all names.
+            c.font="bold 10px sans-serif"
+            let lastRight=[leftMargin-4,leftMargin-4]
+            for(let i=0;i<=n;i++){
+                const x=px(i)
+                if(x<leftMargin-.1||x>width-rightMargin+.1)continue
+                c.strokeStyle=theme.muted;c.beginPath();c.moveTo(x,plotHeight);c.lineTo(x,plotHeight+4);c.stroke()
+                let label=(i===0?"Start · ":i===n?"Ziel · ":"")+String(root.snapshot.waypoints[i].name||"WP")
+                const next=i<n?px(i+1):width-rightMargin
+                const row=i%2,y=plotHeight+12+row*11
+                let maxWidth=Math.max(26,Math.min(plotWidth,Math.max(42,next-x+42)))
+                while(label.length>4&&c.measureText(label).width>maxWidth)label=label.slice(0,-2)+"…"
+                const w=c.measureText(label).width
+                const a=Math.max(leftMargin,Math.min(width-rightMargin-w,x-w/2))
+                if(a<lastRight[row]+2)continue
+                c.textAlign="left";c.fillStyle=theme.ink;c.fillText(label,a,y);lastRight[row]=a+w
+            }
         }
         MouseArea {
             id:profileMouse
@@ -192,17 +231,30 @@ Rectangle {
             scrollGestureEnabled:false
             property bool moved:false
             property real startY:0
+            property real startX:0
+            property real startNM:0
+            property string gesture:""
             property string routeKey:""
             onPressed:function(mouse){
                 if(graph.n===0||graph.total<=0||mouse.x<graph.leftMargin||mouse.x>width-graph.rightMargin||mouse.y>graph.plotHeight){mouse.accepted=false;return}
                 root.dragLeg=graph.legAt(mouse.x);root.dragLimit=graph.normalLimit
-                routeKey=root.snapshot.routeKey||"";moved=false;startY=mouse.y
+                routeKey=root.snapshot.routeKey||"";moved=false;startY=mouse.y;startX=mouse.x;startNM=graph.profileRange.start;gesture=""
                 root.intent({type:"route.selectLeg",index:root.dragLeg})
                 root.dragFt=State.legHeight(root.snapshot,root.dragLeg);graph.requestPaint()
             }
-            onPositionChanged:function(mouse){if(pressed&&root.dragLeg>=0&&Math.abs(mouse.y-startY)>5){moved=true;root.dragFt=graph.levelAt(mouse.y);graph.requestPaint()}}
+            onPositionChanged:function(mouse){
+                if(!pressed)return
+                const dx=mouse.x-startX,dy=mouse.y-startY
+                if(!gesture&&Math.max(Math.abs(dx),Math.abs(dy))>5)
+                    gesture=root.zoomFactor>1&&Math.abs(dx)>Math.abs(dy)?"pan":"altitude"
+                if(gesture==="pan"){
+                    root.dragLeg=-1;root.dragFt=NaN
+                    root.viewStartNM=State.profileWindow(graph.total,root.zoomFactor,startNM-dx*graph.profileRange.span/graph.plotWidth).start
+                }else if(gesture==="altitude"&&root.dragLeg>=0&&Math.abs(dy)>5){moved=true;root.dragFt=graph.levelAt(mouse.y)}
+                graph.requestPaint()
+            }
             onReleased:function(mouse){
-                if((moved||Math.abs(mouse.y-startY)>5)&&root.dragLeg>=0&&routeKey===(root.snapshot.routeKey||"")){
+                if(gesture!=="pan"&&(moved||Math.abs(mouse.y-startY)>5)&&root.dragLeg>=0&&routeKey===(root.snapshot.routeKey||"")){
                     // Use the final pointer position, not a stale intermediate
                     // move (Android may coalesce rapid touch updates).
                     root.intent({type:"altitude.leg",index:root.dragLeg,ft:graph.levelAt(mouse.y)})

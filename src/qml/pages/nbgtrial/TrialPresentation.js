@@ -43,19 +43,21 @@ function project(s,r,input){
     const fuelProblem=f.issues.find(i=>i.code!=="trip")
     const missingReason=route.flightFuelL===null&&routeProblem?routeProblem.text:
         fuelProblem?fuelProblem.text:"Vollständiger Kraftstoffbedarf noch offen."
-    x.fuel={note:f.requiredL===null?missingReason:route.lowerReferenceUsed?"Unterer Tabellenrand verwendet · Schätzung, kein Handbuchnachweis.":"",
+    const fallback=route.temperatureFallback&&route.temperatureFallback.length?"OAT-Rückfallebene: "+route.temperatureFallback.map(v=>v==="manual"?"manuelle Temperatur":"Start-METAR").join(" / ")+" · Schätzung.":""
+    x.fuel={note:[f.requiredL===null?missingReason:route.lowerReferenceUsed?"Unterer Tabellenrand verwendet · Schätzung, kein Handbuchnachweis.":"",fallback].filter(Boolean).join(" "),
         availableL:f.availableL,requiredL:f.requiredL,tripL:sum([f.taxiL,f.tripL,f.landingAllowanceL]),
         reserveL:sum([f.contingencyL,f.alternateL,f.holdingL,f.finalReserveL]),marginL:f.marginL,
         cruiseEstimateL:f.cruiseEstimateL,allowanceEstimate:f.allowanceEstimate||null,reserveBasis:f.reserveBasis||"",
         afterLandingL:f.afterLandingL,phaseBreakdown:route.phaseBreakdown||null,
         details:[{label:"Rollen/Start",value:f.taxiL},...(route.phaseBreakdown?
             [{label:"Abflugpauschale",value:route.phaseBreakdown.departureL},{label:"Reiseflug",value:route.phaseBreakdown.cruiseL},{label:"Anflugpauschale",value:route.phaseBreakdown.arrivalL}]:
-            (route.phases.length?["Steigen","Reise","Sinken"].map(name=>({label:name==="Reise"?"Reiseflug":name,value:sum(route.phases.filter(p=>p.name===name).map(p=>p.fuelL))})).concat([{label:"Landepauschale",value:f.landingAllowanceL}]):
-                [{label:"Flugphasen",value:f.tripL},{label:"Landepauschale",value:f.landingAllowanceL}])),
+            (route.phases.length?["Steigen","Reise","Sinken"].map(name=>({label:name==="Reise"?"Reiseflug":name,value:sum(route.phases.filter(p=>p.name===name).map(p=>p.fuelL))})):
+                [{label:"Flugphasen",value:f.tripL}])),
+            {label:"Landepauschale (zusätzlich)",value:f.landingAllowanceL},
             {label:"Zuschlag",value:f.contingencyL},{label:"Ausweich",value:f.alternateL},{label:"Holding",value:f.holdingL},{label:"Endreserve",value:f.finalReserveL}]}
-    x.mass={takeoffKg:m.takeoff?m.takeoff.massKg:null,landingKg:m.arrival?m.arrival.massKg:null,
+    x.mass={takeoffKg:m.takeoff?m.takeoff.massKg:null,landingKg:m.arrival?m.arrival.massKg:null,afterLandingKg:m.afterLanding?m.afterLanding.massKg:null,
         cgMm:m.takeoff&&m.takeoff.cgM!==null?m.takeoff.cgM*1000:null,
-        landingCgMm:m.arrival&&m.arrival.cgM!==null?m.arrival.cgM*1000:null,
+        landingCgMm:m.arrival&&m.arrival.cgM!==null?m.arrival.cgM*1000:null,afterLandingCgMm:m.afterLanding&&m.afterLanding.cgM!==null?m.afterLanding.cgM*1000:null,
         shape:m.envelope.map(p=>[p.forwardM*1000,p.massKg]).concat(m.envelope.slice().reverse().map(p=>[p.aftM*1000,p.massKg])),
         trajectory:(m.trajectory||[]).filter(p=>p.cgM!==null).map(p=>[p.cgM*1000,p.massKg]),status:m.cgPathStatus,issues:m.issues.map(a=>a.text)}
     for(const k of ["takeoff","landing","alternate"]){
@@ -67,9 +69,10 @@ function project(s,r,input){
     x.log=r.navlog.map(l=>({name:l.name,nm:l.nm,track:l.track,heading:l.heading,gs:l.gs,min:l.min,etaUtcSec:l.etaUtcSec,
         fuelRemainingL:number(l.fuelRemainingL),headingKind:l.headingKind}))
     x.log=x.log.map((l,i)=>Object.assign(l,{altitudeFt:route.legs[i]?route.legs[i].plannedAltitudeFtMSL:null,
+        oat:input.route.performanceOatByLeg&&route.legs[i]?input.route.performanceOatByLeg[route.legs[i].id]:null,
         wind:route.legs[i]?route.legs[i].wind:null}))
     x.windDetail=x.log.length?x.log.map((l,i)=>"Abschnitt "+(i+1)+" · "+(number(l.altitudeFt)!==null?l.altitudeFt+" ft":"Höhe fehlt")+" · "+
-        (l.wind?Math.round(l.wind.fromDeg)+"° / "+Math.round(l.wind.speedKt)+" kt":"Wind fehlt")).join("\n"):""
+        (l.wind?Math.round(l.wind.fromDeg)+"° / "+Math.round(l.wind.speedKt)+" kt":"Wind fehlt")+(l.oat&&number(l.oat.c)!==null?" · "+Math.round(l.oat.c)+" °C"+(l.oat.source==="forecast"?"":l.oat.source==="manual"?" (manuell)":" (METAR)"):"")).join("\n"):""
     x.briefing.weather=x.windSummary
     x.phaseTrajectory=route.phases
     x.legDistances=route.legs.map(l=>l.nm)
@@ -180,10 +183,11 @@ function reportText(v,timestamp){
             "\nStartmasse: "+fmt(v.mass.takeoffKg,1,"kg")+" · Landemasse: "+fmt(v.mass.landingKg,1,"kg")+"\n\nNAVIGATIONSLOG (WAHRE KURSE)\n"
         for(const l of v.log)t+=l.name+" · "+fmt(l.nm,1,"NM")+" · "+fmt(l.altitudeFt,0,"ft MSL")+" · TC "+fmt(l.track,0,"°T")+
             " · TH "+fmt(l.heading,0,"°T")+" · GS "+fmt(l.gs,0,"kt")+" · "+fmt(l.min,1,"min")+" · ETA "+(finite(l.etaUtcSec)?new Date(l.etaUtcSec*1000).toISOString().slice(11,16)+"Z":"—")+" · Rest "+fmt(l.fuelRemainingL,1,"l")+"\n"
-        t+="\nKRAFTSTOFF (l) · "+v.phaseModelLabel+"\n"
+        t+="\nKRAFTSTOFF (l) · "+v.phaseModelLabel+"\n"+(v.fuel.note?v.fuel.note+"\n":"")
         for(const f of v.fuel.details)t+=f.label+": "+fmt(f.value,1,"l")+"\n"
         t+="Vorrat: "+fmt(v.fuel.availableL,1,"l")+" · Bedarf: "+fmt(v.fuel.requiredL,1,"l")+" · Rest nach Landung: "+fmt(v.fuel.afterLandingL,1,"l")+"\n"
         t+="\nMASSE UND SCHWERPUNKT\nStart: "+fmt(v.mass.takeoffKg,1,"kg")+" / "+fmt(v.mass.cgMm,0,"mm")+" · Ziel: "+fmt(v.mass.landingKg,1,"kg")+" / "+fmt(v.mass.landingCgMm,0,"mm")+"\n"
+        if(finite(v.mass.afterLandingKg)&&v.mass.afterLandingKg!==v.mass.landingKg)t+="Nach Landepauschale: "+fmt(v.mass.afterLandingKg,1,"kg")+" / "+fmt(v.mass.afterLandingCgMm,0,"mm")+"\n"
         t+="\nPISTENVERGLEICH (Referenzen)\n"
         for(const k of (v.takeoffReviewOnly?["takeoff"]:["takeoff","landing","alternate"])){const r=v.runway[k];t+=r.name+" · Roll "+fmt(r.needRollM,0,"m")+" / "+fmt(r.availableRollM,0,"m")+
             " · Gesamt "+fmt(r.needTotalM,0,"m")+" / "+fmt(r.availableTotalM,0,"m")+"\n"+r.reasons.join("; ")+"\n"}

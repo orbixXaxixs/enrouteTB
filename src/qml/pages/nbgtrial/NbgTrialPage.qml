@@ -40,6 +40,7 @@ Page {
     property bool waitingWind: false
     property int waitingMetar: -1
     property bool mapFull: false
+    property bool profileFull: false
     property var initialPlan: ({})
     property int initialTab: 0
     property string notice: ""
@@ -173,16 +174,25 @@ Page {
         template.route.departureElevationFtMSL,template.route.arrivalElevationFtMSL,template.route.mode,routeIdentity)
     readonly property var wx: forecastForPlan()
     readonly property var calculationInput: {
-        const input=Bridge.flightInput(session,template,route,routeIdentity,wx.wind,wx.key,cachedWeather?cachedWeather.downloaded:nowEpoch,effectiveProfileQnh)
-        if(!State.finite(input.route.performanceOatC)&&State.finite(departureWeather.oat))input.route.performanceOatC=departureWeather.oat
+        const selected=template.profile.cruiseProfiles.find(p=>p.id===template.plan.cruiseProfileId)
+        const temperatures=Bridge.legTemperatures(route.legs,template.plan.departureUtcSec,selected&&selected.speed&&selected.speed.basis==="TAS"?selected.speed.kt:null,
+            l=>wx.wind.mode==="forecast"&&wx.wind.validated?wx.wind.perLeg[l.id]:wx.wind.mode==="manual"&&wx.wind.explicit?wx.wind.manual:wx.wind.mode==="stillAir"&&wx.wind.explicit?{fromDeg:0,speedKt:0}:null,
+            (i,time,ft)=>{
+                const d=cachedWeather,row=nativeRows[i]
+                if(!d||!row||!WindMath.usable(d,d.downloaded,3))return NaN
+                const a=row.a,b=row.b
+                const mid=a.atDistanceAndAzimuth(a.distanceTo(b)/2,a.azimuthTo(b))
+                return WindMath.temperatureAt(d,time,ft,mid.latitude,mid.longitude)
+            },template.plan.performanceOatC,departureWeather.oat)
+        const input=Bridge.flightInput(session,template,route,routeIdentity,wx.wind,wx.key,cachedWeather?cachedWeather.downloaded:nowEpoch,effectiveProfileQnh,temperatures)
         // Missing atmospheric data or a cruise profile without a matching
         // curve: retain the documented allowance estimate, never invent rates.
         if(["curve","nativeCurve"].includes(input.route.mode)&&input.profile.phaseAllowance&&
-            (!State.finite(input.route.performanceQnh)||!State.finite(input.route.performanceOatC)||input.plan.cruiseProfileId!=="normal"))
+            (!State.finite(input.route.performanceQnh)||!temperatures.complete||input.plan.cruiseProfileId!=="normal"))
             input.route.mode="allowances"
         // Geometric arrival already includes descent to the field; the
         // allowance profile is not added again as a separate fuel item.
-        if(["curve","nativeCurve","phased"].includes(input.route.mode)&&input.profile.phaseAllowance&&input.profile.landingAllowanceL===null)
+        if(["curve","nativeCurve","phased"].includes(input.route.mode)&&input.profile.phaseAllowance&&input.profile.landingAllowanceL===null&&!(input.flightOverrides&&Object.prototype.hasOwnProperty.call(input.flightOverrides,"profile.landingAllowanceL")))
             input.profile.landingAllowanceL=0
         return input
     }
@@ -195,7 +205,9 @@ Page {
         view.phaseTrajectory=displayTrajectory.phases
         view.phaseTrajectoryKind=displayTrajectory.kind
         view.phaseTrajectoryLabel=displayTrajectory.label
-        view.profileQnhSource=State.finite(profileQnh)?"QNH manuell":departureWeather.station?"QNH "+departureWeather.station:"QNH fehlt"
+        view.profileQnhSource=State.finite(effectiveProfileQnh)?"QNH "+Math.round(effectiveProfileQnh)+(State.finite(profileQnh)?" manuell":departureWeather.station?" "+departureWeather.station:""):"QNH fehlt"
+        view.effectiveOatC=calculationInput.route.performanceOatC
+        view.oatSource=State.finite(template.plan.performanceOatC)?"manuell":departureWeather.station?"METAR "+departureWeather.station:"keine Rückfallebene"
         view.canUndo=!!undoEdit&&undoEdit.after===nativeWaypointKey
         view.profileStatus=profileStatus;view.profileDataGaps=profileSummary.gaps;view.profileUnknownBounds=profileSummary.unknownBands
         view.briefing.terrain=profileLoaded&&sampledRoute===nativeWaypointKey?profileSummary.count+" Stichproben · "+profileSummary.gaps+" Geländelücken · "+
@@ -310,13 +322,32 @@ Page {
         draftSettings.sync()
         notice="Planungsentwurf lokal gespeichert; Handbuchreferenzen bleiben neu zu prüfen."
     }
+    function deleteDraft(){
+        // Explicit new flight: remove only the planner's draft/flight state.
+        // Saved aircraft profiles and externally saved route files are untouched.
+        waitingWind=false;waitingMetar=-1;undoEdit=null;profileQnh=NaN
+        frozenWindRaw="";frozenMetars=[];heightRouteKey="";lastLegHeights={}
+        draftSettings.draftJson="";draftSettings.windSnapshotJson="";draftSettings.runwayInputsJson=""
+        Navigator.flightRoute.clear()
+        const p=Profile.adapt(nativeProfile,{nativeProfile:true})
+        const fresh=Bridge.blankTemplate(p,{},null,null,null)
+        fresh.route.mode=Bridge.preferredPhaseMode(p)
+        template=fresh;session=Bridge.sessionForRoute(State.demo(),[],null,{},"",session.revision+1)
+        adoptedRoute=nativeWaypointKey;adoptedAircraft=aircraftSnapshot
+        // Explicit empty record prevents migration from reloading old flight inputs.
+        rememberCurrentInputs();rememberActive()
+        mapFull=false;workspace.fullMap=false;profileFull=false;workspace.fullProfile=false
+        workspace.profileOpen=false;workspace.selectSection(0);queueProfile()
+        notice=""
+    }
     function restoreDraft(){
         const d=Bridge.matchingDraft(draftSettings.draftJson,nativeWaypointKey,aircraftSnapshot)
         if(!d){notice="Kein passender Entwurf für diese Route und dieses Flugzeug.";return}
         const h=Bridge.nativeHeights(routeIdentity,routeIdentity,d.heights.commonFt,d.heights.legAltitudes,nativeRows.length)
-        const restored=d.template
+        let restored=d.template
         const current=Profile.adapt(nativeProfile,{nativeProfile:true})
-        restored.profile=current
+        restored.profile=Bridge.blankTemplate(current,{},null,null,null).profile
+        restored=Bridge.restoreOverrides(restored,restored.flightOverrides)
         if(!Object.prototype.hasOwnProperty.call(restored.plan,"performanceOatC")){
             restored.plan.performanceOatC=null
             restored.route.mode=Bridge.blankTemplate(current,{},null,null,null).route.mode
@@ -418,7 +449,7 @@ Page {
                 wind=Bridge.nativeWind(routeIdentity,ForecastWindProvider.planningRouteKey,
                     ForecastWindProvider.planningWindMode,Navigator.wind.directionFrom.toDEG(),Navigator.wind.speed.toKN(),null)
             }
-            frozenWindRaw=draftSettings.windSnapshotJson||ForecastWindProvider.planningSnapshot
+            frozenWindRaw=saved?draftSettings.windSnapshotJson:(draftSettings.windSnapshotJson||ForecastWindProvider.planningSnapshot)
             if(frozenWindRaw&&!draftSettings.windSnapshotJson)draftSettings.windSnapshotJson=frozenWindRaw
         }
         let t=aircraftChanged?Bridge.blankTemplate(Profile.adapt(nativeProfile,{nativeProfile:true}),localInputDefaults(),epoch,dep,dest):JSON.parse(JSON.stringify(template))
@@ -494,7 +525,7 @@ Page {
         else workspace.selectSection(Math.max(0,Math.min(3,initialTab)))
     }
     function showRunwayTab(){workspace.showRunway()}
-    function handleBack(){if(mapFull){mapFull=false;workspace.fullMap=false;return true}if(workspace.section!==0){workspace.selectSection(0);return true}return false}
+    function handleBack(){if(profileFull){profileFull=false;workspace.fullProfile=false;return true}if(mapFull){mapFull=false;workspace.fullMap=false;return true}if(workspace.section!==0){workspace.selectSection(0);return true}return false}
 
     function forecastForPlan(){
         if(template.wind.mode!=="forecast")return {key:"",wind:template.wind}
@@ -530,6 +561,7 @@ Page {
     function dispatch(action){
         if(action.type==="draft.save"){saveDraft();return}
         if(action.type==="draft.load"){loadDraftDialog.open();return}
+        if(action.type==="draft.delete"){deleteDraftDialog.open();return}
         if(action.type==="pdf.save"){savePdf();return}
         if(action.type==="aircraft.select"){Global.stackView.push(Qt.resolvedUrl("../AircraftLibrary.qml"));return}
         if(action.type==="departure.open"){departureDialog.init();return}
@@ -539,6 +571,7 @@ Page {
         if(action.type==="route.undo"){undoRoute();return}
         if(["route.append","route.insert","route.movePoint","route.reorder","route.remove","route.destination"].includes(action.type)){commitRouteEdit(action);return}
         if(action.type==="map.full"){mapFull=!mapFull;workspace.fullMap=mapFull;return}
+        if(action.type==="profile.full"){profileFull=!profileFull;workspace.fullProfile=profileFull;return}
         if(action.type==="briefing.weatherFetch"){
             requestMetar(action.index);return
         }
@@ -569,7 +602,7 @@ Page {
         if(action.type==="input.set"){
             const next=Trial.applyInput(template,action.path,action.value)
             if(next===template)return
-            if(/^(profile\.(climb\.|descent\.|landingAllowanceL$|reserveFuelLph$)|plan\.performanceOatC$)/.test(action.path)){
+            if(/^(profile\.(climb\.|descent\.|taxiL$|landingAllowanceL$|reserveFuelLph$)|plan\.performanceOatC$)/.test(action.path)){
                 const value=action.path.split(".").reduce((o,k)=>o[k],next)
                 next.flightOverrides=Object.assign({},next.flightOverrides||{})
                 next.flightOverrides[action.path]=value
@@ -599,7 +632,8 @@ Page {
         // No profile persistence or mutation of native aircraft data.
     }
     header: PageHeader {
-        height:56+SafeInsets.top
+        height:page.profileFull?0:56+SafeInsets.top
+        visible:!page.profileFull
         leftPadding:SafeInsets.left;rightPadding:SafeInsets.right;topPadding:SafeInsets.top
         background:Rectangle{color:"#1f474a"}
         contentItem: RowLayout{
@@ -612,7 +646,13 @@ Page {
                     id:planMenu
                     MenuItem{text:"Entwurf speichern";onTriggered:page.saveDraft()}
                     MenuItem{text:"Entwurf laden";enabled:page.viewSnapshot.hasSavedDraft;onTriggered:loadDraftDialog.open()}
+                    MenuItem{text:"Entwurf löschen";onTriggered:deleteDraftDialog.open()}
+                    MenuSeparator{}
                     MenuItem{text:"Routen öffnen / speichern";onTriggered:page.dispatch({type:"native.routeEdit"})}
+                    Menu {
+                        title:"Erweiterte Funktionen"
+                        MenuItem{text:"Höhenvergleich";enabled:page.nativeRows.length>0&&State.finite(page.session.altitudeFt);onTriggered:heightCompare.open()}
+                    }
                 }
             }
         }
@@ -873,7 +913,7 @@ Page {
             }
         }
         profileComponent: Component {
-            DemoProfile{snapshot:page.viewSnapshot;samples:page.sampledRoute===page.nativeWaypointKey?page.profileSamples:[];qnh:page.effectiveProfileQnh;loaded:page.profileLoaded&&page.sampledRoute===page.nativeWaypointKey;sampleStatus:page.profileStatus;onIntent:action=>page.dispatch(action)}
+            DemoProfile{snapshot:page.viewSnapshot;fullScreen:page.profileFull;samples:page.sampledRoute===page.nativeWaypointKey?page.profileSamples:[];qnh:page.effectiveProfileQnh;loaded:page.profileLoaded&&page.sampledRoute===page.nativeWaypointKey;sampleStatus:page.profileStatus;onIntent:action=>page.dispatch(action)}
         }
         onIntent:action=>page.dispatch(action)
     }
@@ -888,6 +928,13 @@ Page {
         width:Math.min(420,Overlay.overlay.width-24)
         Label{width:parent.width;wrapMode:Text.Wrap;text:"Aktuelle Eingaben werden durch den gespeicherten Entwurf ersetzt. Handbuchreferenzen und Bestätigungen werden nicht wiederhergestellt."}
         onAccepted:page.restoreDraft()
+    }
+    Dialog{
+        id:deleteDraftDialog;modal:true;title:"Entwurf löschen?"
+        anchors.centerIn:Overlay.overlay;standardButtons:Dialog.Ok|Dialog.Cancel
+        width:Math.min(420,Overlay.overlay.width-24)
+        Label{width:parent.width;wrapMode:Text.Wrap;text:"Route, Flugdaten des gewählten Flugzeugs, Höhen, gespeichertes Wetter und Pistenentwürfe zurücksetzen? Flugzeugprofile und separat gespeicherte Routen bleiben erhalten."}
+        onAccepted:page.deleteDraft()
     }
     Dialog{
         id:departureDialog;modal:true;title:"Abflug (Ortszeit)";standardButtons:Dialog.Ok|Dialog.Cancel
@@ -933,17 +980,24 @@ Page {
                 enabled:!ForecastWindProvider.busy&&page.nativePath.length>=2;onClicked:page.requestWind()}
             Button{Layout.fillWidth:true;visible:!!WindMath.decode(ForecastWindProvider.snapshot);text:"Vorhandene Kartendaten übernehmen";onClicked:page.useCachedWind()}
             Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:page.cachedWeather?"Stand: "+new Date(page.cachedWeather.downloaded*1000).toISOString().slice(0,16).replace("T"," ")+" UTC":"Noch keine gespeicherte Vorhersage"}
-            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:page.wx.reason||page.viewSnapshot.windDetail||""}
+            ScrollView{
+                id:windScroll
+                Layout.fillWidth:true;Layout.preferredHeight:Math.min(160,windRows.implicitHeight);visible:!!windRows.text
+                clip:true;contentWidth:availableWidth;contentHeight:windRows.implicitHeight;ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
+                Label{id:windRows;width:windScroll.availableWidth;wrapMode:Text.Wrap;text:page.viewSnapshot.windDetail||""}
+            }
+            Label{visible:!!page.wx.reason;Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#91600d";text:page.wx.reason||""}
         }
     }
     Dialog{
         id:qnhDialog;modal:true;title:"QNH für Streckenprofil";standardButtons:Dialog.Ok|Dialog.Cancel
         anchors.centerIn:Overlay.overlay;width:Math.min(380,Overlay.overlay.width-24)
-        onOpened:qnhInput.text=State.finite(page.profileQnh)?String(page.profileQnh):""
+        onOpened:qnhInput.text=State.finite(page.profileQnh)?String(Number(page.profileQnh.toFixed(1))):""
         ColumnLayout {
             anchors.left:parent.left;anchors.right:parent.right
-            TextField{id:qnhInput;Layout.fillWidth:true;placeholderText:"QNH hPa (optional)";inputMethodHints:Qt.ImhFormattedNumbersOnly}
-            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:"FL-Grenzen werden nur mit gültigem QNH näherungsweise in MSL dargestellt. Leeres Feld: FL-Grenzen bleiben offen."}
+            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:State.finite(page.effectiveProfileQnh)?"Verwendet: "+Math.round(page.effectiveProfileQnh)+" hPa · "+(State.finite(page.profileQnh)?"manuell":"METAR "+(page.departureWeather.station||"")):"QNH fehlt"}
+            TextField{id:qnhInput;Layout.fillWidth:true;placeholderText:State.finite(page.departureWeather.qnh)?String(Math.round(page.departureWeather.qnh)):"QNH hPa";inputMethodHints:Qt.ImhFormattedNumbersOnly}
+            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:"Manueller Wert in hPa. Leeres Feld: automatisch aus dem gespeicherten Start-METAR."}
         }
         onAccepted:{
             const q=RP.number(qnhInput.text)
@@ -955,7 +1009,7 @@ Page {
         anchors.centerIn:Overlay.overlay;width:Math.min(440,Overlay.overlay.width-24)
         ColumnLayout {
             anchors.left:parent.left;anchors.right:parent.right
-            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:"Einheitliche Reiseflughöhen · nur Reisezeit und Reiseverbrauch aus vorhandenen gültigen Winddaten. Keine Höhenempfehlung oder Geländefreiheitsprüfung."}
+            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:"Nur Reisezeit / Reiseverbrauch aus gespeicherten Winddaten. Übernehmen ersetzt alle Schenkelhöhen; Luftraum und Gelände separat prüfen."}
             Repeater{
                 model:heightCompare.visible?page.compareHeights():[]
                 delegate:RowLayout{

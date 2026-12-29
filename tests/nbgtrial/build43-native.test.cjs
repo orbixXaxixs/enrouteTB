@@ -213,3 +213,58 @@ test("low cruise reference is labelled; no above-table extrapolation or invalid 
     assert.deepEqual(x.route.phases,[]);
  }
 });
+
+test("build 50: per-leg OAT is sampled at leg altitude and estimated midpoint UTC; fallback is explicit",()=>{
+ const i=input(),legs=i.route.legs,wind=()=>({fromDeg:0,speedKt:0}),calls=[];
+ const temps=B.legTemperatures(legs,10000,100,wind,(index,epoch,ft)=>{calls.push([index,epoch,ft]);return index===0?10:NaN},6,15);
+ assert.deepEqual(calls,[[0,10540,2500],[1,11440,2500]]);
+ assert.deepEqual(temps.byLeg[legs[0].id],{c:10,source:"forecast"});
+ assert.deepEqual(temps.byLeg[legs[1].id],{c:6,source:"manual"});
+ assert.equal(temps.complete,true);
+ const metar=B.legTemperatures(legs,10000,100,wind,()=>NaN,null,0);
+ assert.equal(metar.byLeg[legs[1].id].c,0);assert.equal(metar.byLeg[legs[1].id].source,"metar");
+ assert.equal(B.legTemperatures(legs,10000,100,wind,()=>NaN,null,null).complete,false);
+ const t=B.legTemperatures(legs,10000,100,()=>null,()=>{throw Error("No estimated UTC")},0,null);
+ assert.equal(t.byLeg[legs[0].id].c,0);
+});
+test("build 50: distinct leg temperatures affect calculation and fallback note, not a global override",()=>{
+ const i=input();i.route.mode="curve";i.route.performanceOatC=null;
+ i.profile.planningCurve.basis="density";
+ i.route.performanceOatByLeg=Object.fromEntries(i.route.legs.map((l,j)=>[l.id,{c:j?18:8,source:j?"manual":"forecast"}]));
+ i.route.allowLowerReferenceEstimate=true;
+ const r=E.calculate(i);assert.equal(r.route.durationKind,"phased-estimate");
+ assert.deepEqual(r.route.temperatureFallback,["manual"]);
+ assert.notEqual(r.route.legs[0].cruisePerf.speed.kt,r.route.legs[1].cruisePerf.speed.kt);
+ const s=B.sessionForRoute(S.demo(),["A","B","C"],2500,{},"",0),v=T.project(s,r,i);
+ assert.match(v.fuel.note,/OAT-Rückfallebene.*manuelle Temperatur/);
+ assert.match(v.windDetail,/18 °C \(manuell\)/);
+ assert.match(T.reportText(v,"2000-01-01"),/OAT-Rückfallebene/);
+ const j=JSON.parse(JSON.stringify(i));j.route.performanceOatByLeg[j.route.legs[1].id]={c:null,source:"missing"};
+ assert.equal(E.calculate(j).route.flightFuelL,null);
+});
+test("build 50: taxi and additional landing fuel affect balances, mass, log and export once, including FL95 allowances",()=>{
+ const i=input(),before=E.calculate(i);i.profile.taxiL=3.5;i.profile.landingAllowanceL=2.25;
+ i.flightOverrides={"profile.taxiL":3.5,"profile.landingAllowanceL":2.25};
+ const after=E.calculate(i);
+ near(after.fuel.requiredL,before.fuel.requiredL+3.75);
+ near(after.fuel.afterLandingL,before.fuel.arrivalL-3.75);
+ near(after.mass.takeoff.massKg,before.mass.takeoff.massKg-1.5*.72);
+ near(after.mass.afterLanding.massKg,before.mass.arrival.massKg-3.75*.72);
+ near(after.navlog.at(-1).fuelRemainingL,after.fuel.arrivalL);
+ const s=B.sessionForRoute(S.demo(),["A","B","C"],2500,{},"",0),v=T.project(s,after,i);
+ assert.equal(v.fuel.details.filter(x=>x.label.includes("Landepauschale")).length,1);
+ near(v.fuel.details.find(x=>x.label.includes("Landepauschale")).value,2.25);
+ assert.match(T.reportText(v,"2000-01-01"),/Nach Landepauschale:/);
+ const remembered=B.rememberFlightInputs("","SYNTHETIC",i);
+ const restored=B.restoreFlightInputs(input(),remembered,"SYNTHETIC");
+ assert.equal(restored.profile.taxiL,3.5);assert.equal(restored.profile.landingAllowanceL,2.25);
+ const cleared=JSON.parse(JSON.stringify(i));cleared.profile.landingAllowanceL=null;cleared.flightOverrides["profile.landingAllowanceL"]=null;
+ assert.equal(E.calculate(cleared).fuel.requiredL,null);
+});
+test("build 50: profile zoom stays inside route and runway comparison uses a common scale with missing distances",()=>{
+ const z=S.profileZoom(80,1,0,4,.5);assert.deepEqual(z,{start:30,end:50,span:20,zoom:4});
+ assert.deepEqual(S.profileWindow(80,4,100),{start:60,end:80,span:20,zoom:4});
+ const g=S.runwayGraph({needRollM:300,needTotalM:550,availableRollM:250,availableTotalM:900});
+ assert.equal(g.scale,900);assert.equal(g.rows[0].exceeds,true);assert.equal(g.rows[1].exceeds,false);
+ assert.equal(S.runwayGraph({needRollM:300,needTotalM:550}).rows[1].availableFraction,null);
+});

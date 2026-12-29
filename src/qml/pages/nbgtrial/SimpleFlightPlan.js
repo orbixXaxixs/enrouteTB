@@ -71,8 +71,9 @@ function bounded(x,a,b,y,z){
     if(![x,a,b,y,z].every(v=>num(v)!==null)||b<=a||x<a-1e-7||x>b+1e-7)return null
     return y+(z-y)*Math.max(0,Math.min(1,(x-a)/(b-a)))
 }
-function modelAir(c,route,h){
-    const a=planningAir(h,route.performanceQnh,route.performanceOatC)
+function modelAir(c,route,h,leg){
+    const sample=route.performanceOatByLeg&&route.performanceOatByLeg[leg.id]
+    const a=planningAir(h,route.performanceQnh,sample?sample.c:route.performanceOatC)
     return a&&a.pressure<=c.maxHeight+1e-7?a:null
 }
 // Lower endpoint estimates are explicit opt-in for the native draft planner.
@@ -85,7 +86,7 @@ function cruiseAt(profile,route,leg){
     if(!["curve","nativeCurve"].includes(route.mode))return profile.cruise
     const c=route.mode==="curve"?profile.planningCurve:profile.nativeCurve
     if(!c)return null
-    const a=modelAir(c,route,leg.altitudeFtMSL)
+    const a=modelAir(c,route,leg.altitudeFtMSL,leg)
     if(!a)return null
     const h=referenceHeight(route,a[c.basis],c.cLow),tas=bounded(h,c.cLow,c.cHigh,c.cTasLow,c.cTasHigh),flow=bounded(h,c.cLow,c.cHigh,c.cFuelLow,c.cFuelHigh)
     return pos(tas)!==null&&pos(flow)!==null?{speed:{basis:"TAS",kt:tas},fuelLph:flow,lowerReferenceUsed:h>a[c.basis]+1e-7}:null
@@ -97,7 +98,7 @@ function curvedTransition(leg,a,b,profile,wind,route){
     const count=Math.ceil(Math.abs(b-a)/50)
     let minutes=0,dist=0,fuel=0,weightedTas=0,steps=[],lowerReferenceUsed=false
     for(let i=0;i<=count*2;i++){
-        const h=a+(b-a)*i/(count*2),air=modelAir(c,route,h)
+        const h=a+(b-a)*i/(count*2),air=modelAir(c,route,h,leg)
         if(!air)return {ok:false,why:"Druckhöhe/Temperatur fehlt oder Höhenbereich überschritten"}
         const performanceHeight=referenceHeight(route,air[c.basis],c.sLow)
         if(climb&&performanceHeight>air[c.basis]+1e-7)lowerReferenceUsed=true
@@ -151,6 +152,10 @@ function routePlan(route,profile,wind,context,module){
         if(t===null)allBasic=false
     }
     r.legs=basic
+    if(["curve","nativeCurve"].includes(route.mode)&&route.performanceOatByLeg){
+        r.temperatureFallback=legs.map(l=>route.performanceOatByLeg[l.id]).filter(v=>v&&["manual","metar"].includes(v.source)).map(v=>v.source)
+        r.temperatureFallback=Array.from(new Set(r.temperatureFallback))
+    }
     function markLowerReference(){
         r.lowerReferenceUsed=true
         addIssue(r,module,"lower-reference","Unterhalb der Leistungstabelle: unterster Referenzwert als Schätzung, kein Handbuchnachweis.","warning")
@@ -252,9 +257,9 @@ function tankState(profile,plan,r){
     }
     return {rows:rows,totalL:sum(rows.map(t=>t.quantityL))}
 }
-function fuelPlan(profile,plan,route,alternate,tanks){
+function fuelPlan(profile,plan,route,alternate,tanks,overrides){
     const r={issues:[],availableL:tanks?tanks.totalL:null,taxiL:nonneg(profile.taxiL),tripL:route.flightFuelL,
-        cruiseEstimateL:route.cruiseFuelL,landingAllowanceL:route.durationKind==="allowance-estimate"?0:nonneg(profile.landingAllowanceL),
+        cruiseEstimateL:route.cruiseFuelL,landingAllowanceL:route.durationKind==="allowance-estimate"&&profile.landingAllowanceL===null&&!(overrides&&Object.prototype.hasOwnProperty.call(overrides,"profile.landingAllowanceL"))?0:nonneg(profile.landingAllowanceL),
         contingencyL:null,alternateL:null,holdingL:null,finalReserveL:null,requiredL:null,marginL:null,
         arrivalL:null,afterLandingL:null}
     const f=plan&&plan.fuel||{}
@@ -506,7 +511,7 @@ function calculate(input){
     if(plan.fuel&&plan.fuel.alternateMode==="route"&&input&&input.alternate)
         result.alternate=routePlan(input.alternate,p,input.alternateWind||input.wind,context,"alternate")
     const tanks=tankState(p,plan,result)
-    result.fuel=fuelPlan(p,plan,result.route,result.alternate,tanks)
+    result.fuel=fuelPlan(p,plan,result.route,result.alternate,tanks,input.flightOverrides)
     // Existing main-version fixed phase allowances: intentionally separate
     // from geometric phases, actual navlog, arrival mass and total fuel need.
     // They add to the whole-route cruise estimate, not physical phase traces.

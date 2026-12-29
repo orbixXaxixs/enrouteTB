@@ -81,6 +81,7 @@ ScrollView {
                 }
             }
         }
+        Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;visible:root.snapshot.log.length>0&&State.finite(root.snapshot.fuel.afterLandingL)&&State.finite(root.snapshot.log[root.snapshot.log.length-1].fuelRemainingL)&&root.snapshot.fuel.afterLandingL!==root.snapshot.log[root.snapshot.log.length-1].fuelRemainingL;text:"Rest nach Landepauschale: "+State.fmt(root.snapshot.fuel.afterLandingL,1,"l")}
         Button{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Planungsentwurf / PDF";enabled:!root.snapshot.presentationError&&root.snapshot.log.length>0;onClicked:root.intent({type:"pdf.save"})}
         Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;visible:root.snapshot.log.length===0;text:"Kein aktuelles Navigationslog. Eingaben oder Route prüfen.";color:theme.amber}
     }

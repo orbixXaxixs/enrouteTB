@@ -15,6 +15,7 @@ Item {
     property int section: 0
     property bool profileOpen: false
     property bool fullMap: false
+    property bool fullProfile: false
     property bool mapReloading: false
     property bool experimentalInputButton: false
     clip: true
@@ -27,7 +28,7 @@ Item {
     function showRunway(){selectSection(2);performanceBody.focusRunway()}
     Rectangle { anchors.fill: parent; color: theme.background }
     ColumnLayout {
-        anchors.fill: parent;spacing:0;visible:!root.fullMap
+        anchors.fill: parent;spacing:0;visible:!root.fullMap&&!root.fullProfile
         // The native page already owns its header. Never show a demo/reset
         // header on failure to construct the snapshot.
         Rectangle {
@@ -96,7 +97,8 @@ Item {
                             sourceComponent:root.mapComponent
                         }
                         Loader {
-                            id:profileLoader;anchors.fill:parent;active:root.profileOpen;visible:active;sourceComponent:root.profileComponent
+                            id:profileLoader;parent:root.fullProfile?fullProfileCanvas:mapViewport
+                            anchors.fill:parent;active:root.profileOpen||root.fullProfile;visible:active;sourceComponent:root.profileComponent
                         }
                         Label{anchors.centerIn:parent;width:parent.width-20;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.Wrap;visible:!root.profileOpen&&mapLoader.status===Loader.Error;text:"Karte nicht verfügbar";color:theme.muted}
                     }
@@ -143,6 +145,18 @@ Item {
         Rectangle {
             Layout.fillWidth:true;implicitHeight:22;color:theme.amberBackground
             Label{anchors.fill:parent;anchors.leftMargin:8;text:"Planungsentwurf · keine Flugfreigabe";color:theme.amber;font.pixelSize:10;verticalAlignment:Text.AlignVCenter}
+        }
+    }
+    Item {
+        id:fullProfileViewport;anchors.fill:parent;visible:root.fullProfile;clip:true
+        // Landscape layout even on phones whose system rotation is locked.
+        // On actual landscape screens this uses the full viewport without rotation.
+        Item {
+            id:fullProfileCanvas
+            anchors.centerIn:parent
+            width:parent.width<parent.height?parent.height:parent.width
+            height:parent.width<parent.height?parent.width:parent.height
+            rotation:parent.width<parent.height?90:0
         }
     }
     Item {

@@ -11,7 +11,9 @@ function blankTemplate(profile,oldPlan,departureEpoch,depFt,destFt){
         if(st.maxKg===0&&loads[st.id]===null)loads[st.id]=0
     const fuel={tank1:p(old.fuel1)}
     if(profile.tanks.some(t=>t.id==="tank2"))fuel.tank2=p(old.fuel2)
-    return {demoOnly:false,profile:copy(profile),
+    const initial=copy(profile)
+    if(initial.phaseAllowance&&initial.landingAllowanceL===null)initial.landingAllowanceL=0
+    return {demoOnly:false,profile:initial,
         route:{mode:profile.phaseAllowance&&n(profile.phaseAllowance.climbMin)!==null&&n(profile.phaseAllowance.descentMin)!==null&&profile.phaseAllowance.climbMin>=0&&profile.phaseAllowance.descentMin>=0&&profile.phaseAllowance.climbFlow>0&&n(profile.phaseAllowance.descentFlow)!==null&&profile.phaseAllowance.descentFlow>=0?"allowances":profile.nativeCurve?"nativeCurve":profile.planningCurve?"curve":"phased",departureElevationFtMSL:n(depFt),arrivalElevationFtMSL:n(destFt),legs:[]},
         context:{runwayReferenceSchema:2},runways:{takeoff:{},landing:{},alternate:{}},
         wind:{mode:"none",explicit:false,manual:{fromDeg:null,speedKt:null,source:"Manuelle Eingabe"}},
@@ -57,13 +59,17 @@ function sessionForRoute(base,waypointNames,commonFt,legElevations,departureLabe
 // Altitude revisions and input revisions are included. Also include entire
 // selected profile, exact route legs, weather basis and actual planned UTC,
 // so a snapshot from another profile/route/weather cannot retain the reference.
-function flightInput(session,template,route,routeIdentity,wind,weatherKey,now,qnh){
+function flightInput(session,template,route,routeIdentity,wind,weatherKey,now,qnh,temperatures){
     const t=copy(template)
     t.route=copy(route)
     // Draft-only lower-table estimate; strict engine clients remain bounded.
     t.route.allowLowerReferenceEstimate=true
     t.route.performanceQnh=n(qnh)
     t.route.performanceOatC=n(t.plan.performanceOatC)
+    if(temperatures){
+        t.route.performanceOatC=n(temperatures.fallbackC)
+        t.route.performanceOatByLeg=copy(temperatures.byLeg)
+    }
     t.wind=copy(wind||{mode:"none"})
     t.context={runwayReferenceSchema:2,takeoffReviewOnly:true,nowEpochSec:now,weatherKey:weatherKey||"",
         planKey:JSON.stringify([routeIdentity,session.revision||0,template.inputRevision||0,t.profile,t.route,
@@ -236,12 +242,16 @@ function restoreFlightInputs(template,raw,key){
     if(record.fuel&&[null,"none","route"].includes(record.fuel.alternateMode))plan.fuel.alternateMode=record.fuel.alternateMode
     if(t.profile.cruiseProfiles.some(p=>p.id===record.cruiseProfileId))plan.cruiseProfileId=record.cruiseProfileId
     if(Array.isArray(record.burnOrder)&&record.burnOrder.every(id=>t.profile.tanks.some(tank=>tank.id===id))&&new Set(record.burnOrder).size===record.burnOrder.length)plan.burnOrder=record.burnOrder.slice()
-    const allowed={"profile.climb.speed.kt":[1,300],"profile.climb.rateFtMin":[1,3000],"profile.climb.fuelLph":[0,300],
+    return restoreOverrides(t,record.flightOverrides)
+}
+function restoreOverrides(template,overrides){
+    const t=copy(template)
+    const allowed={"profile.taxiL":[0,100],"profile.climb.speed.kt":[1,300],"profile.climb.rateFtMin":[1,3000],"profile.climb.fuelLph":[0,300],
         "profile.descent.speed.kt":[1,300],"profile.descent.rateFtMin":[1,3000],"profile.descent.fuelLph":[0,300],
         "profile.landingAllowanceL":[0,100],"profile.reserveFuelLph":[1,300],"plan.performanceOatC":[-80,60]}
     t.flightOverrides={}
     for(const k of Object.keys(allowed)){
-        const v=record.flightOverrides&&record.flightOverrides[k],range=allowed[k]
+        const v=overrides&&overrides[k],range=allowed[k]
         if(v!==null&&(n(v)===null||v<range[0]||v>range[1]))continue
         const parts=k.split("."),last=parts.pop();let target=t
         for(const part of parts)target=target[part]
@@ -288,7 +298,7 @@ function decodeMetar(raw){
     if(wx.length)lines.push({label:"Wetter",value:wx.join(", ")})
     return {lines:lines,from:from,speed:speed,gust:gust,variable:variable,oat:oat,qnh:qnh}
 }
-if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{rememberFlightInputs,restoreFlightInputs,decodeMetar})
+if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{rememberFlightInputs,restoreFlightInputs,restoreOverrides,decodeMetar})
 
 // V3 active draft: one local owner. Route keys identify ordered geometry; the
 // native wind/height session is used only for the initial migration.
@@ -367,3 +377,25 @@ function runwayDraft(raw,fieldKey,id){
     return r&&Array.isArray(r.rows)?r.rows.find(x=>x.runwayId===(id===undefined?r.selected:id))||null:null
 }
 if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{explicitHeights,activeDraft,readActive,preferredPhaseMode,mergeMetars,rememberRunway,runwayDraft})
+
+// Independent per-leg representative OAT; the weather adapter supplies a bounded
+// sample at the leg midpoint. Estimated times use selected cruise TAS and the
+// actual planning wind, not weather refreshes or the moving wall clock.
+function legTemperatures(legs,epoch,tas,windForLeg,sample,manual,metar){
+    function temperature(v){return n(v)!==null&&v>=-80&&v<=60?v:null}
+    const m=temperature(manual),obs=temperature(metar)
+    const fallbackC=m!==null?m:obs,fallbackSource=m!==null?"manual":obs!==null?"metar":"missing"
+    const byLeg={};let elapsed=n(epoch)
+    for(let i=0;i<legs.length;i++){
+        const l=legs[i],w=windForLeg(l),speed=n(tas);let mid=null
+        if(elapsed!==null&&speed!==null&&speed>0&&w&&(w.speedKt===0||n(w.fromDeg)!==null)&&n(w.speedKt)!==null&&w.speedKt>=0&&n(l.trackTrueDeg)!==null&&n(l.distanceNM)!==null&&l.distanceNM>0){
+            const a=((w.speedKt===0?0:w.fromDeg)-l.trackTrueDeg)*Math.PI/180,cross=w.speedKt*Math.sin(a)
+            const gs=Math.abs(cross)<speed?Math.sqrt(speed*speed-cross*cross)-w.speedKt*Math.cos(a):0
+            if(gs>0){const duration=l.distanceNM/gs*3600;mid=elapsed+duration/2;elapsed+=duration}else elapsed=null
+        }else elapsed=null
+        const value=mid!==null&&n(l.altitudeFtMSL)!==null?temperature(sample(i,mid,l.altitudeFtMSL)):null
+        byLeg[l.id]={c:value!==null?value:fallbackC,source:value!==null?"forecast":fallbackSource}
+    }
+    return {byLeg:byLeg,fallbackC:fallbackC,complete:legs.length>0&&legs.every(l=>byLeg[l.id].c!==null)}
+}
+if(typeof module!=="undefined"&&module.exports)module.exports.legTemperatures=legTemperatures
