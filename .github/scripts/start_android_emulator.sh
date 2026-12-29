@@ -12,6 +12,9 @@ SDKMANAGER="$SDK/cmdline-tools/latest/bin/sdkmanager"
 AVDMANAGER="$SDK/cmdline-tools/latest/bin/avdmanager"
 EMU="$SDK/emulator/emulator"
 
+sudo apt-get update
+sudo apt-get install -y tesseract-ocr tesseract-ocr-deu imagemagick
+tesseract --list-langs
 test -c /dev/kvm
 sudo chmod 666 /dev/kvm
 "$SDKMANAGER" "platform-tools" "emulator" "platforms;android-36" "build-tools;36.0.0" "system-images;android-36;google_apis;x86_64"
