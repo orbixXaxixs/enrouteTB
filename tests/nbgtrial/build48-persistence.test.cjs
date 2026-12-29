@@ -90,3 +90,36 @@ test("native UI owns persisted settings, no periodic wind invalidation, no legac
  assert.match(page,/if\(action\.type==="map.full"\)\{mapFull=!mapFull/);
  assert.match(workspace,/parent:root.fullMap\?fullMapViewport:mapViewport/);
 });
+
+test("reopen keeps submitted weather and geometry without a live station, with manual override and field isolation",()=>{
+ const t=template(),s=B.sessionForRoute(S.demo(),["A","B"],2500,{},"",1),i=input(s,t,"route"),c=E.calculate(i);
+ const opt=B.runwayOptions(["RWY 01/19 900 x 30 m GRASS; 01 TORA 850 m; TODA 950 m"],12)[0];
+ const d=R.runwayDraftWithMetadata({runwayId:"01",surface:0,grassPct:20,safetyPct:25,manual:false,submitted:true},opt);
+ const fresh=R.currentTakeoffDraft(d,c.mass.takeoff,i.context.planKey,120,{qnh:1013.25,oat:10,station:"XXXX",time:"SYNTHETIC"});
+ const saved=B.rememberRunway("","TEST-A",fresh),restored=B.runwayDraft(saved,"TEST-A");
+ assert.equal(restored.lengthM,900);assert.equal(restored.widthM,30);assert.equal(restored.heading,12);assert.equal(restored.surface,2);
+ assert.equal(restored.toraM,850);assert.equal(restored.todaM,950);assert.equal(restored.weatherTime,"SYNTHETIC");
+ const live=R.recalculateTakeoff(fresh,i,c,120,{qnh:1013.25,oat:10}),offline=R.recalculateTakeoff(restored,i,c,NaN,{});
+ assert.ok(live);assert.deepEqual(offline,live);
+ assert.equal(B.runwayDraft(saved,"TEST-B"),null);
+ assert.equal(R.currentTakeoffDraft({...restored,manualQnh:true,qnh:""},c.mass.takeoff,"x",120,{qnh:1012}).qnh,"");
+ const override=R.runwayDraftWithMetadata({...restored,toraM:800,surface:1,autoRunwayFields:{...restored.autoRunwayFields,toraM:false,surface:false}},opt);
+ assert.equal(override.toraM,800);assert.equal(override.surface,1);
+ assert.equal(R.runwayDraftWithMetadata({runwayId:"01"},B.runwayOptions(["RWY 01/19 900 x 30 m GRASS"])[0]).toraM,undefined);
+ const missing=R.currentTakeoffDraft({runwayId:"01"},c.mass.takeoff,"x",NaN,{});
+ assert.equal(missing.qnh,"");assert.equal(missing.oat,"");
+});
+test("runway drawing uses separate physical scale and directional comparison",()=>{
+ const g=S.runwayGraph({needRollM:510,needTotalM:660,availableRollM:500,availableTotalM:950,piste:{lengthM:900,widthM:30,surface:2,id:"01",oppositeId:"19"}});
+ assert.equal(g.scale,950);assert.equal(g.length,900);assert.equal(g.rows[0].exceeds,true);assert.equal(g.rows[1].exceeds,false);
+ assert.equal(S.runwayGraph({piste:{lengthM:900}}).rows[0].available,null);
+ assert.equal(S.runwayGraph({needRollM:510,needTotalM:660,piste:{lengthM:900}}).rows[1].exceeds,false);
+});
+test("expandable overview shares navlog distance time altitude and leg fuel, not total required fuel",()=>{
+ const t=template(),s=B.sessionForRoute(S.demo(),["A","B","C"],2500,{"0":3100,"1":1800},"",1),i=input(s,t,"route"),c=E.calculate(i),v=T.project(s,c,i);
+ assert.equal(v.log.length,2);assert.deepEqual(v.log.map(l=>l.altitudeFt),[3100,1800]);
+ assert.deepEqual(v.log.map(l=>l.fuelL),c.navlog.map(l=>l.fuelL));
+ assert.ok(Math.abs(v.log.reduce((sum,l)=>sum+l.fuelL,0)-c.route.flightFuelL)<1e-8);
+ assert.ok(Math.abs(v.log.reduce((sum,l)=>sum+l.min,0)-v.summary.minutes)<1e-8);
+ assert.ok(v.summary.requiredL>c.route.flightFuelL);
+});

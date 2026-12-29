@@ -84,7 +84,11 @@ Page {
     readonly property string nativeWaypointKey: waypointToken()
     readonly property string aircraftKey: AircraftData.aircraftPreferenceKey(nativeProfile)
     readonly property var routeBriefingLocations: frozenMetars
-    readonly property var departureWeather: routeBriefingLocations.length&&routeBriefingLocations[0].index===0?routeBriefingLocations[0]:({})
+    readonly property var departureWeather: {
+        const wp=airfieldForStage("takeoff")
+        const key=wp&&wp.isValid?JSON.stringify([wp.shortName,wp.coordinate.latitude,wp.coordinate.longitude]):""
+        return routeBriefingLocations.find(r=>r.key===key)||({})
+    }
     readonly property real effectiveProfileQnh: State.finite(profileQnh)?profileQnh:State.finite(departureWeather.qnh)?departureWeather.qnh:NaN
     readonly property var displayTrajectory: {
         if(calculation.route.phases.length)return Engine.visualTrajectory(calculationInput,calculation,departureWeather.oat)
@@ -105,7 +109,7 @@ Page {
     function runwayOptionsForStage(stage){
         const wp=airfieldForStage(stage)
         if(!wp||!wp.isValid)return []
-        return Bridge.runwayOptions(wp.tabularDescription)
+        return Bridge.runwayOptions(wp.tabularDescription,wp.mapRunwayOrientation)
     }
     function runwayFieldKey(stage){
         const wp=airfieldForStage(stage)
@@ -134,8 +138,15 @@ Page {
     function refreshMetars(index){
         frozenMetars=Bridge.mergeMetars(frozenMetars,briefingLocations(),index)
         rememberActive()
-        if(runwayDialog.visible&&runwayDialog.fieldKey===runwayFieldKey("takeoff"))
+        if(runwayDialog.visible&&runwayDialog.fieldKey===runwayFieldKey("takeoff")){
             runwayDialog.updateWeather(departureWeather)
+            runwayDialog.persist()
+        }else if(index===0){
+            const key=runwayFieldKey("takeoff"),saved=Bridge.runwayDraft(draftSettings.runwayInputsJson,key)
+            const wp=airfieldForStage("takeoff")
+            if(saved)setRunwayDraft(key,Reference.currentTakeoffDraft(saved,calculation.mass.takeoff,calculationInput.context.planKey,
+                wp&&wp.isValid?wp.coordinate.altitude:NaN,departureWeather))
+        }
     }
     Connections {
         target:WeatherDataProvider
@@ -151,11 +162,16 @@ Page {
     function takeoffCalculation(input){
         const base=Engine.calculate(input),wp=airfieldForStage("takeoff")
         const saved=Bridge.runwayDraft(draftSettings.runwayInputsJson,runwayFieldKey("takeoff"))
-        const ref=Reference.recalculateTakeoff(saved,input,base,wp&&wp.isValid?wp.coordinate.altitude:NaN,departureWeather)
-        if(!ref)return base
-        // All views and PDF use this same result, not a second UI-only number.
-        base.runways.takeoff=Engine.runwayPlan("takeoff",ref,base.mass.takeoff,input.context)
-        base.issues=base.issues.filter(i=>i.stage!=="takeoff").concat(base.runways.takeoff.issues.map(i=>Object.assign({},i,{stage:"takeoff"})))
+        const options=runwayOptionsForStage("takeoff")
+        const selected=saved?options.find(r=>r.id===saved.runwayId):options.length===1?options[0]:null
+        const data=Reference.runwayDraftWithMetadata(saved|| (selected?{runwayId:selected.id}:null),selected)
+        const ref=Reference.recalculateTakeoff(data,input,base,wp&&wp.isValid?wp.coordinate.altitude:NaN,departureWeather)
+        if(ref){
+            // All views and PDF use this same result, not a second UI-only number.
+            base.runways.takeoff=Engine.runwayPlan("takeoff",ref,base.mass.takeoff,input.context)
+            base.issues=base.issues.filter(i=>i.stage!=="takeoff").concat(base.runways.takeoff.issues.map(i=>Object.assign({},i,{stage:"takeoff"})))
+        }
+        base.runways.takeoff.piste=Reference.runwayMetadata(data)
         return base
     }
     readonly property var profileSummary: Bridge.profileSummary(sampledRoute===nativeWaypointKey?profileSamples:[],route.legs,displayTrajectory.kind==="calculated"?displayTrajectory.phases:calculation.route.phases,effectiveProfileQnh,

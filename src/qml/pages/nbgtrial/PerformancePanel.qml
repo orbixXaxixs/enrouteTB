@@ -29,7 +29,7 @@ ScrollView {
                     Label{Layout.fillWidth:true;text:"Startleistung";font.bold:true;font.pixelSize:18;color:theme.ink}
                     ToolButton{visible:runwayCard.plot!==null;text:root.runwayGraphic?"Zahlen":"Grafik";onClicked:root.runwayGraphic=!root.runwayGraphic}
                 }
-                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;text:root.snapshot.waypoints.length?root.snapshot.waypoints[0].name+(runwayCard.result.runwayId?" · "+runwayCard.result.runwayId:""):"Startplatz fehlt"}
+                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;text:root.snapshot.waypoints.length?root.snapshot.waypoints[0].name+((runwayCard.result.runwayId||(runwayCard.plot&&runwayCard.plot.id))?" · "+(runwayCard.result.runwayId||runwayCard.plot.id):""):"Startplatz fehlt"}
                 Repeater {
                     model:root.runwayGraphic&&runwayCard.plot?[]:[{k:"Startrollstrecke / TORA",need:runwayCard.result.needRollM,available:runwayCard.result.availableRollM},
                            {k:"Startstrecke / TODA",need:runwayCard.result.needTotalM,available:runwayCard.result.availableTotalM}]
@@ -46,49 +46,82 @@ ScrollView {
                 ColumnLayout {
                     visible:root.runwayGraphic&&runwayCard.plot!==null
                     Layout.fillWidth:true;spacing:5
-                    Label{Layout.fillWidth:true;color:theme.muted;font.pixelSize:11;text:"Streckenvergleich · gleicher Maßstab"}
-                    Repeater{
-                        model:root.runwayGraphic&&runwayCard.plot?runwayCard.plot.rows:[]
-                        delegate:ColumnLayout{
-                            required property var modelData
-                            Layout.fillWidth:true;spacing:3
-                            RowLayout{
-                                Layout.fillWidth:true
-                                Label{Layout.fillWidth:true;font.bold:true;text:modelData.name;color:theme.ink}
-                                Label{font.bold:true;color:modelData.exceeds?"#ad463b":theme.action;text:State.fmt(modelData.need,0,"m")+" / "+State.fmt(modelData.available,0,"m")}
-                            }
-                            Item{
-                                Layout.fillWidth:true;Layout.preferredHeight:30
-                                // Only actual published/entered distances get a runway rail.
-                                Rectangle{
-                                    visible:modelData.availableFraction!==null
-                                    anchors.left:parent.left;anchors.verticalCenter:parent.verticalCenter
-                                    height:26;width:parent.width*(modelData.availableFraction??0);radius:3;color:"#52696a"
-                                    Rectangle{anchors.left:parent.left;anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;height:1;color:"#dce6e6"}
+                    Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;font.pixelSize:11
+                        text:runwayCard.plot&&runwayCard.plot.length!==null?
+                            "Bahnlänge "+State.fmt(runwayCard.plot.length,0,"m")+(runwayCard.plot.width!==null?" · Breite "+State.fmt(runwayCard.plot.width,0,"m"):"")+" · Breite schematisch":
+                            "Physische Bahnlänge unbekannt · Distanzvergleich"}
+                    Item {
+                        Layout.fillWidth:true;Layout.preferredHeight:110
+                        // A horizontal top-down strip, drawn in the selected takeoff
+                        // direction. Physical geometry is never a declared distance.
+                        Canvas {
+                            id:strip;anchors.fill:parent
+                            property var plot:runwayCard.plot
+                            onPlotChanged:requestPaint()
+                            onWidthChanged:requestPaint()
+                            onHeightChanged:requestPaint()
+                            onPaint:{
+                                const c=getContext("2d");c.clearRect(0,0,width,height)
+                                const g=plot;if(!g||width<30)return
+                                const x=12,span=width-24,y=34,roll=g.rows[0],total=g.rows[1]
+                                const px=f=>x+span*f
+                                function stroke(a,b,h,col,w){
+                                    c.strokeStyle=col;c.lineWidth=w;c.beginPath();c.moveTo(a,h);c.lineTo(b,h);c.stroke()
                                 }
-                                Rectangle{
-                                    anchors.left:parent.left;anchors.verticalCenter:parent.verticalCenter
-                                    height:12;width:parent.width*modelData.needFraction;radius:2
-                                    color:modelData.exceeds?"#bd5549":"#22a39b"
-                                    Rectangle{anchors.right:parent.right;anchors.verticalCenter:parent.verticalCenter;width:3;height:26;color:theme.ink}
+                                const length=g.length===null?0:g.length/g.scale
+                                if(length>0){
+                                    const end=px(length),h=Math.max(16,Math.min(32,g.width?span*g.width/g.scale:24))
+                                    c.fillStyle=g.surface===2?"#719b61":g.surface===1?"#55676c":"#a2adac"
+                                    c.fillRect(x,y-h/2,span*length,h)
+                                    for(let a=x+4;a<end;a+=9)stroke(a,Math.min(a+5,end),y,"#ffffff",1)
+                                    c.fillStyle="#233d3e";c.font="bold 11px sans-serif"
+                                    c.textAlign="left";c.fillText(g.id,x,15)
+                                    c.textAlign="right";c.fillText(g.oppositeId,end,15)
                                 }
+                                // Aircraft silhouette, nose points along the selected direction.
+                                if(g.id){
+                                    c.fillStyle="#163c40";c.beginPath()
+                                    c.moveTo(x+13,y);c.lineTo(x+1,y-2);c.lineTo(x-3,y-10)
+                                    c.lineTo(x-5,y-10);c.lineTo(x-4,y-2);c.lineTo(x-10,y-2)
+                                    c.lineTo(x-11,y-5);c.lineTo(x-12,y-5);c.lineTo(x-12,y+5)
+                                    c.lineTo(x-11,y+5);c.lineTo(x-10,y+2);c.lineTo(x-4,y+2)
+                                    c.lineTo(x-5,y+10);c.lineTo(x-3,y+10);c.lineTo(x+1,y+2);c.closePath();c.fill()
+                                }
+                                for(let i=0;i<2;i++){
+                                    const r=g.rows[i],h=61+i*21,col=i===0?"#22a39b":"#26718a"
+                                    if(r.availableFraction!==null){
+                                        stroke(x,px(r.availableFraction),h,"#a4b4b4",10)
+                                        c.strokeStyle="#52696a";c.beginPath();c.moveTo(px(r.availableFraction),h-7);c.lineTo(px(r.availableFraction),h+7);c.stroke()
+                                    }
+                                    if(r.needFraction!==null){
+                                        const limit=r.availableFraction===null?r.needFraction:Math.min(r.needFraction,r.availableFraction)
+                                        stroke(x,px(limit),h,col,5)
+                                        if(r.exceeds)stroke(px(limit),px(r.needFraction),h,"#bd5549",5)
+                                        c.strokeStyle=r.exceeds?"#bd5549":col;c.beginPath()
+                                        c.moveTo(px(r.needFraction),h-6);c.lineTo(px(r.needFraction),h+6);c.stroke()
+                                    }
+                                }
+                                c.font="10px sans-serif";c.fillStyle="#607674";c.textAlign="left";c.fillText("0 m",x,107)
+                                c.textAlign="right";c.fillText(Math.round(g.scale)+" m",width-12,107)
                             }
-                            Label{visible:modelData.available===null;text:"Verfügbare Distanz fehlt";color:theme.muted;font.pixelSize:11}
                         }
                     }
-                    RowLayout{
-                        Layout.fillWidth:true
-                        Label{text:"0 m";font.pixelSize:11;color:theme.muted}
-                        Item{Layout.fillWidth:true}
-                        Label{text:runwayCard.plot?State.fmt(runwayCard.plot.scale,0,"m"):"";font.pixelSize:11;color:theme.muted}
+                    Repeater{
+                        model:runwayCard.plot?runwayCard.plot.rows:[]
+                        delegate:ColumnLayout{
+                            required property var modelData
+                            Layout.fillWidth:true;spacing:2
+                            RowLayout{
+                                Layout.fillWidth:true
+                                Rectangle{width:10;height:8;radius:2;color:modelData.name.indexOf("Roll")===0?"#22a39b":"#26718a"}
+                                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;font.bold:true;text:modelData.name;color:theme.ink}
+                                Label{font.bold:true;color:modelData.exceeds?"#ad463b":theme.action;text:State.fmt(modelData.need,0,"m")+" / "+State.fmt(modelData.available,0,"m")}
+                            }
+                            Label{visible:modelData.available===null||modelData.need!==null;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;color:modelData.exceeds?"#ad463b":theme.muted
+                                text:modelData.available===null?"Veröffentlichte Distanz fehlt":modelData.need===null?"":(modelData.exceeds?"Fehlende Strecke: ":"Rechnerischer Rest: ")+State.fmt(Math.abs(modelData.available-modelData.need),0,"m")}
+                        }
                     }
-                    RowLayout{
-                        Layout.fillWidth:true
-                        Rectangle{width:12;height:8;radius:2;color:"#22a39b"}
-                        Label{text:"Bedarf";font.pixelSize:11;color:theme.muted}
-                        Rectangle{width:12;height:8;radius:2;color:"#52696a"}
-                        Label{Layout.fillWidth:true;text:"Verfügbar";font.pixelSize:11;color:theme.muted}
-                    }
+                    Label{visible:runwayCard.plot&&runwayCard.plot.restricted===true;Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#ad463b";text:"Piste laut Kartendaten eingeschränkt/gesperrt"}
                 }
                 Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.amber;font.pixelSize:12
                     text:runwayCard.result.comparisonStatus==="exceeds"?"Bedarf überschreitet verfügbare Strecke":runwayCard.result.estimateOnly?"FL95-Startstreckenschätzung · kein Handbuchnachweis":!State.finite(runwayCard.result.needTotalM)?"Startbedingungen und Handbuchwerte ergänzen.":!State.finite(runwayCard.result.availableTotalM)?"Veröffentlichte Pistenstrecken fehlen.":"Rechnerischer Vergleich"}

@@ -24,6 +24,7 @@ Dialog {
     property var errors:[]
     property bool manual:false
     property bool availableOpen:false
+    property bool geometryOpen:false
     title:"Startleistung"
     modal:true
     background:Rectangle{color:"#ffffff";radius:12;border.color:"#d4e0de"}
@@ -42,7 +43,9 @@ Dialog {
         stage=s;runwayOptions=Array.isArray(options)?options:[];fieldName=name||"";hasEndpoint=endpointAvailable===true
         fieldElevation=elevation;fieldWeather=Object.assign({},weather||{})
         if(!Number.isFinite(fieldWeather.qnh)&&Number.isFinite(qnh))fieldWeather.qnh=qnh
-        const base=saved||defaultsFor(runwayOptions.length===1?runwayOptions[0].id:"")
+        const initial=saved||defaultsFor(runwayOptions.length===1?runwayOptions[0].id:"")
+        const base=Reference.runwayDraftWithMetadata(initial,runwayOptions.find(r=>r.id===initial.runwayId))
+        geometryOpen=false
         manual=base.manual===true;availableOpen=!!(base.toraM||base.todaM)
         draft=Reference.currentTakeoffDraft(base,Reference.stageMass(calculation,s),input.context.planKey,fieldElevation,fieldWeather)
         errors=[];open()
@@ -60,12 +63,15 @@ Dialog {
         if(k==="qnh")d.manualQnh=true
         if(k==="oat")d.manualOat=true
         if(k==="elevation")d.manualElevation=true
+        if(["lengthM","widthM","heading","slope","surface","toraM","todaM","declaredSource"].includes(k))
+            d.autoRunwayFields=Object.assign({},d.autoRunwayFields||{},{[k]:false})
         d.submitted=false;draft=d;errors=[];persist()
     }
     function selectRunway(id){
         persist()
         const saved=loadRunway?loadRunway(fieldKey,id):null
-        const base=saved||defaultsFor(id);manual=base.manual===true
+        const base=Reference.runwayDraftWithMetadata(saved||defaultsFor(id),runwayOptions.find(r=>r.id===id));manual=base.manual===true
+        availableOpen=!!(base.toraM||base.todaM)
         draft=Reference.currentTakeoffDraft(base,Reference.stageMass(calculation,stage),input.context.planKey,fieldElevation,fieldWeather)
         persist();errors=[]
     }
@@ -116,11 +122,11 @@ Dialog {
             ComboBox{visible:root.stageRows.length>0;Layout.fillWidth:true;model:["Grundstrecken aus Profil","Grundstrecken manuell"]
                 currentIndex:root.manual?1:0;onActivated:{root.manual=index===1;root.edit("manual",root.manual)}}
             Label{visible:!root.manual;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11
-                text:root.draft.weatherStation?"Platzhöhe + METAR "+root.draft.weatherStation+" · Werte abgleichen":"Platzhöhe, QNH und Temperatur eingeben"}
+                text:root.draft.weatherStation?"Platzhöhe + METAR "+root.draft.weatherStation+" · "+(root.fieldWeather.station?"":"gespeichert · ")+"Werte abgleichen":"Platzhöhe, QNH und Temperatur eingeben"}
             ToolButton{visible:!root.manual;Layout.fillWidth:true;text:"METAR aktualisieren";onClicked:root.requestWeather(root.stage)}
             ToolButton{visible:!root.manual&&(root.draft.manualQnh===true||root.draft.manualOat===true);Layout.fillWidth:true;text:"QNH / Temperatur aus gespeichertem METAR"
                 onClicked:{
-                    root.draft=Object.assign({},root.draft,{manualQnh:false,manualOat:false,submitted:false})
+                    root.draft=Object.assign({},root.draft,{manualQnh:!Number.isFinite(root.fieldWeather.qnh),manualOat:!Number.isFinite(root.fieldWeather.oat),submitted:false})
                     root.updateWeather(root.fieldWeather);root.persist()
                 }}
             Repeater{
@@ -133,7 +139,7 @@ Dialog {
                 }
             }
             TextField{visible:root.manual;Layout.fillWidth:true;placeholderText:"Flughandbuch / Quelle";text:root.value("source");onTextEdited:root.edit("source",text)}
-            ComboBox{Layout.fillWidth:true;model:["Belag wählen","Hartbahn","Feste kurze Grasbahn"];currentIndex:Number(root.draft.surface)||0;onActivated:root.edit("surface",index)}
+            ComboBox{Layout.fillWidth:true;model:["Belag wählen","Hartbahn","Gras (Zustand prüfen)"];currentIndex:Number(root.draft.surface)||0;onActivated:root.edit("surface",index)}
             RowLayout{visible:root.draft.surface===2;Layout.fillWidth:true;Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:"Gras-Zuschlag (%)"}
                 TextField{Layout.preferredWidth:100;text:root.value("grassPct");inputMethodHints:Qt.ImhFormattedNumbersOnly;onTextEdited:root.edit("grassPct",text)}}
             RowLayout{Layout.fillWidth:true;Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:"Sicherheitszuschlag (%)"}
@@ -144,6 +150,14 @@ Dialog {
                 text:"Falls keine passende Profilreferenz vorliegt: Handbuch-Grundstrecken manuell eingeben."}
             Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#91600d";font.pixelSize:11
                 text:"FL95-Schätzung: Wind, Neigung und andere Korrekturen müssen in der Grundstrecke berücksichtigt sein. Kein Handbuchnachweis."}
+            Label{visible:root.draft.restricted===true;Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#ad463b";text:"Kartendaten: Piste eingeschränkt/gesperrt. Originalangaben prüfen."}
+            ToolButton{Layout.fillWidth:true;text:(root.geometryOpen?"Bahndaten ausblenden": "Bahndaten")+
+                (root.draft.lengthM?" · "+root.value("lengthM")+" m"+(root.draft.widthM?" × "+root.value("widthM")+" m":""):"")
+                onClicked:root.geometryOpen=!root.geometryOpen}
+            Repeater{model:root.geometryOpen?[["Bahnlänge (m)","lengthM"],["Breite (m)","widthM"],["Pistenkurs (° wahr)","heading"],["Neigung (%)","slope"]]:[]
+                delegate:RowLayout{required property var modelData;Layout.fillWidth:true
+                    Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:modelData[0]}
+                    TextField{Layout.preferredWidth:100;placeholderText:"—";text:root.value(modelData[1]);inputMethodHints:Qt.ImhFormattedNumbersOnly;onTextEdited:root.edit(modelData[1],text)}}}
             ToolButton{Layout.fillWidth:true;text:root.availableOpen?"Verfügbare Strecken ausblenden":"TORA / TODA ergänzen (optional)";onClicked:root.availableOpen=!root.availableOpen}
             Repeater{model:root.availableOpen?[["TORA (m)","toraM"],["TODA (m)","todaM"]]:[]
                 delegate:RowLayout{required property var modelData;Layout.fillWidth:true;Label{Layout.fillWidth:true;text:modelData[0]}

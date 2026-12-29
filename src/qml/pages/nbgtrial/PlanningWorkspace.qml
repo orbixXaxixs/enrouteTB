@@ -14,6 +14,7 @@ Item {
     readonly property bool compact: width < 720
     property int section: 0
     property bool profileOpen: false
+    property bool legSummaryOpen: false
     property bool fullMap: false
     property bool fullProfile: false
     property bool mapReloading: false
@@ -45,7 +46,16 @@ Item {
                 }
                 Label {Layout.fillWidth:true;elide:Text.ElideRight;font.pixelSize:12;color:theme.muted;text:root.snapshot.aircraft||"Flugzeug wählen"}
                 Rectangle{Layout.fillWidth:true;implicitHeight:1;color:theme.border}
-                GridLayout {
+                AbstractButton {
+                    id:legToggle;objectName:"plannerLegSummaryToggle"
+                    Layout.fillWidth:true;enabled:root.snapshot.log.length>0
+                    Accessible.name:root.legSummaryOpen?"Schenkelübersicht einklappen":"Schenkelübersicht ausklappen"
+                    onClicked:root.legSummaryOpen=!root.legSummaryOpen
+                    background:Rectangle{color:legToggle.down?theme.soft:"transparent";radius:4}
+                    implicitHeight:metricRow.implicitHeight+4
+                    contentItem:RowLayout {
+                    id:metricRow
+                    GridLayout {
                     Layout.fillWidth:true;columns:4;columnSpacing:4
                     Repeater {
                         model:[{k:"Strecke",v:State.fmt(root.snapshot.summary.distanceNM,1,"NM")},
@@ -59,6 +69,37 @@ Item {
                             Label{Layout.fillWidth:true;elide:Text.ElideRight;text:modelData.k;color:theme.muted;font.pixelSize:11}
                             Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:modelData.v;color:theme.action;font.bold:true;font.pixelSize:14}
                         }
+                    }
+                    }
+                    Label{visible:root.snapshot.log.length>0;text:root.legSummaryOpen?"▴":"▾";color:theme.action;font.pixelSize:16}
+                    }
+                }
+                Rectangle{visible:root.legSummaryOpen&&root.snapshot.log.length>0;Layout.fillWidth:true;implicitHeight:1;color:theme.border}
+                ScrollView {
+                    id:legScroll;objectName:"plannerLegSummary"
+                    visible:root.legSummaryOpen&&root.snapshot.log.length>0
+                    Layout.fillWidth:true;Layout.preferredHeight:Math.min(legRows.implicitHeight,Math.max(90,Math.min(200,root.height*0.28)))
+                    clip:true;contentWidth:availableWidth;contentHeight:legRows.implicitHeight
+                    ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
+                    ColumnLayout{
+                        id:legRows;width:legScroll.availableWidth;spacing:5
+                        Repeater {
+                            model:root.snapshot.log
+                            delegate:ColumnLayout {
+                                required property var modelData
+                                id:legRow
+                                Layout.fillWidth:true;spacing:2
+                                Label{Layout.fillWidth:true;text:modelData.name;elide:Text.ElideRight;font.bold:true;font.pixelSize:12;color:theme.ink}
+                                GridLayout{
+                                    Layout.fillWidth:true;columns:4;columnSpacing:4
+                                    Repeater{
+                                        model:[State.fmt(legRow.modelData.nm,1,"NM"),State.fmt(legRow.modelData.min,1,"min"),State.fmt(legRow.modelData.altitudeFt,0,"ft"),State.fmt(legRow.modelData.fuelL,1,"l")]
+                                        delegate:Label{required property string modelData;Layout.fillWidth:true;Layout.preferredWidth:1;Layout.minimumWidth:0;text:modelData;elide:Text.ElideRight;color:theme.action;font.pixelSize:12}
+                                    }
+                                }
+                            }
+                        }
+                        Label{Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:10;color:theme.muted;text:"Schenkelverbrauch ohne Rollen/Start, Landepauschale und Reserven."}
                     }
                 }
             }

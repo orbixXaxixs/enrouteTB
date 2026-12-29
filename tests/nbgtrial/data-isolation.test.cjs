@@ -48,10 +48,16 @@ test("old settings supply only draft inputs and exact-aircraft loads, not calcul
  assert.equal(B.initialLoadPreferences({planReserveMin:35},"A","","","",{}).reserveMin,undefined);
  assert.equal(B.initialLoadPreferences({},"A","","","",{fuel1:-10}).fuel1,null);
 });
-test("piste choices contain only explicit identifiers, no presumed declared distances",()=>{
+test("piste choices retain physical metadata without inventing declared distances",()=>{
  const r=B.runwayOptions(["RWY 09L/27R 600 x 20 m GRASS; 09L TORA 500 m","RWY 36 500 m; 18 LDA 450 m","RWY 00/37","not a runway"]);
- assert.deepEqual(r,[{id:"09L"},{id:"27R"},{id:"36"},{id:"18"}]);
- assert.ok(r.every(x=>Object.keys(x).length===1));
+ assert.deepEqual(r.map(x=>x.id),["09L","27R","36","18"]);
+ assert.deepEqual(r[0],{id:"09L",oppositeId:"27R",length:600,width:20,surface:"GRASS",tora:500});
+ assert.deepEqual(r[1],{id:"27R",oppositeId:"09L",length:600,width:20,surface:"GRASS"});
+ assert.equal(r[2].tora,undefined);assert.equal(r[3].lda,450);
+ assert.deepEqual(B.runwayOptions(["RWY 08/26 700 x 20 m ASPH TORA 650 m TODA 700 m"],84).map(x=>[x.heading,x.tora,x.toda]),[[84,undefined,undefined],[264,undefined,undefined]]);
+ const d=B.runwayOptions(["RWY 08 700 x 20 m ASPH — 84°T; TORA 650 m; TODA 720 m; SLOPE +1.5%"],84)[0];
+ assert.equal(d.heading,84);assert.equal(d.slope,1.5);assert.equal(d.tora,650);assert.equal(d.toda,720);
+ assert.equal(B.runwayOptions(["RWY 08 TORA 650 m; TORA 600 m"])[0].tora,null);
 });
 test("test APK uses only the new planner plus the native aircraft data module",()=>{
  const cmake=read("src/CMakeLists.txt"),page=read(Q+"nbgtrial/NbgTrialPage.qml"),aircraft=read(Q+"AircraftPage.qml");

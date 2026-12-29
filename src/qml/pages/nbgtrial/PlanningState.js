@@ -167,12 +167,18 @@ function profileZoom(total,zoom,start,nextZoom,anchor){
 }
 // Distances share a single scale. Missing declared distances remain unknown.
 function runwayGraph(result){
-    if(!result||!finite(result.needRollM)||!finite(result.needTotalM)||result.needRollM<=0||result.needTotalM<result.needRollM)return null
+    if(!result)return null
     const available=v=>finite(v)&&v>0?v:null
-    const rows=[{name:"Roll / TORA",need:result.needRollM,available:available(result.availableRollM)},
-        {name:"Gesamt / TODA",need:result.needTotalM,available:available(result.availableTotalM)}]
-    const scale=Math.max(...rows.map(r=>Math.max(r.need,r.available||0)))
-    return {scale:scale,rows:rows.map(r=>Object.assign({},r,{needFraction:r.need/scale,availableFraction:r.available===null?null:r.available/scale,exceeds:r.available!==null&&r.need>r.available}))}
+    const piste=result.piste||{},length=available(piste.lengthM),width=available(piste.widthM)
+    const roll=available(result.needRollM),total=available(result.needTotalM)
+    const validNeeds=roll!==null&&total!==null&&total>=roll
+    const rows=[{name:"Roll / TORA",need:validNeeds?roll:null,available:available(result.availableRollM)},
+        {name:"Gesamt / TODA",need:validNeeds?total:null,available:available(result.availableTotalM)}]
+    const scale=Math.max(length||0,...rows.map(r=>Math.max(r.need||0,r.available||0)))
+    if(scale<=0)return null
+    return {scale:scale,length:length,width:width,id:piste.id||result.runwayId||"",oppositeId:piste.oppositeId||"",
+        surface:piste.surface,heading:piste.heading,slope:piste.slope,restricted:piste.restricted===true,
+        rows:rows.map(r=>Object.assign({},r,{needFraction:r.need===null?null:r.need/scale,availableFraction:r.available===null?null:r.available/scale,exceeds:r.available!==null&&r.need!==null&&r.need>r.available}))}
 }
 function barRatio(need, available) {
     return finite(need)&&need>=0&&finite(available)&&available>0 ? clamp(need/available,0,1) : null

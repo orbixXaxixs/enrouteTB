@@ -191,22 +191,90 @@ function initialLoadPreferences(profile,key,rememberedJson,legacyJson,legacyKey,
     }
     return out
 }
-// Installed chart description is used for runway identifiers alone.
-// Neither orientation nor physical strip length is a declared distance.
-function runwayOptions(description){
-    const ids=[]
-    function add(id){id=id.toUpperCase();if(!ids.includes(id))ids.push(id)}
-    for(const raw of description||[]){
+// Physical runway data and explicitly declared directional distances are separate.
+function runwayOptions(description, orientation) {
+    var rows=[], byId={}
+    function normalize(a){return ((a%360)+360)%360}
+    function number(v){return p(v)}
+    function positive(v){return v!==null&&v>0}
+    function get(id){
+        id=id.toUpperCase()
+        if(!byId[id]){byId[id]={id:id};rows.push(byId[id])}
+        return byId[id]
+    }
+    function merge(row,key,value){
+        if(row[key]===undefined)row[key]=value
+        else if(row[key]!==value)row[key]=null // conflicting records are unknown
+    }
+    function delta(a,b){return Math.abs(normalize(a-b+180)-180)}
+    function nominal(id){return normalize(Number(id.slice(0,2))*10)}
+    function reciprocal(id){
+        var n=(Number(id.slice(0,2))+17)%36+1
+        return String(n).padStart(2,"0")+(id[2]==="L"?"R":id[2]==="R"?"L":id[2]||"")
+    }
+    for(var raw of description||[]){
         if(typeof raw!=="string"||!/^RWY\s/i.test(raw))continue
-        for(const line of raw.replace(/^RWY\s+/i,"").split(/<br\s*\/?\s*>|\n|;/i)){
-            const m=line.match(/^\s*(?:RWY\s*)?(0[1-9]|[12][0-9]|3[0-6])([LCR]?)\b/i)
-            if(!m)continue
-            add(m[1]+m[2])
-            const pair=line.slice(m[0].length).match(/^\s*[/–-]\s*(0[1-9]|[12][0-9]|3[0-6])([LCR]?)\b/i)
-            if(pair)add(pair[1]+pair[2])
+        var current=null
+        for(var line of raw.replace(/^RWY\s+/i,"").split(/<br\s*\/?\s*>|\n|;/i)){
+            var id=line.match(/^\s*(?:RWY\s*)?(0[1-9]|[12][0-9]|3[0-6])([LCR]?)\b/i)
+            if(id){
+                current=get(id[1]+id[2])
+                var pair=line.slice(id[0].length).match(/^\s*[/–-]\s*(0[1-9]|[12][0-9]|3[0-6])([LCR]?)\b/i)
+                var physical=[current]
+                if(pair){
+                    physical.push(get(pair[1]+pair[2]))
+                    if(reciprocal(current.id)===physical[1].id){
+                        merge(current,"oppositeId",physical[1].id);merge(physical[1],"oppositeId",current.id)
+                    }
+                }
+                var dim=line.match(/\b(\d{1,5}(?:[.,]\d+)?)\s*[x×]\s*(\d{1,4}(?:[.,]\d+)?)\s*m\b/i)
+                var surface=line.match(/\b(ASPH(?:ALT)?|CONC(?:RETE)?|GRASS|GRAS|TAR|SAND|WATER|BRICK|MACAM|STONE|CORAL|CLAY|LATERITE|GRAVEL|EARTH|ICE|SNOW|RUBBER|METAL|STEEL|WOOD)\b/i)
+                var restricted=/\b(?:closed|gesperrt|unsafe condition|poor condition|deformed)\b/i.test(line)
+                for(var row of physical){
+                    if(dim&&positive(number(dim[1]))&&positive(number(dim[2]))){
+                        merge(row,"length",number(dim[1]));merge(row,"width",number(dim[2]))
+                    }
+                    else {
+                        // Only an explicitly labelled physical length, never a declared distance.
+                        var length=line.match(/\b(?:length|länge|len)\s*[:=]?\s*(\d{1,5})\s*m\b/i)
+                        if(length&&positive(number(length[1])))merge(row,"length",number(length[1]))
+                    }
+                    if(surface)merge(row,"surface",surface[1].toUpperCase())
+                    if(restricted)row.restricted=true
+                }
+                // Bare heading in RWY is not necessarily true north: the
+                // upstream converter separately corrects ORI for variation.
+                // Only explicitly true direction may be used for other strips.
+                var heading=line.match(/\b(\d{1,3}(?:[.,]\d+)?)\s*°\s*(?:T\b|true\b|wahr\b)/i)
+                if(heading&&number(heading[1])<=360&&delta(number(heading[1]),nominal(current.id))<45){
+                    merge(current,"heading",normalize(number(heading[1])))
+                    if(pair&&reciprocal(current.id)===physical[1].id)
+                        merge(physical[1],"heading",normalize(number(heading[1])+180))
+                }
+                if(pair)current=null // shared physical row: no per-direction declared distances
+            }
+            if(!current)continue
+            var slope=line.match(/\b(?:slope|neigung)\s*[:=]?\s*([+-]?\d+(?:[.,]\d+)?)\s*%/i)
+            // Signed direction-specific gradients only; pair rows are ambiguous.
+            if(slope&&Math.abs(number(slope[1]))<=100)merge(current,"slope",number(slope[1]))
+            for(var key of ["TORA","TODA","LDA","ASDA"]){
+                var match=line.match(new RegExp("\\b"+key+"\\s*[:=]?\\s*(\\d{1,5})\\s*m\\b","i"))
+                if(match&&Number(match[1])>0)merge(current,key.toLowerCase(),Number(match[1]))
+            }
         }
     }
-    return ids.map(id=>({id:id}))
+    for(var row of rows)if(byId[reciprocal(row.id)])merge(row,"oppositeId",reciprocal(row.id))
+    // ORI represents the preferred runway only. Use it when the dataset
+    // identifies exactly one physical axis, never for a different runway.
+    if(Number.isFinite(orientation)&&orientation>=0&&orientation<=360&&rows.length>0&&
+        rows.length<=2&&(rows.length===1||reciprocal(rows[0].id)===rows[1].id)){
+        for(var row of rows){
+            var h=normalize(orientation), opposite=normalize(h+180)
+            if(delta(opposite,nominal(row.id))<delta(h,nominal(row.id)))h=opposite
+            if(delta(h,nominal(row.id))<45&&row.heading===undefined)row.heading=h
+        }
+    }
+    return rows
 }
 if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{initialLoadPreferences,runwayOptions})
 
@@ -367,7 +435,7 @@ function rememberRunway(raw,fieldKey,draft){
     const d=readLocal(raw),fields=d&&d.version===1&&Array.isArray(d.fields)?d.fields.filter(r=>r.key!==fieldKey).slice(0,29):[]
     const prev=runwayRecord(raw,fieldKey),rows=prev&&Array.isArray(prev.rows)?prev.rows.filter(r=>r.runwayId!==draft.runwayId).slice(0,35):[]
     const r={}
-    for(const k of ["runwayId","source","rollM","totalM","safetyPct","declaredSource","toraM","todaM","elevation","qnh","oat","surface","grassPct","manual","manualMassKg","manualQnh","manualOat","manualElevation","weatherStation","submitted"])
+    for(const k of ["runwayId","source","rollM","totalM","safetyPct","declaredSource","toraM","todaM","elevation","qnh","oat","surface","grassPct","manual","manualMassKg","manualQnh","manualOat","manualElevation","weatherStation","weatherTime","submitted","lengthM","widthM","heading","slope","oppositeId","restricted","autoRunwayFields"])
         if(Object.prototype.hasOwnProperty.call(draft,k))r[k]=draft[k]
     rows.unshift(r);fields.unshift({key:fieldKey,selected:draft.runwayId,rows:rows})
     return JSON.stringify({version:1,fields:fields})

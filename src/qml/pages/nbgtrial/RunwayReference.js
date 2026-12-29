@@ -183,14 +183,52 @@ if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{fl9
 // Re-evaluate the saved inputs at the present takeoff mass, with a new table
 // lookup. Manually entered handbook distances must be checked again after a
 // mass change; never silently relabel them as applicable.
+// The local draft is the fallback during startup, not a transient cache.
+// A manual value (including an explicitly cleared field) always wins.
 function currentTakeoffDraft(saved,mass,key,elevation,weather){
     if(!saved)return null
     const w=weather||{},m=mass&&mass.massKg
+    const fallback=(k,fresh)=>saved[k==="elevation"?"manualElevation":k==="qnh"?"manualQnh":"manualOat"]===true?saved[k]:
+        finite(fresh)?fresh:number(saved[k])!==null?saved[k]:""
+    const freshWeather=finite(w.qnh)||finite(w.oat)
     return Object.assign({},saved,{massKg:finite(m)?m:null,planKey:key,
-        elevation:saved.manualElevation===true?saved.elevation:finite(elevation)?elevation:"",
-        qnh:saved.manualQnh===true?saved.qnh:finite(w.qnh)?w.qnh:"",
-        oat:saved.manualOat===true?saved.oat:finite(w.oat)?w.oat:"",
-        weatherStation:w.station||""})
+        elevation:fallback("elevation",elevation),qnh:fallback("qnh",w.qnh),oat:fallback("oat",w.oat),
+        weatherStation:freshWeather&&w.station?w.station:saved.weatherStation||"",
+        weatherTime:freshWeather&&w.time?w.time:saved.weatherTime||""})
+}
+// Keep automatic metadata distinct from user overrides. Legacy non-empty
+// values are treated as manual; an explicitly cleared value is also manual.
+function runwayDraftWithMetadata(saved,option){
+    if(!saved)return null
+    const d=Object.assign({},saved),flags=Object.assign({},d.autoRunwayFields||{})
+    const o=option||{}
+    const surface=/^(GRASS|GRAS)$/.test(o.surface||"")?2:/^(ASPH(?:ALT)?|CONC(?:RETE)?|TAR)$/.test(o.surface||"")?1:null
+    const values={lengthM:positive(o.length),widthM:positive(o.width),heading:number(o.heading),slope:number(o.slope),
+        surface:surface,toraM:o.restricted?null:positive(o.tora),todaM:o.restricted?null:positive(o.toda)}
+    for(const k of Object.keys(values)){
+        const val=values[k],existing=number(d[k])
+        if(flags[k]===false||flags[k]===undefined&&existing!==null&&(k!=="surface"||existing!==0))continue
+        if(val!==null){d[k]=val;flags[k]=true}
+        // Missing chart rows can be transient. Explicit conflicts, however,
+        // invalidate the affected automatically imported value.
+        const chartKey={lengthM:"length",widthM:"width",heading:"heading",slope:"slope",surface:"surface",toraM:"tora",todaM:"toda"}[k]
+        if(flags[k]===true&&(o[chartKey]===null||o.restricted&&(k==="toraM"||k==="todaM")))d[k]=""
+    }
+    if(flags.declaredSource!==false&&(!line(d.declaredSource)||flags.declaredSource===true)&&
+       (flags.toraM===true&&positive(d.toraM)!==null||flags.todaM===true&&positive(d.todaM)!==null)){
+        d.declaredSource="Kartendaten · Originalangaben prüfen";flags.declaredSource=true
+    }
+    d.autoRunwayFields=flags
+    if(o.id){
+        d.oppositeId=o.oppositeId||d.oppositeId||""
+        d.restricted=o.restricted===true
+    }
+    return d
+}
+function runwayMetadata(d){
+    if(!d)return null
+    return {id:line(d.runwayId),oppositeId:line(d.oppositeId),lengthM:positive(d.lengthM),widthM:positive(d.widthM),
+        heading:number(d.heading),slope:number(d.slope),surface:number(d.surface),restricted:d.restricted===true}
 }
 function recalculateTakeoff(saved,input,result,elevation,weather){
     if(!saved||saved.submitted!==true)return null
@@ -201,4 +239,4 @@ function recalculateTakeoff(saved,input,result,elevation,weather){
     const installed=install(input,input,result,"takeoff",calculated,true)
     return installed.errors.length?null:installed.template.runways.takeoff
 }
-if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{currentTakeoffDraft,recalculateTakeoff})
+if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{currentTakeoffDraft,recalculateTakeoff,runwayDraftWithMetadata,runwayMetadata})
