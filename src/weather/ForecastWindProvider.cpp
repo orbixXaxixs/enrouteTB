@@ -41,6 +41,71 @@ ForecastWindProvider::ForecastWindProvider(QObject *parent)
     }
 }
 
+// A single authoritative route/height session. JSON avoids converting a
+// QML-owned QVariantMap wrapper via Object.assign across pages.
+QString ForecastWindProvider::planningLegAltitudesJson() const
+{
+    return QString::fromUtf8(QJsonDocument::fromVariant(m_planningLegAltitudes).toJson(QJsonDocument::Compact));
+}
+
+void ForecastWindProvider::bindPlanningRoute(const QString &routeKey)
+{
+    if (m_planningRouteKey == routeKey)
+        return;
+    m_planningRouteKey = routeKey;
+    m_planningLegAltitudes.clear();
+    if (m_planningWindMode == QStringLiteral("manual"))
+        m_planningWindMode = QStringLiteral("none");
+    emit planningSessionChanged();
+}
+
+void ForecastWindProvider::setPlanningHeights(const QString &routeKey, int commonFeet, const QString &overridesJson)
+{
+    if (commonFeet < 500 || commonFeet > 15000 || overridesJson.size() > 16384)
+        return;
+    const auto doc = QJsonDocument::fromJson(overridesJson.toUtf8());
+    if (!doc.isObject())
+        return;
+    QVariantMap overrides;
+    const auto object = doc.object();
+    for (auto it = object.begin(); it != object.end(); ++it) {
+        bool ok = false;
+        const int index = it.key().toInt(&ok);
+        const double feet = it.value().toDouble(-1);
+        if (!ok || index < 0 || index >= 500 || QString::number(index) != it.key()
+            || !std::isfinite(feet) || feet < 500 || feet > 15000 || std::floor(feet) != feet)
+            return;
+        overrides.insert(it.key(), static_cast<int>(feet));
+    }
+    if (routeKey.isEmpty() && !overrides.isEmpty())
+        return;
+    if (m_planningRouteKey == routeKey && m_planningAltitudeFeet == commonFeet
+        && m_planningLegAltitudes == overrides)
+        return;
+    if (m_planningRouteKey != routeKey && m_planningWindMode == QStringLiteral("manual"))
+        m_planningWindMode = QStringLiteral("none");
+    m_planningRouteKey = routeKey;
+    m_planningAltitudeFeet = commonFeet;
+    m_planningLegAltitudes = overrides;
+    emit planningSessionChanged();
+}
+
+void ForecastWindProvider::setPlanningLegAltitude(const QString &routeKey, int index, int feet)
+{
+    if (routeKey.isEmpty() || index < 0 || index >= 500 || feet < 500 || feet > 15000)
+        return;
+    QVariantMap next = m_planningRouteKey == routeKey ? m_planningLegAltitudes : QVariantMap{};
+    next.insert(QString::number(index), feet);
+    setPlanningHeights(routeKey, m_planningAltitudeFeet,
+                       QString::fromUtf8(QJsonDocument::fromVariant(next).toJson(QJsonDocument::Compact)));
+}
+
+void ForecastWindProvider::setPlanningCommonAltitude(const QString &routeKey, int feet)
+{
+    setPlanningHeights(routeKey, feet, m_planningRouteKey == routeKey
+                      ? planningLegAltitudesJson() : QStringLiteral("{}"));
+}
+
 QString ForecastWindProvider::cachePath() const
 {
     return QStandardPaths::writableLocation(QStandardPaths::CacheLocation)

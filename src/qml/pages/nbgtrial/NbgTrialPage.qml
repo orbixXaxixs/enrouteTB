@@ -123,6 +123,11 @@ Page {
         view.issues=view.issues.concat(profileSummary.issues)
         view.briefingLocations=routeBriefingLocations
         view.aircraft=nativeProfile.name||view.aircraft
+        if(AircraftData.validRunwayTable(nativeProfile.runwayTableJson)){
+            const refs=JSON.parse(nativeProfile.runwayTableJson)
+            for(const stage of ["takeoff","landing","alternate"])
+                view.runway[stage].profileReferenceCount=refs.filter(r=>r.stage===stage).length
+        }
         view.notice=notice
         view.hasSavedDraft=hasDraft
         return view
@@ -246,9 +251,7 @@ Page {
     function routeEdited(){
         // A geometry change invalidates leg-specific altitude mappings. Never
         // use the previous route's manual wind; cached forecast is re-sampled.
-        ForecastWindProvider.planningLegAltitudes=({})
-        if(ForecastWindProvider.planningWindMode==="manual")ForecastWindProvider.planningWindMode="none"
-        ForecastWindProvider.planningRouteKey=routeIdentity
+        ForecastWindProvider.bindPlanningRoute(routeIdentity)
         initFromNative(false);queueProfile()
         notice="Route geändert · individuelle Abschnittshöhen und Pistenreferenzen erneut prüfen."
     }
@@ -291,7 +294,7 @@ Page {
             const ft=h+delta
             if(ft<500||ft>15000)return null
             let r=null
-            if(template.wind.mode==="forecast"&&d&&WindMath.usable(d,nowEpoch,3)&&State.finite(epoch)&&epoch>=nowEpoch-60&&selected&&selected.speed&&selected.speed.basis==="TAS")
+            if(template.wind.mode==="forecast"&&d&&WindMath.usable(d,nowEpoch,3)&&State.finite(epoch)&&selected&&selected.speed&&selected.speed.basis==="TAS")
                 r=WindMath.planRoute(d,nativePath,epoch,ft,{},selected.speed.kt,selected.fuelLph,d.downloaded)
             return {ft:ft,min:r&&r.ok?r.minutes:null,fuel:r&&r.ok?r.fuelL:null}
         }).filter(x=>x!==null)
@@ -306,9 +309,10 @@ Page {
         const hasEnds=pts.length>=2
         // Native coordinate altitude is MSL metres as used by the existing page;
         // review before applying the fixed performance model.
+        ForecastWindProvider.bindPlanningRoute(routeIdentity)
         const ep=ForecastWindProvider.planningDepartureEpoch
         const heights=Bridge.nativeHeights(routeIdentity,ForecastWindProvider.planningRouteKey,
-            ForecastWindProvider.planningAltitudeFeet,ForecastWindProvider.planningLegAltitudes,Math.max(0,pts.length-1))
+            ForecastWindProvider.planningAltitudeFeet,JSON.parse(ForecastWindProvider.planningLegAltitudesJson),Math.max(0,pts.length-1))
         const dep=hasEnds&&Number.isFinite(pts[0].coordinate.altitude)?pts[0].coordinate.altitude/0.3048:null
         const dest=hasEnds&&Number.isFinite(pts[pts.length-1].coordinate.altitude)?pts[pts.length-1].coordinate.altitude/0.3048:null
         const epoch=Number.isFinite(ep)&&ep>0?ep:null
@@ -316,7 +320,7 @@ Page {
         const wind=Bridge.nativeWind(routeIdentity,ForecastWindProvider.planningRouteKey,
             ForecastWindProvider.planningWindMode,Navigator.wind.directionFrom.toDEG(),Navigator.wind.speed.toKN(),
             routeChanged?null:template.wind)
-        let t=resetProfile?Bridge.blankTemplate(Profile.adapt(nativeProfile,{}),localInputDefaults(),epoch,dep,dest):JSON.parse(JSON.stringify(template))
+        let t=resetProfile?Bridge.blankTemplate(Profile.adapt(nativeProfile,{nativeProfile:true}),localInputDefaults(),epoch,dep,dest):JSON.parse(JSON.stringify(template))
         // Preserve the fields required by the input dialog even in forecast mode.
         t.wind=Object.assign({},t.wind,wind)
         if(!t.wind.manual)t.wind.manual={fromDeg:null,speedKt:null,source:"Manuelle Eingabe"}
@@ -335,20 +339,16 @@ Page {
     function writeNativeHeights(){
         syncingNative=true
         try{
-            if(ForecastWindProvider.planningRouteKey!==routeIdentity&&ForecastWindProvider.planningWindMode==="manual")
-                ForecastWindProvider.planningWindMode="none"
-            ForecastWindProvider.planningRouteKey=routeIdentity
-            if(State.finite(session.altitudeFt))ForecastWindProvider.planningAltitudeFeet=session.altitudeFt
-            ForecastWindProvider.planningLegAltitudes=Object.assign({},session.legAltitudes)
+            if(State.finite(session.altitudeFt))
+                ForecastWindProvider.setPlanningHeights(routeIdentity,session.altitudeFt,JSON.stringify(session.legAltitudes))
         }finally{syncingNative=false}
     }
     function writeNativeWind(){
-        writeNativeHeights()
+        ForecastWindProvider.bindPlanningRoute(routeIdentity)
         const w=template.wind
         syncingNative=true
         try{
             if(w.mode==="forecast"||w.mode==="none"){
-                ForecastWindProvider.planningRouteKey=routeIdentity
                 ForecastWindProvider.planningWindMode=w.mode
             }else if(w.mode==="stillAir"||(w.mode==="manual"&&State.finite(w.manual.fromDeg)&&State.finite(w.manual.speedKt)&&w.manual.speedKt<=Navigator.wind.maxWindSpeed.toKN())){
                 const calm=w.mode==="stillAir"
@@ -356,13 +356,20 @@ Page {
                 native.directionFrom=staticAngle.fromDEG(calm?0:w.manual.fromDeg)
                 native.speed=staticSpeed.fromKN(calm?0:w.manual.speedKt)
                 Navigator.wind=native
-                ForecastWindProvider.planningRouteKey=routeIdentity
                 ForecastWindProvider.planningWindMode="manual"
             }else{
                 ForecastWindProvider.planningWindMode="none"
             }
         }finally{syncingNative=false}
     }
+    function adoptSharedSession(){
+        if(initialized&&!syncingNative)initFromNative(false)
+    }
+    Connections {
+        target:ForecastWindProvider
+        function onPlanningSessionChanged(){if(!page.syncingNative)Qt.callLater(page.adoptSharedSession)}
+    }
+    StackView.onActivated: if(initialized){nowEpoch=Date.now()/1000;adoptSharedSession()}
     onNativeWaypointKeyChanged: if(initialized)Qt.callLater(function(){
         if(!syncingNative&&adoptedRoute!==nativeWaypointKey){initFromNative(false);queueProfile()}
     })
@@ -392,7 +399,7 @@ Page {
         // Use the actually selected true speed. All samples must exist and
         // cached data must be fresh. No network request from this test page.
         function missing(reason){return {key:key,wind:{mode:"forecast",validated:false},reason:reason}}
-        if(!Number.isFinite(epoch)||epoch<nowEpoch-60)return missing("Abflugzeit im Winddialog aktualisieren")
+        if(!Number.isFinite(epoch)||epoch<=0)return missing("Abflugzeit im Winddialog aktualisieren")
         if(!d||!WindMath.usable(d,nowEpoch,3))return missing("Winddaten fehlen oder sind veraltet – im Winddialog abrufen")
         if(!selected||!selected.speed||selected.speed.basis!=="TAS"||!Number.isFinite(selected.speed.kt))return missing("Reisegeschwindigkeit (TAS) fehlt")
         if(route.legs.length!==nativePath.length-1)return missing("Route unvollständig")
@@ -403,7 +410,7 @@ Page {
         // Average forecast along cruise and estimated cruise time is an
         // approximation; changing the route, altitude, departure or profile
         // resamples. The flight phases assume this same section wind.
-        return {key:key,wind:Route.forecastFromSamples(route.legs,samples,
+        return {key:key,reason:epoch<nowEpoch-60?WindMath.planningWarningText("past"):"",wind:Route.forecastFromSamples(route.legs,samples,
             {validated:true,weatherKey:key,validUntilEpochSec:d.downloaded+10800,
                 source:d.model+" · vorhandener Cache / Reiseflug-Stichproben (Schätzung)"})}
     }
@@ -445,8 +452,8 @@ Page {
             session=next;return
         }
         if(action.type==="native.routeEdit"||action.type==="native.windEdit"){
-            // Persist shared heights before opening either tab of the existing editor.
-            writeNativeHeights()
+            // Never overwrite the shared session with a stale page snapshot.
+            adoptSharedSession()
             Global.stackView.push(Qt.resolvedUrl("../FlightRouteEditor.qml"),{initialWindTab:action.type==="native.windEdit",planningAccessory:true});return
         }
         if(action.type==="input.open"){inputDialog.open();return}
@@ -461,10 +468,11 @@ Page {
         if(action.type==="runway.apply"){template=Reference.install(template,calculationInput,calculation,action.stage,action.draft).template;return}
         if(action.type==="demo.reset"){initFromNative(true);return}
         if(["altitude.common","altitude.leg","altitude.clearOverrides","route.selectLeg","runway.stage","briefing.select"].includes(action.type)){
+            if(action.type.indexOf("altitude.")===0)adoptSharedSession()
             const prev=session
             session=State.transition(session,action).state
             if(action.type==="route.selectLeg"&&action.focus===true)focusLegRequested(session.selectedLeg)
-            if(session.revision!==prev.revision){
+            if(action.type.indexOf("altitude.")===0&&session.revision!==prev.revision){
                 writeNativeHeights()
                 let t=JSON.parse(JSON.stringify(template))
                 t.profile.phaseConditionsReviewed=false;t.inputRevision=(t.inputRevision||0)+1
@@ -477,8 +485,7 @@ Page {
         height:56+SafeInsets.top
         leftPadding:SafeInsets.left;rightPadding:SafeInsets.right;topPadding:SafeInsets.top
         background:Rectangle{color:"#1f474a"}
-        RowLayout{
-            anchors.fill:parent;anchors.topMargin:SafeInsets.top;anchors.leftMargin:SafeInsets.left;anchors.rightMargin:SafeInsets.right
+        contentItem: RowLayout{
             ToolButton{text:"‹";Accessible.name:"Zurück";onClicked:if(!page.handleBack())Global.stackView.pop()}
             Label{Layout.fillWidth:true;Layout.minimumWidth:0;text:page.width>=900?"enroute NBG  |  Flugplanung":"enroute NBG";font.pixelSize:19;font.bold:true;elide:Text.ElideRight;color:"white"}
             ToolButton{visible:page.width>=900;text:"Entwurf speichern";onClicked:page.saveDraft()}
@@ -810,6 +817,7 @@ Page {
     }
     TrialRunwayDialog{
         id:runwayDialog;input:page.calculationInput;calculation:page.calculation;synthetic:false
+        profileRows:AircraftData.validRunwayTable(page.nativeProfile.runwayTableJson)?JSON.parse(page.nativeProfile.runwayTableJson):[]
         onRequestWeather:stage=>page.requestRunwayWeather(stage)
         onApplyReference:function(stage,draft){page.dispatch({type:"runway.apply",stage:stage,draft:draft})}
     }

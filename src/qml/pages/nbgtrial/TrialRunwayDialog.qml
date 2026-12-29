@@ -9,6 +9,8 @@ Dialog {
     property string stage: "takeoff"
     property bool synthetic: true
     property var runwayOptions: []
+    property var profileRows: []
+    readonly property var stageRows: profileRows.filter(r=>r.stage===stage)
     property string fieldName: ""
     property bool hasEndpoint: false
     signal requestWeather(string stage)
@@ -49,6 +51,18 @@ Dialog {
                 text:"Nur bereits mit Flughandbuch für diese Masse, Piste, Wetter und Oberfläche korrigierte Werte eingeben. Keine automatische Handbuchinterpolation."}
             Button{visible:root.synthetic;Layout.fillWidth:true;Layout.minimumWidth:0;text:"Synthetische Beispielwerte laden (nicht bestätigt)"
                 onClicked:{root.draft=Reference.syntheticDraft(root.stage,root.input.context.planKey,Reference.stageMass(root.calculation,root.stage));root.errors=[]}}
+            Label{visible:root.stageRows.length>0;Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;font.bold:true
+                text:"Profil-Leistungstabelle (nur Referenz, nicht korrigiert)"}
+            ComboBox{
+                id:profileRow
+                visible:root.stageRows.length>0;Layout.fillWidth:true;Layout.minimumWidth:0
+                model:root.stageRows.map(r=>r.mass+" kg · "+r.height+" m Druckhöhe · "+r.temp+" °C")
+            }
+            Label{visible:root.stageRows.length>0&&profileRow.currentIndex>=0;Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap
+                text:{
+                    const r=root.stageRows[profileRow.currentIndex]
+                    return r?"Roll "+r.roll+" m · Gesamt "+r.total+" m · Gegenwind "+r.head+" kt · "+(r.surface===1?"Hartbelag":"Gras")+" · Neigung "+r.slope+" % · "+r.source:""
+                }}
             Label{visible:root.runwayOptions.length>0;Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:"Pisten aus installierter Karte · keine erklärten Distanzen automatisch übernehmen"}
             ComboBox{
                 visible:root.runwayOptions.length>0;Layout.fillWidth:true;Layout.minimumWidth:0

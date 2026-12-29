@@ -177,7 +177,13 @@ function fuelPlan(profile,plan,route,alternate,tanks){
     else if(f.alternateMode==="route"&&alternate&&alternate.flightFuelL!==null)
         r.alternateL=sum([alternate.flightFuelL,nonneg(f.alternateLandingAllowanceL)])
     if(r.alternateL===null)addIssue(r,"fuel","alternate","Ausweichroute und Landepauschale oder ausdrücklich kein Ausweichplan wählen.")
-    const reserveFlow=pos(profile.reserveFuelLph)
+    // Same draft reserve fuel basis as the main planner, unless the
+    // user supplies a distinct reserve flow. Never invent a reserve duration.
+    const explicitReserve=pos(profile.reserveFuelLph)
+    const reserveFlow=explicitReserve!==null?explicitReserve:
+        profile.reserveBasis==="selected-cruise"?pos(profile.cruise&&profile.cruise.fuelLph):null
+    r.reserveBasis=explicitReserve!==null?"Eingegebener Reserveverbrauch":reserveFlow!==null?"Reiseverbrauch als Reserve-Rechenbasis (Entwurf)":""
+
     if(nonneg(f.holdingMin)!==null&&(f.holdingMin===0||reserveFlow!==null))
         r.holdingL=f.holdingMin===0?0:f.holdingMin*reserveFlow/60
     else addIssue(r,"fuel","holding","Wartezeit / Verbrauch fehlt.")
@@ -407,6 +413,18 @@ function calculate(input){
         result.alternate=routePlan(input.alternate,p,input.alternateWind||input.wind,context,"alternate")
     const tanks=tankState(p,plan,result)
     result.fuel=fuelPlan(p,plan,result.route,result.alternate,tanks)
+    // Existing main-version fixed phase allowances: intentionally separate
+    // from geometric phases, actual navlog, arrival mass and total fuel need.
+    // They add to the whole-route cruise estimate, not physical phase traces.
+    const a=p.phaseAllowance
+    if(result.route.flightMinutes===null&&input&&input.route&&input.route.mode==="phased"&&a&&typeof a.source==="string"&&a.source.trim()&&
+        nonneg(a.climbMin)!==null&&nonneg(a.descentMin)!==null&&
+        (a.climbMin===0||pos(a.climbFlow)!==null)&&(a.descentMin===0||nonneg(a.descentFlow)!==null)&&
+        result.route.cruiseMinutes!==null&&result.route.cruiseFuelL!==null){
+        result.fuel.allowanceEstimate={minutes:result.route.cruiseMinutes+a.climbMin+a.descentMin,
+            litres:result.route.cruiseFuelL+(a.climbMin===0?0:a.climbMin*a.climbFlow/60)+
+                (a.descentMin===0?0:a.descentMin*a.descentFlow/60),source:a.source}
+    }
     result.mass=massPlan(p,plan,result.fuel,tanks)
     result.runways.takeoff=runwayPlan("takeoff",input&&input.runways&&input.runways.takeoff,result.mass.takeoff,context)
     result.runways.landing=runwayPlan("landing",input&&input.runways&&input.runways.landing,result.mass.arrival,context)

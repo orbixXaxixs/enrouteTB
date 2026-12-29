@@ -66,6 +66,16 @@ ScrollView {
                         Label{text:State.fmt(modelData.value,1,"l");color:theme.ink}
                     }
                 }
+                Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.ink
+                    visible:!State.finite(root.snapshot.fuel.tripL)&&State.finite(root.snapshot.fuel.cruiseEstimateL)
+                    text:"Nur Reiseflug (Schätzung): "+State.fmt(root.snapshot.fuel.cruiseEstimateL,1,"l")}
+                Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.amber
+                    visible:!!root.snapshot.fuel.allowanceEstimate
+                    text:root.snapshot.fuel.allowanceEstimate?"Profil-Zeitpauschalen (unbestätigter Entwurf): "+
+                        State.fmt(root.snapshot.fuel.allowanceEstimate.minutes,0,"min")+" · "+
+                        State.fmt(root.snapshot.fuel.allowanceEstimate.litres,1,"l")+" ohne Rollen und Reserven.":""}
+                Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.muted
+                    visible:!!root.snapshot.fuel.reserveBasis;text:root.snapshot.fuel.reserveBasis||""}
                 Button{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Flugdaten bearbeiten";onClicked:root.intent({type:"input.open"})}
                 Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.amber;text:"Beladung und Reserveanforderungen separat prüfen. Fehlende Werte werden nicht zu 0."}
             }
@@ -154,7 +164,7 @@ ScrollView {
                     delegate:Label{required property string modelData;Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:"• "+modelData;color:theme.amber}
                 }
                 Button{Layout.fillWidth:true;Layout.minimumWidth:0;visible:root.snapshot.runway.stage!=="alternate";text:"Geprüfte Referenz eingeben";onClicked:root.intent({type:"runway.open",stage:root.snapshot.runway.stage})}
-                Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.muted;text:runwayCard.result.source||"Keine Handbuchreferenz."}
+                Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.muted;text:runwayCard.result.source||(runwayCard.result.profileReferenceCount?runwayCard.result.profileReferenceCount+" Profil-Referenzwerte vorhanden · im Referenzdialog ansehen":"Keine Handbuchreferenz.")}
                 Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.muted;visible:!!runwayCard.result.conditions;text:runwayCard.result.conditions||""}
                 Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.muted;visible:!!runwayCard.result.distanceBasis;text:runwayCard.result.distanceBasis||""}
             }

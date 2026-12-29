@@ -5,6 +5,10 @@ function copy(x){return JSON.parse(JSON.stringify(x))}
 function blankTemplate(profile,oldPlan,departureEpoch,depFt,destFt){
     const old=oldPlan||{}
     const loads={front:p(old.front),rear:p(old.rear),bag:p(old.bag)}
+    // A documented non-existent station has exactly zero payload. Other
+    // absent loads remain unknown; never assume a passenger weighs zero.
+    for(const st of profile.weight.stations||[])
+        if(st.maxKg===0&&loads[st.id]===null)loads[st.id]=0
     const fuel={tank1:p(old.fuel1)}
     if(profile.tanks.some(t=>t.id==="tank2"))fuel.tank2=p(old.fuel2)
     return {demoOnly:false,profile:copy(profile),

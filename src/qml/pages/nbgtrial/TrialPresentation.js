@@ -37,6 +37,7 @@ function project(s,r,input){
         requiredL:f.requiredL,durationKind:route.durationKind}
     x.fuel={availableL:f.availableL,requiredL:f.requiredL,tripL:sum([f.taxiL,f.tripL,f.landingAllowanceL]),
         reserveL:sum([f.contingencyL,f.alternateL,f.holdingL,f.finalReserveL]),marginL:f.marginL,
+        cruiseEstimateL:f.cruiseEstimateL,allowanceEstimate:f.allowanceEstimate||null,reserveBasis:f.reserveBasis||"",
         details:[{label:"Rollen/Start",value:f.taxiL},{label:"Flugphasen",value:f.tripL},{label:"Landepauschale",value:f.landingAllowanceL},
             {label:"Zuschlag",value:f.contingencyL},{label:"Ausweich",value:f.alternateL},{label:"Holding",value:f.holdingL},{label:"Endreserve",value:f.finalReserveL}]}
     x.mass={takeoffKg:m.takeoff?m.takeoff.massKg:null,landingKg:m.arrival?m.arrival.massKg:null,

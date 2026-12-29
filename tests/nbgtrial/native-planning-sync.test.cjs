@@ -82,3 +82,42 @@ test("actual wind interpolation changes forecast and GS when the shared leg heig
  assert.ok(after.rows[1].gs<before.rows[1].gs);
  assert.equal(after.rows[0].altitude,before.rows[0].altitude);
 });
+test("native profile convention and legacy planning assumptions are reused without inventing phase geometry",()=>{
+ const Profile=require("../../src/qml/pages/nbgtrial/NbgProfileAdapter.js");
+ const raw={name:"SYNTHETIC",empty:350,moment:180,density:.72,tank1Capacity:60,tank1Arm:.6,tank2Capacity:0,
+   frontArm:.5,frontMax:160,rearMax:0,bagMax:0,maxTakeoff:600,maxLanding:600,tas:100,cruise:20,taxi:1.2,
+   planSource:"SYNTHETIC FORM",planClimbMin:6,planDescMin:4,planClimbFlow:24,planDescFlow:12,planReserveMin:30};
+ const profile=Profile.adapt(raw,{nativeProfile:true});
+ const t=Bridge.blankTemplate(profile,{front:80,fuel1:30,reserveMin:30,extraPct:5},10000,500,500);
+ assert.equal(t.profile.weight.emptyIncludesUnusable,true);
+ assert.equal(t.plan.loadsKg.rear,0);assert.equal(t.plan.loadsKg.bag,0);
+ t.route={mode:"phased",departureElevationFtMSL:500,arrivalElevationFtMSL:500,
+   legs:[{id:"synthetic",distanceNM:50,trackTrueDeg:90,altitudeFtMSL:2500}]};
+ t.wind={mode:"stillAir",explicit:true};
+ const r=Engine.calculate(t);
+ assert.equal(r.route.cruiseMinutes,30);
+ assert.equal(r.route.flightMinutes,null);
+ assert.equal(r.fuel.cruiseEstimateL,10);
+ assert.equal(r.fuel.finalReserveL,10);
+ assert.equal(r.fuel.allowanceEstimate.minutes,40);
+ assert.ok(Math.abs(r.fuel.allowanceEstimate.litres-13.2)<1e-8);
+ assert.equal(r.fuel.requiredL,null);
+ assert.ok(r.mass.takeoff.massKg>0);
+ assert.equal(r.mass.arrival,null);
+ assert.equal(Profile.adapt(raw,{}).weight.emptyIncludesUnusable,false);
+});
+test("shared provider mutation paths do not write QVariantMap wrappers or overwrite state when the wind editor opens",()=>{
+ const fs=require("node:fs"),path=require("node:path");
+ const src=path.resolve(__dirname,"../../src");
+ const page=fs.readFileSync(path.join(src,"qml/pages/nbgtrial/NbgTrialPage.qml"),"utf8");
+ const editor=fs.readFileSync(path.join(src,"qml/pages/FlightRouteEditor.qml"),"utf8");
+ const provider=fs.readFileSync(path.join(src,"weather/ForecastWindProvider.cpp"),"utf8");
+ assert.match(page,/onPlanningSessionChanged\(\)/);
+ assert.match(page,/StackView\.onActivated:/);
+ assert.match(page,/JSON\.parse\(ForecastWindProvider\.planningLegAltitudesJson\)/);
+ assert.match(editor,/setPlanningLegAltitude\(windTab\.routeKey,index,value\)/);
+ assert.doesNotMatch(page+editor,/ForecastWindProvider\.planningLegAltitudes\s*=/);
+ assert.match(provider,/m_planningLegAltitudes = overrides;\s*emit planningSessionChanged\(\);/);
+ const open=page.slice(page.indexOf('if(action.type==="native.routeEdit"'),page.indexOf('if(action.type==="input.open"'));
+ assert.doesNotMatch(open,/writeNativeHeights/);
+});

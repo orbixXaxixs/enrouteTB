@@ -28,12 +28,19 @@ class ForecastWindProvider : public QObject
     Q_PROPERTY(QString planningRouteKey MEMBER m_planningRouteKey NOTIFY planningSessionChanged)
     Q_PROPERTY(double planningDepartureEpoch MEMBER m_planningDepartureEpoch NOTIFY planningSessionChanged)
     Q_PROPERTY(QVariantMap planningLegAltitudes MEMBER m_planningLegAltitudes NOTIFY planningSessionChanged)
+    Q_PROPERTY(QString planningLegAltitudesJson READ planningLegAltitudesJson NOTIFY planningSessionChanged)
 public:
     explicit ForecastWindProvider(QObject *parent = nullptr);
     QString snapshot() const { return m_snapshot; }
     QString planningSnapshot() const { return m_planningSnapshot; }
     QString status() const { return m_status; }
     bool busy() const { return m_busy; }
+
+    QString planningLegAltitudesJson() const;
+    Q_INVOKABLE void bindPlanningRoute(const QString &routeKey);
+    Q_INVOKABLE void setPlanningHeights(const QString &routeKey, int commonFeet, const QString &overridesJson);
+    Q_INVOKABLE void setPlanningLegAltitude(const QString &routeKey, int index, int feet);
+    Q_INVOKABLE void setPlanningCommonAltitude(const QString &routeKey, int feet);
 
     Q_INVOKABLE void request(double latitude, double longitude, double spacing, const QString &model);
     Q_INVOKABLE void clearCache();

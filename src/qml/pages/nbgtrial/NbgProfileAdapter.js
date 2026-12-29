@@ -52,6 +52,11 @@ function adapt(p,choices){
     // A documented zero-capacity second tank may be omitted. An unknown
     // capacity must stay visible rather than silently assume no second tank.
     if(number(p.tank2Capacity)!==0)tanks.push({id:"tank2",usableCapacityL:number(p.tank2Capacity),armM:number(p.tank2Arm)})
+    // The main planner's profile form explicitly defines empty mass as
+    // including unusable fuel. Only the native-profile caller opts into it.
+    const planSource=typeof p.planSource==="string"?p.planSource.trim():""
+    const phaseAllowance=planSource?{source:planSource,climbMin:number(p.planClimbMin),descentMin:number(p.planDescMin),
+        climbFlow:number(p.planClimbFlow),descentFlow:number(p.planDescFlow)}:null
     return {name:typeof p.name==="string"?p.name:"Unbenannt",reviewed:p.confirmed===true,
         source:typeof p.source==="string"?p.source:"",
         cruise:{speed:speed(p.tas),fuelLph:number(p.cruise)},
@@ -60,15 +65,17 @@ function adapt(p,choices){
         // Old height-specific rates are not automatically assumed valid at
         // arbitrary altitude. User chooses a reviewed effective rate.
         climb:{speed:speed(p.climbTas),rateFtMin:number(choices.climbRateFtMin),fuelLph:number(p.climb)},
-        descent:{speed:speed(p.descentTas),rateFtMin:number(choices.descentRateFtMin),fuelLph:number(p.descent)},
+        descent:{speed:speed(p.descentTas),rateFtMin:number(choices.descentRateFtMin)??(p.perfSource?number(p.dRate):null),fuelLph:number(p.descent)??(p.perfSource?number(p.dFuel):null)},
         phaseConditionsReviewed:choices.phaseConditionsReviewed===true,
+        phaseAllowance:phaseAllowance,
+        reserveBasis:choices.nativeProfile===true?"selected-cruise":null,
         maxPlanningAltitudeFtMSL:number(choices.maxPlanningAltitudeFtMSL),
         taxiL:number(p.taxi),landingAllowanceL:number(choices.landingAllowanceL),
         reserveFuelLph:number(choices.reserveFuelLph),
         economyAlternative: {speed:speed(p.economyTas),fuelLph:number(p.economyFuel),source:p.economySource||""},
         tanks:tanks,weight:{mode:choices.weightMode==="mass-only"?"mass-only":"standard",
             emptyKg:number(p.empty),emptyMomentKgM:number(p.moment),maxTakeoffKg:number(p.maxTakeoff),maxLandingKg:number(p.maxLanding),
-            densityKgL:number(p.density),emptyIncludesUnusable:choices.emptyIncludesUnusable===true,
+            densityKgL:number(p.density),emptyIncludesUnusable:choices.emptyIncludesUnusable===true||(choices.nativeProfile===true&&choices.emptyIncludesUnusable!==false),
             stations:stations,envelope:parseEnvelope(p)}}
 }
 if(typeof module!=="undefined"&&module.exports)module.exports={adapt,number,parseEnvelope,cruiseProfiles}

@@ -850,9 +850,10 @@ Page {
             onVisibleChanged: now = Date.now()/1000
             readonly property var forecast: WindMath.decode(ForecastWindProvider.planningSnapshot)
             readonly property string routeKey: WindMath.routeKey(Navigator.flightRoute.geoPath)
+            readonly property var legAltitudes: JSON.parse(ForecastWindProvider.planningLegAltitudesJson)
             readonly property bool automatic: ForecastWindProvider.planningWindMode!=="manual"
             readonly property var forecastPlan: WindMath.planRoute(forecast,Navigator.flightRoute.geoPath,
-                ForecastWindProvider.planningDepartureEpoch,ForecastWindProvider.planningAltitudeFeet,ForecastWindProvider.planningLegAltitudes,
+                ForecastWindProvider.planningDepartureEpoch,ForecastWindProvider.planningAltitudeFeet,legAltitudes,
                 Navigator.aircraft.cruiseSpeed.toKN(),Navigator.aircraft.fuelConsumption.toLPH(),forecast?forecast.downloaded:0)
             property string errorNotice: ""
             function setDeparture() {
@@ -865,8 +866,8 @@ Page {
                 setDeparture()
             }
             function selectAutomatic() {
+                ForecastWindProvider.bindPlanningRoute(routeKey)
                 ForecastWindProvider.planningWindMode="forecast"
-                ForecastWindProvider.planningRouteKey=routeKey
                 applyForecast()
             }
             function applyForecast() {
@@ -888,15 +889,9 @@ Page {
             }
             onForecastPlanChanged: applyForecast()
             onForecastChanged: now=Date.now()/1000
-            Connections {
-                target:Navigator.flightRoute
-                function onWaypointsChanged(){
-                    if(ForecastWindProvider.planningRouteKey===windTab.routeKey)return
-                    ForecastWindProvider.planningLegAltitudes=({})
-                    ForecastWindProvider.planningRouteKey=windTab.routeKey
-                    if(ForecastWindProvider.planningWindMode==="manual")ForecastWindProvider.planningWindMode="none"
-                }
-            }
+            function bindCurrentRoute(){ForecastWindProvider.bindPlanningRoute(routeKey)}
+            onRouteKeyChanged: Qt.callLater(bindCurrentRoute)
+            Component.onCompleted: Qt.callLater(bindCurrentRoute)
             Timer { interval:30000; running:windTab.visible; repeat:true; onTriggered:windTab.now=Date.now()/1000 }
 
             contentWidth: width
@@ -917,7 +912,7 @@ Page {
                     currentIndex:windTab.automatic?0:1
                     onActivated:index=>{
                         if(index===0)windTab.selectAutomatic()
-                        else {ForecastWindProvider.planningWindMode="manual";ForecastWindProvider.planningRouteKey=windTab.routeKey}
+                        else {ForecastWindProvider.bindPlanningRoute(windTab.routeKey);ForecastWindProvider.planningWindMode="manual"}
                     }
                 }
                 ColumnLayout {
@@ -997,7 +992,7 @@ Page {
                     Button { Layout.fillWidth:true; text:qsTr("Abflug jetzt"); onClicked:windTab.useNow() }
                     Label { Layout.fillWidth:true; text:Number.isFinite(ForecastWindProvider.planningDepartureEpoch)&&ForecastWindProvider.planningDepartureEpoch>0?new Date(ForecastWindProvider.planningDepartureEpoch*1000).toISOString().slice(0,16).replace("T"," ")+" UTC":qsTr("Abflugzeit ungültig"); wrapMode:Text.Wrap }
                     Label { text:qsTr("Reiseflughöhe (ft MSL)") }
-                    SpinBox { Layout.fillWidth:true; from:500; to:15000; stepSize:500; editable:true; value:ForecastWindProvider.planningAltitudeFeet; onValueModified:ForecastWindProvider.planningAltitudeFeet=value }
+                    SpinBox { Layout.fillWidth:true; from:500; to:15000; stepSize:500; editable:true; value:ForecastWindProvider.planningAltitudeFeet; onValueModified:ForecastWindProvider.setPlanningCommonAltitude(windTab.routeKey,value) }
                     Button {
                         Layout.fillWidth:true
                         enabled:!ForecastWindProvider.busy
@@ -1040,12 +1035,12 @@ Page {
                             Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:Navigator.flightRoute.waypoints[index].shortName+" – "+Navigator.flightRoute.waypoints[index+1].shortName }
                             SpinBox {
                                 from:500;to:15000;stepSize:500;editable:true
-                                value:typeof ForecastWindProvider.planningLegAltitudes[index]==="number"?ForecastWindProvider.planningLegAltitudes[index]:ForecastWindProvider.planningAltitudeFeet
-                                onValueModified:{let next=Object.assign({},ForecastWindProvider.planningLegAltitudes);next[index]=value;ForecastWindProvider.planningLegAltitudes=next;windTab.selectAutomatic()}
+                                value:typeof windTab.legAltitudes[index]==="number"?windTab.legAltitudes[index]:ForecastWindProvider.planningAltitudeFeet
+                                onValueModified:{ForecastWindProvider.setPlanningLegAltitude(windTab.routeKey,index,value);windTab.selectAutomatic()}
                             }
                         }
                     }
-                    Button { visible:Navigator.flightRoute.geoPath.length>2; Layout.fillWidth:true; text:qsTr("Gleiche Höhe für alle Abschnitte"); onClicked:ForecastWindProvider.planningLegAltitudes=({}) }
+                    Button { visible:Navigator.flightRoute.geoPath.length>2; Layout.fillWidth:true; text:qsTr("Gleiche Höhe für alle Abschnitte"); onClicked:ForecastWindProvider.setPlanningHeights(windTab.routeKey,ForecastWindProvider.planningAltitudeFeet,"{}") }
                     Label {
                         Layout.fillWidth:true; wrapMode:Text.Wrap; font.bold:true
                         text:windTab.forecastPlan.ok?qsTr("Reiseflug %1 min · %2 l").arg(windTab.forecastPlan.minutes.toLocaleString(Qt.locale(),"f",1)).arg(windTab.forecastPlan.fuelL===null?"—":windTab.forecastPlan.fuelL.toLocaleString(Qt.locale(),"f",1)):WindMath.errorText(windTab.forecastPlan.reason)
