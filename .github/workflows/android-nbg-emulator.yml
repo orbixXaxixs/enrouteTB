@@ -54,9 +54,39 @@ jobs:
           test -x "$RUNNER"
           mkdir -p qt-ui-results
           cd qt-ui-results
+          # install-qt-action configures the environment for the Android target.
+          # The host qmltestrunner must never load Android libraries, QML modules
+          # or plugins. These exports apply only within this Linux test step.
+          export QT_ROOT_DIR="$HOST_QT" QT_HOST_PATH="$HOST_QT"
+          export LD_LIBRARY_PATH="$HOST_QT/lib"
+          export QT_PLUGIN_PATH="$HOST_QT/plugins"
+          export QT_QPA_PLATFORM_PLUGIN_PATH="$HOST_QT/plugins/platforms"
+          export QML_IMPORT_PATH="$HOST_QT/qml"
+          unset QML2_IMPORT_PATH
           export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material
-          "$RUNNER" -input "$GITHUB_WORKSPACE/enroute/tests/nbgtrial/ui" -o qt-ui-tests.txt,txt || { cat qt-ui-tests.txt; exit 1; }
+          export QT_DEBUG_PLUGINS=1
+          test -f "$QT_QPA_PLATFORM_PLUGIN_PATH/libqoffscreen.so"
+          {
+            echo "Host Qt: $HOST_QT"
+            echo "Qt platform plugins: $QT_QPA_PLATFORM_PLUGIN_PATH"
+            echo "Qt QML modules: $QML_IMPORT_PATH"
+            ldd "$RUNNER"
+            ldd "$QT_QPA_PLATFORM_PLUGIN_PATH/libqoffscreen.so"
+          } | tee qt-host-dependencies.txt
+          if grep -Eq 'not found|/android_x86_64/' qt-host-dependencies.txt; then
+            echo "::error::Missing or Android-target dependencies in Linux Qt test runner"
+            exit 1
+          fi
+          if ! "$RUNNER" -input "$GITHUB_WORKSPACE/enroute/tests/nbgtrial/ui" -o qt-ui-tests.txt,txt > qt-ui-launch.log 2>&1; then
+            tail -100 qt-ui-launch.log
+            if [[ -f qt-ui-tests.txt ]]; then cat qt-ui-tests.txt; fi
+            exit 1
+          fi
           cat qt-ui-tests.txt
+          # Screenshots are mandatory proof, not optional side effects.
+          for shot in qt-empty-route qt-populated-route qt-populated-briefing qt-populated-start qt-populated-fuel qt-populated-navlog qt-populated-landscape; do
+            test -s "$shot.png"
+          done
       - name: Upload Qt UI test evidence
         if: always()
         uses: actions/upload-artifact@v6
