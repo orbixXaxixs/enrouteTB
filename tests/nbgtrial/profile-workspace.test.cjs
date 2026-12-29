@@ -1,7 +1,7 @@
 const test=require("node:test");
 const assert=require("node:assert/strict");
 const fs=require("node:fs"),path=require("node:path"),vm=require("node:vm");
-const Bridge=require("../../src/qml/pages/nbgtrial/NbgTrialBridge.js"),State=require("../../src/qml/pages/nbgtrial/PlanningState.js"),Fixture=require("../../src/qml/pages/nbgtrial/TrialFixture.js");
+const Bridge=require("../../src/qml/pages/nbgtrial/NbgTrialBridge.js"),State=require("../../src/qml/pages/nbgtrial/PlanningState.js"),Fixture=require("./TrialFixture.js");
 const source=path.resolve(__dirname,"../../src/qml/pages/RouteProfile.js");
 const RP=vm.createContext({});
 vm.runInContext(fs.readFileSync(fs.existsSync(source)?source:path.resolve(__dirname,"../RouteProfile.test-source.js"),"utf8").replace(/^\.pragma library\s*$/m,""),RP);

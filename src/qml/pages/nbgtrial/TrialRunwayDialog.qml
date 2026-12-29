@@ -9,6 +9,9 @@ Dialog {
     property string stage: "takeoff"
     property bool synthetic: true
     property var runwayOptions: []
+    property string fieldName: ""
+    property bool hasEndpoint: false
+    signal requestWeather(string stage)
     property var draft: ({})
     property var errors: []
     signal applyReference(string stage,var draft)
@@ -17,8 +20,8 @@ Dialog {
     anchors.centerIn:Overlay.overlay
     width:Math.min(650,Overlay.overlay ? Overlay.overlay.width-24:650)
     height:Math.min(780,Overlay.overlay ? Overlay.overlay.height-24:780)
-    function init(s) {
-        stage=s
+    function init(s,options,name,endpointAvailable) {
+        stage=s;runwayOptions=Array.isArray(options)?options:[];fieldName=name||"";hasEndpoint=endpointAvailable===true
         let m=Reference.stageMass(calculation,s)
         draft={planKey:input.context.planKey,massKg:m?m.massKg:null,runwayId:"",source:"",conditions:"",distanceBasis:"",
             rollM:"",totalM:"",safetyPct:"",declaredSource:"",toraM:"",todaM:"",ldaM:"",corrected:false,declaredReviewed:false}
@@ -37,6 +40,9 @@ Dialog {
         anchors.fill:parent;clip:true;contentWidth:availableWidth
         ColumnLayout{
             width:scroll.availableWidth;spacing:7
+            Label{visible:!root.synthetic;Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;font.bold:true;text:root.fieldName}
+            Button{visible:!root.synthetic;enabled:root.draft.planKey===root.input.context.planKey&&root.hasEndpoint;Layout.fillWidth:true;Layout.minimumWidth:0;text:"Flugplatzwetter abrufen";onClicked:root.requestWeather(root.stage)}
+            Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:"#ad463b";visible:root.draft.planKey!==root.input.context.planKey;text:"Planung wurde geändert. Dialog schließen und Referenz neu öffnen."}
             Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;font.bold:true
                 text:"Masse für Referenz: "+(Number.isFinite(root.draft.massKg)?root.draft.massKg.toFixed(2)+" kg":"nicht verfügbar")}
             Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap
@@ -77,6 +83,7 @@ Dialog {
                 text:"Erklärte Strecken und Quelle geprüft";onToggled:root.edit("declaredReviewed",checked)}
             Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;visible:root.errors.length>0;color:"#ad463b";text:root.errors.join("\n")}
             Button{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Geprüfte Referenz vergleichen"
+                enabled:(root.synthetic||root.hasEndpoint)&&root.draft.planKey===root.input.context.planKey
                 onClicked:{
                     root.errors=Reference.validate(root.draft,root.stage,root.input.context.planKey,Reference.stageMass(root.calculation,root.stage))
                     if(!root.errors.length){root.applyReference(root.stage,root.draft);root.close()}

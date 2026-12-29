@@ -7,9 +7,25 @@ ScrollView {
     required property var snapshot
     required property bool compact
     signal intent(var action)
-    clip:true;contentWidth:availableWidth
+    clip:true;contentWidth:availableWidth;contentHeight:performanceGrid.implicitHeight
+    property bool pendingRunwayFocus: false
+    function focusRunway(){
+        pendingRunwayFocus=true
+        if(visible)runwayFocusTimer.restart()
+    }
+    onVisibleChanged:if(visible&&pendingRunwayFocus)runwayFocusTimer.restart()
+    Timer{
+        id:runwayFocusTimer;interval:80
+        onTriggered:{
+            if(!root.visible||!root.contentItem)return
+            const f=root.contentItem
+            f.contentY=root.compact?Math.max(0,Math.min(runwayCard.y,root.contentHeight-root.availableHeight)):0
+            root.pendingRunwayFocus=false
+        }
+    }
     Theme{id:theme}
     GridLayout {
+        id:performanceGrid
         width:root.availableWidth
         columns:root.compact?1:3;columnSpacing:8;rowSpacing:8
         Rectangle{

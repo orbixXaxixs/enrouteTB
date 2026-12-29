@@ -72,11 +72,26 @@ Page {
     readonly property string aircraftKey: OldPlanning.aircraftPreferenceKey(legacyProfile)
     readonly property var routeBriefingLocations: briefingLocations()
     readonly property bool hasDraft: !!Bridge.matchingDraft(draftSettings.draftJson,nativeWaypointKey,aircraftSnapshot)
-    readonly property var runwayOptions:{
+    function airfieldForStage(stage){
         const pts=Navigator.flightRoute.waypoints
-        const w=session.runway.stage==="takeoff"?pts[0]:session.runway.stage==="landing"?pts[pts.length-1]:null
-        if(!w||!w.isValid)return []
-        return OldPlanning.runwayChoices(w.tabularDescription,w.mapRunwayOrientation).filter(r=>!!r.id)
+        const index=Bridge.runwayWaypointIndex(stage,pts.length)
+        return index>=0?pts[index]:null
+    }
+    function runwayOptionsForStage(stage){
+        const wp=airfieldForStage(stage)
+        if(!wp||!wp.isValid)return []
+        return OldPlanning.runwayChoices(wp.tabularDescription,wp.mapRunwayOrientation).filter(r=>!!r.id)
+    }
+    function openRunwayReference(stage){
+        if(stage!=="takeoff"&&stage!=="landing")return
+        const wp=airfieldForStage(stage)
+        // The dialog captures the requested stage and the exact route-specific
+        // choices together. Changing the route invalidates the planKey.
+        runwayDialog.init(stage,runwayOptionsForStage(stage),wp&&wp.isValid?wp.shortName:"Kein Routenendpunkt",!!wp&&wp.isValid)
+    }
+    function requestRunwayWeather(stage){
+        const wp=airfieldForStage(stage)
+        if(wp&&wp.isValid)WeatherDataProvider.requestPlanningWeather(wp)
     }
     readonly property var profileSummary: Bridge.profileSummary(sampledRoute===nativeWaypointKey?profileSamples:[],route.legs,calculation.route.phases,profileQnh,
         (a,t,q)=>RP.band(a,t,q))
@@ -362,10 +377,11 @@ Page {
     onVisibleChanged: if(visible&&initialized)Qt.callLater(function(){if(visible&&!syncingNative)initFromNative(false)})
     Component.onCompleted:{
         initFromNative(true);initialized=true;queueProfile()
-        workspace.section=initialTab===2?2:initialTab===3?0:Math.min(3,Math.max(0,initialTab))
+        if(initialTab===2)showRunwayTab()
+        else workspace.selectSection(Math.max(0,Math.min(3,initialTab)))
     }
-    function showRunwayTab(){workspace.section=2}
-    function handleBack(){if(workspace.section!==0){workspace.section=0;return true}return false}
+    function showRunwayTab(){workspace.showRunway()}
+    function handleBack(){if(workspace.section!==0){workspace.selectSection(0);return true}return false}
 
     function forecastForPlan(){
         if(template.wind.mode!=="forecast")return {key:"",wind:template.wind}
@@ -442,7 +458,7 @@ Page {
             if(action.path.indexOf("wind.")===0)writeNativeWind()
             return
         }
-        if(action.type==="runway.open"){runwayDialog.init(action.stage);return}
+        if(action.type==="runway.open"){openRunwayReference(action.stage);return}
         if(action.type==="runway.apply"){template=Reference.install(template,calculationInput,calculation,action.stage,action.draft).template;return}
         if(action.type==="demo.reset"){initFromNative(true);return}
         if(["altitude.common","altitude.leg","altitude.clearOverrides","route.selectLeg","runway.stage","briefing.select"].includes(action.type)){
@@ -789,7 +805,8 @@ Page {
         onEdit:function(path,value){page.dispatch({type:"input.set",path:path,value:value})}
     }
     TrialRunwayDialog{
-        id:runwayDialog;input:page.calculationInput;calculation:page.calculation;synthetic:false;runwayOptions:page.runwayOptions
+        id:runwayDialog;input:page.calculationInput;calculation:page.calculation;synthetic:false
+        onRequestWeather:stage=>page.requestRunwayWeather(stage)
         onApplyReference:function(stage,draft){page.dispatch({type:"runway.apply",stage:stage,draft:draft})}
     }
 }

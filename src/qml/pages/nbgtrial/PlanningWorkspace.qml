@@ -27,6 +27,7 @@ Item {
     Theme { id: theme }
     Rectangle { anchors.fill: parent; color: theme.background }
     function selectSection(i){section=i;if(i===1){detailsOpen=true;if(compact&&mapOpen)profileOpen=false}}
+    function showRunway(){selectSection(2);performanceBody.focusRunway()}
     function focusBriefing(){
         mapOpen=true;profileOpen=true;detailsOpen=!compact
     }
@@ -231,7 +232,7 @@ Item {
                 }
                 Item {
                     Layout.minimumWidth:0;Layout.minimumHeight:0;clip:true
-                    PerformancePanel{anchors.fill:parent;snapshot:root.snapshot;compact:root.compact;onIntent:action=>root.intent(action)}
+                    PerformancePanel{id:performanceBody;anchors.fill:parent;snapshot:root.snapshot;compact:root.compact;onIntent:action=>root.intent(action)}
                 }
                 Item {
                     Layout.minimumWidth:0;Layout.minimumHeight:0;clip:true

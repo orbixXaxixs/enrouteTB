@@ -196,15 +196,21 @@ test('aircraft overview exposes every original field group through dedicated pag
     assert.ok(page.includes('if (section === 0 && !legacySettings.migratedToAircraftLibrary)'));
 });
 
-test('piste entry reuses the active flight-planning instance or opens its runway tab',()=>{
-    const aircraft=fs.readFileSync(path.join(__dirname,'../src/qml/pages/AircraftPage.qml'),'utf8');
-    const planning=fs.readFileSync(path.join(__dirname,'../src/qml/pages/FlightPlanningPage.qml'),'utf8');
+test('piste entry reuses the active new planner and focuses its runway card',()=>{
+    const read=n=>fs.readFileSync(path.join(__dirname,'../src/qml/pages',n),'utf8');
+    const aircraft=read('AircraftPage.qml'), entry=read('FlightPlanningPage.qml');
+    const planner=read('nbgtrial/NbgTrialPage.qml'), workspace=read('nbgtrial/PlanningWorkspace.qml');
+    const performance=read('nbgtrial/PerformancePanel.qml');
     assert.ok(aircraft.includes('existing.showRunwayTab()'));
     assert.ok(aircraft.includes('Global.stackView.pop(existing)'));
     assert.ok(aircraft.includes('Global.stackView.push("FlightPlanningPage.qml", {initialTab:2})'));
-    assert.ok(planning.includes('objectName: "nbgFlightPlanning"'));
-    assert.ok(planning.includes('function showRunwayTab() { openSection(2) }'));
-    assert.ok(planning.includes('section = Math.max(0, Math.min(3, initialTab))'));
+    assert.match(entry,/Trial\.NbgTrialPage\s*\{/);
+    assert.ok(entry.includes('objectName: "nbgFlightPlanning"'));
+    assert.match(planner,/if\(initialTab===2\)showRunwayTab\(\)/);
+    assert.match(planner,/function showRunwayTab\(\)\{workspace\.showRunway\(\)\}/);
+    assert.match(workspace,/function showRunway\(\)\{selectSection\(2\);performanceBody\.focusRunway\(\)\}/);
+    assert.match(performance,/function focusRunway\(\)/);
+    assert.match(performance,/f\.contentY=.*runwayCard\.y/);
 });
 
 test('remember only explicit defaults, never current weather or approval',()=>{
@@ -260,16 +266,31 @@ test('old settings migrate safely, invalid or unexpected saved fields are ignore
     assert.deepEqual(Array.from(r.safety),['','','']);assert.equal(r.plan.windSpeed,'');
 });
 
-test('overview separates the full planner without dropping important workflows',()=>{
-    const page=fs.readFileSync(path.join(__dirname,'../src/qml/pages/FlightPlanningPage.qml'),'utf8');
-    for(let i=1;i<=10;i++) assert.ok(page.includes('page.openSection('+i+')') || page.includes('openSection('+i+')'),'missing section '+i);
-    for(const name of ['loadWind','runwayMetar','publishMarkers','savePlanPdf','cgChart','RouteProfileView','resetSection','persistPreferences','applyRemembered'])
+test('new four-section planner preserves the required workflows without a legacy UI',()=>{
+    const read=n=>fs.readFileSync(path.join(__dirname,'../src/qml/pages',n),'utf8');
+    const entry=read('FlightPlanningPage.qml'), page=read('nbgtrial/NbgTrialPage.qml');
+    const workspace=read('nbgtrial/PlanningWorkspace.qml'), route=read('nbgtrial/RoutePanel.qml');
+    const brief=read('nbgtrial/BriefingPanel.qml'), performance=read('nbgtrial/PerformancePanel.qml');
+    const navlog=read('nbgtrial/NavigationLog.qml'), profile=read('nbgtrial/DemoProfile.qml');
+    assert.match(entry,/Trial\.NbgTrialPage\s*\{/);
+    assert.doesNotMatch(entry,/openSection|ScrollView|FlightPlanning\.js/);
+    for(const name of ['RoutePanel','BriefingPanel','PerformancePanel','NavigationLog','mapComponent','profileComponent'])
+        assert.ok(workspace.includes(name),name);
+    assert.ok(workspace.includes('model:4'));
+    for(const action of ['aircraft.select','departure.open','altitude.common','native.windEdit','route.search','profile.show'])
+        assert.ok(route.includes(action),action);
+    for(const name of ['FlightMap','terrainElevationAMSL','airspacesAtPosition','forecastForPlan','savePdf','saveDraft','restoreDraft'])
         assert.ok(page.includes(name),name);
+    assert.ok(profile.includes('altitude.leg'));
+    for(const name of ['briefing.weatherFetch','briefing.notam','briefing.field','briefing.select'])
+        assert.ok(brief.includes(name),name);
+    for(const name of ['Kraftstoff','Masse & Schwerpunkt','Start & Landung','runway.open','pdf.save'])
+        assert.ok(performance.includes(name),name);
+    assert.ok(navlog.includes('pdf.save'));
     assert.ok(page.includes('property string rememberedJson'));
-    assert.ok(!page.includes('loadConfirmed=false'));
-    assert.ok(page.includes('if(!loadValuesComplete)c.issues'));
-    assert.ok(!page.includes('page.loadConfirmed=checked'));
-    assert.ok(page.includes('saved.planJson=""'));
+    assert.ok(page.includes('phaseConditionsReviewed=false'));
+    // No implicit confirmation or destructive migration of old persisted data.
+    assert.doesNotMatch(page,/phaseConditionsReviewed\s*=\s*true|previousSettings\.planJson\s*=/);
 });
 
 test('optional empty inputs are zero but required blanks stay unknown',()=>{
@@ -348,15 +369,27 @@ test('physical runway pairs are selectable without fabricating declared distance
     assert.equal(P.declaredRunways(['RWY 09/27 TORA 600 m']).length,0);
     assert.equal(P.declaredRunways(['RWY 09 TORA 500 m; 09 TORA 600 m']).length,0);
 });
-test('route endpoint selection uses explicit stage, not delayed reactive tab data',()=>{
-    const page=fs.readFileSync(path.join(__dirname,'../src/qml/pages/FlightPlanningPage.qml'),'utf8');
-    assert.ok(page.includes('function airfieldForStage(index)'));
-    assert.ok(page.includes('points[index===0?0:points.length-1]'));
-    assert.ok(page.includes('if(index===2)return alternateWaypoint'));
-    assert.ok(page.includes('const wp=airfieldForStage(stage)'));
-    assert.ok(page.includes('onRoutePlanningIdentityChanged'));
-    assert.ok(!page.includes('onRouteDataChanged: if'));
+test('runway endpoint selection uses the requested stage, not delayed reactive tab data',()=>{
+    const B=require('../src/qml/pages/nbgtrial/NbgTrialBridge.js');
+    assert.equal(B.runwayWaypointIndex('takeoff',4),0);
+    assert.equal(B.runwayWaypointIndex('landing',4),3);
+    assert.equal(B.runwayWaypointIndex('alternate',4),-1);
+    assert.equal(B.runwayWaypointIndex('unknown',4),-1);
+    assert.equal(B.runwayWaypointIndex('takeoff',1),-1);
+    assert.equal(B.runwayWaypointIndex('landing',0),-1);
+    const page=fs.readFileSync(path.join(__dirname,'../src/qml/pages/nbgtrial/NbgTrialPage.qml'),'utf8');
+    const dialog=fs.readFileSync(path.join(__dirname,'../src/qml/pages/nbgtrial/TrialRunwayDialog.qml'),'utf8');
+    assert.ok(page.includes('function airfieldForStage(stage)'));
+    assert.ok(page.includes('Bridge.runwayWaypointIndex(stage,pts.length)'));
+    assert.ok(page.includes('openRunwayReference(action.stage)'));
+    assert.ok(page.includes('runwayDialog.init(stage,runwayOptionsForStage(stage)'));
+    assert.ok(page.includes('onNativeWaypointKeyChanged'));
     assert.ok(page.includes('WeatherDataProvider.requestPlanningWeather(wp)'));
+    assert.doesNotMatch(page,/runwayOptions:page\.runwayOptions/);
+    assert.ok(dialog.includes('stage=s;runwayOptions='));
+    assert.ok(dialog.includes('root.requestWeather(root.stage)'));
+    assert.ok(dialog.includes('root.draft.planKey!==root.input.context.planKey'));
+    assert.ok(dialog.includes('enabled:(root.synthetic||root.hasEndpoint)&&root.draft.planKey===root.input.context.planKey'));
 });
 
 test('opt-in published maximum-mass grid uses unchanged conservative reference only within bounds',()=>{

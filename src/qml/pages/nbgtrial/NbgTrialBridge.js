@@ -128,3 +128,11 @@ function matchingDraft(text,routeKey,aircraftKey){
     }catch(e){return null}
 }
 if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{lineHeightAt,profileSummary,savedDraft,matchingDraft})
+
+// Stage-to-route mapping is explicit. Never use a primary endpoint as an
+// alternate, or interpret a one-waypoint draft as a complete route.
+function runwayWaypointIndex(stage,count){
+    if(!Number.isInteger(count)||count<2)return -1
+    return stage==="takeoff"?0:stage==="landing"?count-1:-1
+}
+if(typeof module!=="undefined"&&module.exports)module.exports.runwayWaypointIndex=runwayWaypointIndex
