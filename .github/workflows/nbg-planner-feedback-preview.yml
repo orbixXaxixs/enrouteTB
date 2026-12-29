@@ -1,0 +1,51 @@
+name: NBG planner feedback desktop preview
+on:
+  push:
+    branches: [nbg-planning-feedback-46]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          path: enroute
+      - name: Run numerical regressions
+        run: node --test enroute/tests/*.test.cjs enroute/tests/nbgtrial/*.test.cjs
+      - name: Read Qt version
+        run: echo "QT_VERSION=$(cat enroute/.github/qt-version)" >> "$GITHUB_ENV"
+      - name: Obtain the Qt host runtime used by the Android tests
+        uses: jurplel/install-qt-action@v4
+        with:
+          aqtversion: ==3.3.*
+          cache: 'true'
+          cache-key-prefix: 'install-qt-action-android-x86'
+          host: 'all_os'
+          modules: 'qtconnectivity qthttpserver qtimageformats qtmultimedia qtpositioning qtsensors qtserialport qtshadertools qtspeech qttasktree qtwebsockets qtwebview'
+          target: 'android'
+          version: ${{ env.QT_VERSION }}
+          arch: 'android_x86_64'
+      - name: Exercise Qt Quick UI and capture screenshots (no Android compile)
+        shell: bash
+        run: |
+          set -euo pipefail
+          HOST_QT="$(readlink -f "$QT_ROOT_DIR/../gcc_64")"
+          RUNNER="$HOST_QT/bin/qmltestrunner"
+          if [[ ! -x "$RUNNER" ]]; then RUNNER="$HOST_QT/libexec/qmltestrunner"; fi
+          test -x "$RUNNER"
+          mkdir -p qt-ui-results
+          cd qt-ui-results
+          export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material
+          "$RUNNER" -input "$GITHUB_WORKSPACE/enroute/tests/nbgtrial/ui" -o qt-ui-tests.txt,txt || { cat qt-ui-tests.txt; exit 1; }
+          cat qt-ui-tests.txt
+      - name: Upload synthetic UI evidence
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: NBG-feedback-desktop-evidence
+          path: qt-ui-results/
+          if-no-files-found: warn
+          retention-days: 7

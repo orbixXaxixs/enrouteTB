@@ -33,12 +33,12 @@ ScrollView {
                         Layout.fillWidth:true;Layout.minimumWidth:0;spacing:3
                         Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:modelData.k;font.bold:true;color:theme.ink;font.pixelSize:13}
                         Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:State.fmt(modelData.need,0,"m")+" / "+State.fmt(modelData.available,0,"m");color:theme.action;font.bold:true;font.pixelSize:20}
-                        Rectangle{visible:ratio!==null;Layout.fillWidth:true;implicitHeight:12;radius:4;color:theme.border;clip:true
-                            Rectangle{anchors.left:parent.left;anchors.top:parent.top;height:parent.height;width:parent.width*(ratio===null?0:ratio);color:modelData.need>modelData.available?"#bd5549":theme.action;radius:4}}
+                        Rectangle{visible:State.finite(modelData.need);Layout.fillWidth:true;implicitHeight:12;radius:4;color:theme.border;clip:true
+                            Rectangle{anchors.left:parent.left;anchors.top:parent.top;height:parent.height;width:parent.width*(ratio===null?Math.min(1,modelData.need/Math.max(1,runwayCard.result.needTotalM||modelData.need)):ratio);color:ratio!==null&&modelData.need>modelData.available?"#bd5549":theme.action;radius:4}}
                     }
                 }
                 Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.amber;font.pixelSize:12
-                    text:runwayCard.result.comparisonStatus==="exceeds"?"Bedarf überschreitet verfügbare Strecke":runwayCard.result.estimateOnly?"FL95-Grasschätzung · kein Handbuchnachweis":!State.finite(runwayCard.result.needTotalM)?"Startbedingungen und Handbuchwerte ergänzen.":!State.finite(runwayCard.result.availableTotalM)?"Veröffentlichte Pistenstrecken fehlen.":"Rechnerischer Vergleich"}
+                    text:runwayCard.result.comparisonStatus==="exceeds"?"Bedarf überschreitet verfügbare Strecke":runwayCard.result.estimateOnly?"FL95-Startstreckenschätzung · kein Handbuchnachweis":!State.finite(runwayCard.result.needTotalM)?"Startbedingungen und Handbuchwerte ergänzen.":!State.finite(runwayCard.result.availableTotalM)?"Veröffentlichte Pistenstrecken fehlen.":"Rechnerischer Vergleich"}
                 Button{Layout.fillWidth:true;text:"Pistendaten ergänzen";onClicked:root.intent({type:"runway.open",stage:"takeoff"})}
                 Label{visible:!!runwayCard.result.source;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;color:theme.muted;text:runwayCard.result.source||""}
             }

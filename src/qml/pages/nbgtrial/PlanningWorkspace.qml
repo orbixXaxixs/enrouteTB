@@ -73,6 +73,9 @@ Item {
                 Layout.fillWidth:true;Layout.fillHeight:true;clip:true
                 contentWidth:availableWidth;contentHeight:routeBody.implicitHeight
                 ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
+                // Map/profile own all gestures within their viewport. Scroll
+                // the route list by dragging the rows or the scrollbar.
+                Binding{target:routeScroll.contentItem;property:"interactive";value:!mapViewport.gestureActive;when:!!routeScroll.contentItem}
                 ColumnLayout {
                     id:routeBody;width:routeScroll.availableWidth;spacing:8
                     RowLayout{
@@ -81,15 +84,17 @@ Item {
                         Button{Layout.fillWidth:true;text:root.profileOpen?"Karte anzeigen":"Streckenprofil";onClicked:root.profileOpen=!root.profileOpen}
                     }
                     Item {
-                        Layout.fillWidth:true;Layout.preferredHeight:root.compact?Math.max(200,Math.min(270,root.height*0.36)):320
+                        id:mapViewport
+                        property bool gestureActive: root.profileOpen?(profileLoader.item&&profileLoader.item.gestureActive===true):(mapLoader.item&&mapLoader.item.gestureActive===true)
+                        Layout.fillWidth:true;Layout.preferredHeight:root.compact?Math.max(225,Math.min(295,root.height*0.40)):340
                         clip:true
                         Loader {
                             id:mapLoader;anchors.fill:parent
-                            active:!root.mapReloading&&!root.profileOpen;visible:active
+                            active:!root.mapReloading;visible:active&&!root.profileOpen
                             sourceComponent:root.mapComponent
                         }
                         Loader {
-                            anchors.fill:parent;active:root.profileOpen;visible:active;sourceComponent:root.profileComponent
+                            id:profileLoader;anchors.fill:parent;active:root.profileOpen;visible:active;sourceComponent:root.profileComponent
                         }
                         Label{anchors.centerIn:parent;width:parent.width-20;horizontalAlignment:Text.AlignHCenter;wrapMode:Text.Wrap;visible:!root.profileOpen&&mapLoader.status===Loader.Error;text:"Karte nicht verfügbar";color:theme.muted}
                     }

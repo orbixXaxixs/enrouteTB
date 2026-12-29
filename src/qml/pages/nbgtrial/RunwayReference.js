@@ -140,3 +140,42 @@ function syntheticDraft(stage,key,mass){
         declaredSource:"Synthetische Beispielstrecken",toraM:650,todaM:700,ldaM:640,corrected:false,declaredReviewed:false}
 }
 if(typeof module!=="undefined"&&module.exports)module.exports={validate,install,syntheticDraft,stageMass,tableDraft,conditionsForDraft,selectRunwayPoint,validRunwayTable,pressureAltitude,windComponents}
+
+// FL95-style arithmetic: a base roll and distance over the reference obstacle,
+// followed by an explicit ground-surface allowance and safety factor.
+// This is an estimate, not a new AFM table or an automatic performance release.
+function fl95Distances(roll,total,grass,safety){
+    roll=positive(roll);total=positive(total);grass=number(grass);safety=number(safety)
+    if(roll===null||total===null||total<roll||grass===null||grass<0||grass>1000||safety===null||safety<0||safety>1000)return null
+    const factor=1+grass/100, margin=1+safety/100
+    return {baseRollM:roll,baseTotalM:total,rollM:roll*factor,totalM:total*factor,
+        needRollM:Math.ceil(roll*factor*margin-1e-9),needTotalM:Math.ceil(total*factor*margin-1e-9)}
+}
+function baselineForTakeoff(profile,draft){
+    const defaults=profile.runwayDefaults||{},mass=number(draft.massKg)
+    if(!validRunwayTable(profile.runwayTableJson)||mass===null||!positive(defaults.referenceMass)||mass>defaults.referenceMass)return null
+    const rows=JSON.parse(profile.runwayTableJson).filter(r=>r.stage==="takeoff"&&r.surface===1&&r.slope===0&&r.head===0&&r.reference===true&&r.mass===defaults.referenceMass)
+    const h=pressureAltitude(number(draft.elevation),number(draft.qnh)),temp=number(draft.oat)
+    if(!rows.length||!finite(h)||temp===null||!positive(defaults.minMass)||mass<defaults.minMass)return null
+    // Round up to a recorded height/temperature reference, with no headwind
+    // credit. For below-grid inputs use the lowest recorded reference only
+    // as a labelled estimate; never extrapolate beyond the upper grid limit.
+    const hs=rows.map(r=>r.height).sort((a,b)=>a-b),ts=rows.map(r=>r.temp).sort((a,b)=>a-b)
+    const selected=selectRunwayPoint(profile.runwayTableJson,"takeoff",{mass:mass,
+        height:Math.max(h,hs[0]),temp:Math.max(temp,ts[0]),head:0,surface:1,slope:0,
+        referenceMass:defaults.referenceMass,minMass:defaults.minMass})
+    return selected?Object.assign({},selected,{conditions:"Tabellenbasis "+selected.mass+" kg · "+selected.height+" m Druckhöhe · "+selected.temp+" °C · 0 kt Gegenwind · ebene Hartbahn"}):null
+}
+function simpleTakeoffDraft(draft,profile){
+    const d=Object.assign({},draft),manual=d.manual===true
+    const row=manual?null:baselineForTakeoff(profile,d)
+    const base=manual?{roll:number(d.rollM),total:number(d.totalM),source:line(d.source),conditions:"Manuell bestimmte Grundstrecken"}:row
+    const grass=d.surface===2?number(d.grassPct):d.surface===1?0:null
+    if(!base||!base.source||grass===null||d.surface===2&&positive(profile.runwayDefaults&&profile.runwayDefaults.grassRollMinPct)!==null&&grass<profile.runwayDefaults.grassRollMinPct)return null
+    const values=fl95Distances(base.roll,base.total,grass,d.safetyPct)
+    if(!values)return null
+    return Object.assign(d,values,{source:base.source,conditions:base.conditions+" · Belagszuschlag "+grass+" % · "+(manual?"Wind/Neigung in Handbuchwerten prüfen":"tatsächlicher Wind und Neigung nicht korrigiert"),
+        distanceBasis:"Grundstrecke über Handbuch-Bezugshindernis; FL95-Rechenansatz",estimateOnly:true,corrected:true,
+        declaredReviewed:positive(d.toraM)!==null&&positive(d.todaM)!==null&&number(d.todaM)>=number(d.toraM)&&!!line(d.declaredSource)})
+}
+if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{fl95Distances,baselineForTakeoff,simpleTakeoffDraft})

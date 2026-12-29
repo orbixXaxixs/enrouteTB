@@ -201,3 +201,77 @@ function runwayOptions(description){
     return ids.map(id=>({id:id}))
 }
 if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{initialLoadPreferences,runwayOptions})
+
+// Automatically remember only user-entered flight inputs, on this device and
+// for this aircraft. Never store route geometry, calculated output, weather,
+// runway approvals, or a stale aircraft profile in the preference record.
+function rememberFlightInputs(raw,key,template){
+    if(typeof key!=="string"||!key||key.length>8192||!template||!template.plan)return raw||""
+    let records=[]
+    try{const x=JSON.parse(raw||"{}");if(x.version===1&&Array.isArray(x.records))records=x.records.filter(r=>r&&typeof r.key==="string"&&r.key!==key).slice(0,19)}catch(e){}
+    const plan=template.plan
+    records.unshift({key:key,loadsKg:copy(plan.loadsKg),fuelUsableL:copy(plan.fuelUsableL),
+        fuel:copy(plan.fuel),burnOrder:copy(plan.burnOrder),cruiseProfileId:plan.cruiseProfileId})
+    return JSON.stringify({version:1,records:records})
+}
+function restoreFlightInputs(template,raw,key){
+    let record=null
+    try{if(typeof raw!=="string"||raw.length>262144||!key)return template
+        const x=JSON.parse(raw);if(x.version===1&&Array.isArray(x.records))record=x.records.find(r=>r&&r.key===key)
+    }catch(e){return template}
+    if(!record)return template
+    const t=copy(template),plan=t.plan
+    function assign(target,source,k,max,min){
+        if(!source||!Object.prototype.hasOwnProperty.call(source,k))return
+        const v=source[k];if(v===null||n(v)!==null&&v>=min&&v<=max)target[k]=v
+    }
+    for(const st of t.profile.weight.stations||[])if(st.maxKg!==0)assign(plan.loadsKg,record.loadsKg,st.id,400,0)
+    for(const tank of t.profile.tanks||[])assign(plan.fuelUsableL,record.fuelUsableL,tank.id,200,0)
+    assign(plan.fuel,record.fuel,"contingencyPct",100,0)
+    assign(plan.fuel,record.fuel,"holdingMin",300,0)
+    assign(plan.fuel,record.fuel,"finalReserveMin",300,1)
+    if(record.fuel&&[null,"none","route"].includes(record.fuel.alternateMode))plan.fuel.alternateMode=record.fuel.alternateMode
+    if(t.profile.cruiseProfiles.some(p=>p.id===record.cruiseProfileId))plan.cruiseProfileId=record.cruiseProfileId
+    if(Array.isArray(record.burnOrder)&&record.burnOrder.every(id=>t.profile.tanks.some(tank=>tank.id===id))&&new Set(record.burnOrder).size===record.burnOrder.length)plan.burnOrder=record.burnOrder.slice()
+    return t
+}
+// Compact, partial METAR presentation; preserve the complete original report
+// alongside it. Unrecognized or missing elements are not guessed.
+function decodeMetar(raw){
+    const text=String(raw||"").toUpperCase().split(/\s+RMK\b/)[0],tokens=text.split(/\s+/),lines=[]
+    const wind=tokens.map(t=>t.match(/^(\d{3}|VRB)(\d{2,3})(?:G(\d{2,3}))?(KT|MPS|KMH)$/)).find(m=>m)
+    let from=null,speed=null,gust=null,variable=false
+    if(wind){
+        const factor=wind[4]==="MPS"?1.943844:wind[4]==="KMH"?1/1.852:1
+        from=wind[1]==="VRB"?null:Number(wind[1])%360
+        speed=Number(wind[2])*factor;gust=wind[3]?Number(wind[3])*factor:speed
+        variable=wind[1]==="VRB"||tokens.some(t=>/^\d{3}V\d{3}$/.test(t))
+        lines.push({label:"Wind",value:speed===0?"Windstill":(wind[1]==="VRB"?"wechselnd":wind[1]+"°")+" / "+Math.round(speed)+" kt"+(gust>speed?" · Böen "+Math.round(gust)+" kt":"")})
+    }
+    const vis=tokens.find(t=>t==="CAVOK"||/^\d{4}(?:NDV)?$/.test(t)||/^([MP])?\d+(?:\/\d+)?SM$/.test(t))
+    if(vis)lines.push({label:"Sicht",value:vis==="CAVOK"||vis.startsWith("9999")?"10 km oder mehr":/^\d{4}/.test(vis)?Number(vis.slice(0,4))+" m":vis})
+    const cloud=[]
+    for(const t of tokens){const m=t.match(/^(FEW|SCT|BKN|OVC|VV)(\d{3}|\/\/\/)(CB|TCU)?$/)
+        if(m)cloud.push(({FEW:"Wenig",SCT:"Aufgelockert",BKN:"Durchbrochen",OVC:"Bedeckt",VV:"Vertikalsicht"})[m[1]]+" · "+(m[2]==="///"?"Höhe unbekannt":Number(m[2])*100+" ft AGL")+(m[3]?" · "+m[3]:""))
+    }
+    if(cloud.length)lines.push({label:"Wolken",value:cloud.join("\n")})
+    else if(tokens.includes("CAVOK"))lines.push({label:"Wolken/Wetter",value:"CAVOK – keine signifikanten Wolken oder Wettererscheinungen gemäß Meldung"})
+    else if(tokens.some(t=>["NSC","NCD","SKC","CLR"].includes(t)))lines.push({label:"Wolken",value:"Keine signifikanten Wolken gemeldet"})
+    const temp=tokens.map(t=>t.match(/^(M?\d{2})\/(M?\d{2}|\/\/)?$/)).find(m=>m)
+    let oat=null,dew=null,qnh=null
+    const degrees=v=>v?Number(v.replace("M","-")):null
+    if(temp){oat=degrees(temp[1]);dew=degrees(temp[2]);if(!Number.isFinite(dew))dew=null
+        lines.push({label:"Temperatur / Taupunkt",value:oat+" °C / "+(dew===null?"—":dew+" °C")})}
+    const q=tokens.map(t=>t.match(/^Q(\d{4})$/)).find(m=>m)
+    if(q&&Number(q[1])>=800&&Number(q[1])<=1100){qnh=Number(q[1]);lines.push({label:"QNH",value:qnh+" hPa"})}
+    const names={RA:"Regen",DZ:"Nieselregen",SN:"Schnee",SG:"Schneegriesel",GR:"Hagel",GS:"Graupel",FG:"Nebel",BR:"Dunst",HZ:"trockener Dunst",FU:"Rauch",DU:"Staub",SA:"Sand"}
+    const wx=[]
+    for(const t of tokens){const m=t.match(/^([+-]?)(VC|SH|TS|FZ|MI|BC|PR|BL|DR)?((?:RA|DZ|SN|SG|GR|GS|FG|BR|HZ|FU|DU|SA)+)$/);if(!m)continue
+        const words=(m[3].match(/../g)||[]).map(k=>names[k])
+        wx.push((m[1]==="-"?"Leicht ":m[1]==="+"?"Stark ":"")+(m[2]?({VC:"In der Umgebung: ",SH:"Schauer: ",TS:"Gewitter: ",FZ:"Gefrierend: ",MI:"Bodennah: ",BC:"Bänke: ",PR:"Teilweise: ",BL:"Treibend: ",DR:"Niedrig treibend: "})[m[2]]:"")+words.join(" / "))
+    }
+    if(tokens.includes("TS"))wx.push("Gewitter")
+    if(wx.length)lines.push({label:"Wetter",value:wx.join(", ")})
+    return {lines:lines,from:from,speed:speed,gust:gust,variable:variable,oat:oat,qnh:qnh}
+}
+if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{rememberFlightInputs,restoreFlightInputs,decodeMetar})

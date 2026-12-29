@@ -16,15 +16,39 @@ Item {
         function one(label){tryVerify(()=>matches(fixture.workspace,label,[]).length>0,3000,label);compare(matches(fixture.workspace,label,[]).length,1,label)}
         function shot(name){wait(200);grabImage(fixture.workspace).save(name+".png")}
         function test_empty(){
-            fixture.populated=false;fixture.width=360;fixture.height=740;fixture.workspace.selectSection(0)
+            fixture.editedLegs={};fixture.workspace.profileOpen=false;fixture.populated=false;fixture.width=360;fixture.height=740;fixture.workspace.selectSection(0)
             one("Noch keine Route");one("Wegpunkt suchen");one("Route");one("Briefing");one("Leistung");one("Navlog")
             compare(matches(fixture.workspace,"Reset",[]).length,0)
             verify(!fixture.view.isSynthetic);verify(!fixture.view.presentationError)
             verify(fixture.view.summary.distanceNM===null)
             shot("qt-empty-route")
         }
+        function test_feedback_profile_and_start() {
+            fixture.populated=true;fixture.editedLegs={};fixture.width=360;fixture.height=740
+            fixture.workspace.selectSection(0);fixture.workspace.profileOpen=true
+            wait(250)
+            const graph=findChild(fixture.workspace,"plannerProfileGraph");verify(graph!==null)
+            verify(fixture.view.phaseTrajectory.length===3)
+            shot("qt-feedback-profile")
+            const x=Math.round(graph.px(1)/2+graph.leftMargin/2),y=Math.round(graph.py(2500))
+            mouseDrag(graph,x,y,0,-Math.round(graph.plotHeight*.15),Qt.LeftButton,Qt.NoModifier,100)
+            tryVerify(()=>Number.isFinite(fixture.editedLegs["0"])&&fixture.editedLegs["0"]>2500,3000)
+            compare(fixture.view.log[0].altitudeFt,fixture.editedLegs["0"])
+            shot("qt-feedback-profile-edited")
+            fixture.editedLegs={};fixture.workspace.profileOpen=false
+            fixture.workspace.selectSection(2)
+            const d=fixture.takeoffDialog
+            d.init("takeoff",[{id:"01"}],"Synthetic field",true,120,1013.25,{oat:10,station:"XXXX"})
+            d.edit("surface",2);d.edit("grassPct",20)
+            tryVerify(()=>d.autoDraft!==null,3000)
+            compare(d.autoDraft.needRollM,510);compare(d.autoDraft.needTotalM,660)
+            wait(200);grabImage(root).save("qt-feedback-start-dialog.png")
+            d.submit()
+            tryVerify(()=>!!fixture.appliedRunway,3000)
+            compare(fixture.appliedRunway.needTotalM,660)
+        }
         function test_populated(){
-            fixture.populated=true;fixture.width=360;fixture.height=740;fixture.workspace.selectSection(0)
+            fixture.editedLegs={};fixture.workspace.profileOpen=false;fixture.populated=true;fixture.width=360;fixture.height=740;fixture.workspace.selectSection(0)
             tryVerify(()=>!!fixture.view.summary)
             verify(!fixture.view.isSynthetic);fuzzyCompare(fixture.view.summary.minutes,40,0.001)
             fuzzyCompare(fixture.view.fuel.requiredL,25.86,0.001)

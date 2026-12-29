@@ -46,6 +46,7 @@ ColumnLayout {
         model:root.filter===0?[]:(root.snapshot.briefingLocations||[])
         delegate:Rectangle{
             id:location
+            property bool rawOpen:false
             required property var modelData
             Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:body.implicitHeight+14
             radius:6;border.color:theme.border;color:theme.surface
@@ -54,9 +55,24 @@ ColumnLayout {
                 Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:location.modelData.role+" · "+location.modelData.name;font.bold:true;color:theme.ink}
                 Label{
                     visible:root.filter===1;Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;textFormat:Text.PlainText
-                    text:location.modelData.metar?(location.modelData.exact?"Station am Platz":"Benachbarte Station · "+location.modelData.station)+"\n"+location.modelData.metar:"Keine geeignete lokale METAR-Meldung"
+                    text:location.modelData.metar?(location.modelData.exact?"Station am Platz":"Benachbarte Station · "+location.modelData.station)+(location.modelData.time?" · "+location.modelData.time.replace("T"," ").slice(0,16)+" UTC":""):"Keine geeignete lokale METAR-Meldung"
                     color:theme.muted;font.pixelSize:12
                 }
+                Repeater{
+                    model:root.filter===1?(location.modelData.decoded||[]):[]
+                    delegate:RowLayout{
+                        required property var modelData
+                        Layout.fillWidth:true;Layout.minimumWidth:0;spacing:5
+                        Label{Layout.preferredWidth:105;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.muted;font.pixelSize:12;text:modelData.label}
+                        Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;textFormat:Text.PlainText;font.pixelSize:12;text:modelData.value}
+                    }
+                }
+                ToolButton{
+                    visible:root.filter===1&&!!location.modelData.metar
+                    Layout.fillWidth:true;text:location.rawOpen?"METAR-Rohtext ausblenden":"METAR-Rohtext anzeigen";font.pixelSize:11
+                    onClicked:location.rawOpen=!location.rawOpen
+                }
+                Label{visible:root.filter===1&&location.rawOpen;Layout.fillWidth:true;wrapMode:Text.Wrap;textFormat:Text.PlainText;font.pixelSize:11;text:location.modelData.metar||""}
                 Button{
                     Layout.fillWidth:true;Layout.minimumWidth:0
                     text:root.filter===1?"METAR / TAF Original":root.filter===2?"NOTAM-Texte öffnen":"Flugplatzinformationen öffnen"

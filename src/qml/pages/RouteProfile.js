@@ -80,3 +80,27 @@ function waypointStations(route) {
     for(var l of route){if(!Number.isFinite(l.distance)||l.distance<=0)return [];d+=l.distance;result.push({distance:d,name:l.endName||"WP"})}
     return result
 }
+
+// Merge consecutive sampled bands into separate continuous regions. Missing
+// samples break a region; do not bridge unknown geometry. Each band's raw
+// vertical limits remain attached to its label.
+function airspaceRegions(samples,qnh){
+    var active={},result=[]
+    for(var i=0;i<(samples||[]).length;i++){
+        var s=samples[i],left=i===0?s.distance:(s.distance+samples[i-1].distance)/2,
+            right=i===samples.length-1?s.distance:(s.distance+samples[i+1].distance)/2
+        var next={}
+        for(var a of s.spaces||[]){
+            var b=band(a,Number.isFinite(s.terrain)?s.terrain:NaN,qnh),style=displayStyle(a.category)
+            if(!b||style.info||right<=left)continue
+            var k=JSON.stringify([a.name,a.category,a.lower,a.upper,a.min,a.max])
+            if(next[k])continue
+            var region=active[k]||{name:a.name||a.category,category:a.category,lower:a.lower,upper:a.upper,style:style,parts:[]}
+            if(!active[k])result.push(region)
+            region.parts.push({left:left,right:right,lo:b.lo,hi:b.hi})
+            next[k]=region
+        }
+        active=next
+    }
+    return result
+}

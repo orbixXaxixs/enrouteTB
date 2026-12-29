@@ -81,7 +81,7 @@ function cruiseAt(profile,route,leg){
     if(!c)return null
     const a=modelAir(c,route,leg.altitudeFtMSL)
     if(!a)return null
-    const h=a[c.basis],tas=bounded(h,c.cLow,c.cHigh,c.cTasLow,c.cTasHigh),flow=bounded(h,c.cLow,c.cHigh,c.cFuelLow,c.cFuelHigh)
+    const h=route.visualClampBelow===true?Math.max(a[c.basis],c.cLow):a[c.basis],tas=bounded(h,c.cLow,c.cHigh,c.cTasLow,c.cTasHigh),flow=bounded(h,c.cLow,c.cHigh,c.cFuelLow,c.cFuelHigh)
     return pos(tas)!==null&&pos(flow)!==null?{speed:{basis:"TAS",kt:tas},fuelLph:flow}:null
 }
 function curvedTransition(leg,a,b,profile,wind,route){
@@ -93,8 +93,9 @@ function curvedTransition(leg,a,b,profile,wind,route){
     for(let i=0;i<=count*2;i++){
         const h=a+(b-a)*i/(count*2),air=modelAir(c,route,h)
         if(!air)return {ok:false,why:"Druckhöhe/Temperatur fehlt oder Höhenbereich überschritten"}
-        const rate=climb?bounded(air[c.basis],c.sLow,c.sHigh,c.sRateLow,c.sRateHigh):c.dRate
-        const flow=climb?bounded(air[c.basis],c.sLow,c.sHigh,c.sFuelLow,c.sFuelHigh):c.dFuel
+        const performanceHeight=route.visualClampBelow===true?Math.max(air[c.basis],c.sLow):air[c.basis]
+        const rate=climb?bounded(performanceHeight,c.sLow,c.sHigh,c.sRateLow,c.sRateHigh):c.dRate
+        const flow=climb?bounded(performanceHeight,c.sLow,c.sHigh,c.sFuelLow,c.sFuelHigh):c.dFuel
         const speed=climb?c.climbSpeed:c.descentSpeed
         const tas=speed&&speed.basis==="CAS"?speed.kt/Math.sqrt(air.sigma):speed&&speed.basis==="TAS"?speed.kt:null
         const v=windTriangle(tas,leg.trackTrueDeg,wind)
@@ -422,10 +423,10 @@ function runwayPlan(stage,input,mass,context){
     else{
         r.source=ref.source
         r.estimateOnly=ref.estimateOnly===true
-        if(r.estimateOnly)addIssue(r,"runway","estimated","FL95-Grasannahme – keine bestätigte Gesamtstreckenkorrektur.")
+        if(r.estimateOnly)addIssue(r,"runway","estimated","FL95-Startstreckenschätzung – keine bestätigte Handbuchkorrektur.")
         r.runwayId=ref.runwayId||"";r.conditions=ref.conditions||"";r.distanceBasis=ref.distanceBasis||"";r.referenceMassKg=ref.massKg;r.safetyPct=ref.safetyPct
-        if(pos(ref.rollM)!==null)r.needRollM=Math.ceil(ref.rollM*(1+ref.safetyPct/100))
-        if(pos(ref.totalM)!==null&&(pos(ref.rollM)===null||ref.totalM>=ref.rollM))r.needTotalM=Math.ceil(ref.totalM*(1+ref.safetyPct/100))
+        if(pos(ref.rollM)!==null)r.needRollM=Math.ceil(ref.rollM*(1+ref.safetyPct/100)-1e-9)
+        if(pos(ref.totalM)!==null&&(pos(ref.rollM)===null||ref.totalM>=ref.rollM))r.needTotalM=Math.ceil(ref.totalM*(1+ref.safetyPct/100)-1e-9)
         if(r.needRollM===null)addIssue(r,"runway","roll","Handbuch-Rollstrecke fehlt.")
         if(r.needTotalM===null)addIssue(r,"runway","total","Handbuch-Gesamtstrecke fehlt oder widerspricht Rollstrecke.")
         if(ref.safetyPct===0)addIssue(r,"runway","zero-margin","Kein zusätzlicher Sicherheitszuschlag; Anforderungen separat prüfen.")
@@ -527,3 +528,41 @@ function calculate(input){
     return result
 }
 if(typeof module!=="undefined"&&module.exports)module.exports={calculate,planningAir,bounded,selectCruiseProfile,windTriangle,trueSpeed,routePlan,runwayPlan,massPlan,segmentOutside,limitsAt}
+
+// A profile drawing does not silently replace the FL95 fuel/time model.
+// Prefer the actual calculated flight phases; otherwise calculate a separate
+// labelled curve estimate using documented profile data and the indicated
+// atmosphere. Only the exact planning trajectory feeds conflict analysis.
+function visualTrajectory(input,result,observedOat){
+    const no={phases:[],kind:"targets",label:"Sollhöhen · Flugphasen nicht berechnet"}
+    if(!input||!result||!result.route)return no
+    if(result.route.phases.length)return {phases:result.route.phases,kind:"calculated",label:"Berechnete Flugphasen"}
+    const p=input.profile||{},route=input.route||{},choice=result.cruiseProfile
+    const oat=num(route.performanceOatC)??num(observedOat)
+    if(choice&&choice.id==="normal"&&num(route.performanceQnh)!==null&&oat!==null){
+        for(const mode of ["curve","nativeCurve"]){
+            if(mode==="curve"&&!p.planningCurve||mode==="nativeCurve"&&!p.nativeCurve)continue
+            const model=Object.assign({},route,{mode:mode,performanceOatC:oat})
+            const profile=Object.assign({},p,{cruise:{speed:choice.speed,fuelLph:choice.fuelLph}})
+            const estimated=routePlan(model,profile,input.wind,input.context,"route")
+            if(estimated.phases.length)return {phases:estimated.phases,kind:"curve",label:"Profilkurve · getrennte Schätzung"+(num(route.performanceOatC)===null?" mit METAR-Temperatur":"")}
+            const low=routePlan(Object.assign({},model,{visualClampBelow:true}),profile,input.wind,input.context,"route")
+            if(low.phases.length)return {phases:low.phases,kind:"curve",label:"Profilkurve · Schätzung, unter Tabelle Randwert"+(num(route.performanceOatC)===null?" / METAR-OAT":"")}
+        }
+    }
+    // A recorded departure/approach time allowance is not a climb rate. For
+    // equal cruise levels only, it can position a clearly dashed schematic
+    // climb/descent on the horizontal route. No imaginary speed/rate or fuel
+    // correction is passed to the real planning calculations.
+    const a=p.phaseAllowance,legs=route.legs||[],rows=result.route.legs||[]
+    if(!a||!a.source||!legs.length||rows.length!==legs.length||nonneg(a.climbMin)===null||nonneg(a.descentMin)===null)return no
+    const start=num(route.departureElevationFtMSL),arrival=num(route.arrivalElevationFtMSL),h=num(legs[0].altitudeFtMSL)
+    if(start===null||arrival===null||h===null||h<start||h<arrival||legs.some(l=>l.altitudeFtMSL!==h)||rows.some(l=>pos(l.gs)===null||pos(l.nm)===null))return no
+    const up=h===start?0:a.climbMin*rows[0].gs/60,down=h===arrival?0:a.descentMin*rows[rows.length-1].gs/60,total=sum(rows.map(l=>l.nm))
+    if(total===null||up+down>=total||up>rows[0].nm||down>rows[rows.length-1].nm||(h!==start&&up<=0)||(h!==arrival&&down<=0))return no
+    const phases=[]
+    function push(name,from,to,lo,hi){if(to>from)phases.push({name:name,startNM:from,endNM:to,fromFtMSL:lo,toFtMSL:hi})}
+    push("Steigen",0,up,start,h);push("Reise",up,total-down,h,h);push("Sinken",total-down,total,h,arrival)
+    return {phases:phases,kind:"schematic",label:"TOC/TOD schematisch · aus Profil-Zeitpauschalen"}
+}
+if(typeof module!=="undefined"&&module.exports)module.exports.visualTrajectory=visualTrajectory

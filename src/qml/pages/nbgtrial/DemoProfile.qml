@@ -16,6 +16,7 @@ Rectangle {
     property int dragLeg:-1
     property real dragFt:NaN
     property real dragLimit:NaN
+    readonly property bool gestureActive:profileMouse.pressed
     Theme { id:theme }
     onSnapshotChanged: if(graph)graph.requestPaint()
     onSamplesChanged:graph.requestPaint()
@@ -38,12 +39,18 @@ Rectangle {
             " · "+(row&&row.wind?"Wind "+State.fmt(row.wind.fromDeg,0,"°")+" / "+State.fmt(row.wind.speedKt,0,"kt"):"Wind fehlt"))+
             " · "+(root.loaded?(root.snapshot.profileDataGaps||0)+" Geländelücken · "+(root.snapshot.profileUnknownBounds||0)+" Grenzen offen":root.sampleStatus||"Gelände/Luftraum offen")
     }
+    Label{
+        id:phaseLine
+        anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:windLine.top;anchors.leftMargin:6;anchors.rightMargin:6
+        font.pixelSize:10;color:theme.muted;elide:Text.ElideRight
+        text:(root.snapshot.phaseTrajectoryLabel||"Sollhöhen · zum Ändern ziehen")+(root.snapshot.profileQnhSource?" · "+root.snapshot.profileQnhSource:"")
+    }
     Canvas {
-        id:graph
-        anchors.left:parent.left;anchors.right:parent.right;anchors.top:heading.bottom;anchors.bottom:windLine.top;anchors.margins:5
+        id:graph;objectName:"plannerProfileGraph"
+        anchors.left:parent.left;anchors.right:parent.right;anchors.top:heading.bottom;anchors.bottom:phaseLine.top;anchors.margins:5
         readonly property real leftMargin:40
-        readonly property real rightMargin:7
-        readonly property real plotHeight:Math.max(1,height-16)
+        readonly property real rightMargin:20
+        readonly property real plotHeight:Math.max(1,height-22)
         readonly property real plotWidth:Math.max(1,width-leftMargin-rightMargin)
         readonly property int n:Math.max(0,root.snapshot.waypoints.length-1)
         readonly property var lengths:root.snapshot.legDistances||[]
@@ -52,7 +59,8 @@ Rectangle {
             let h=Math.max(3000,State.finite(root.snapshot.altitudeFt)?root.snapshot.altitudeFt+500:0)
             for(const v of Object.values(root.snapshot.legAltitudes))if(State.finite(v))h=Math.max(h,v+500)
             for(const s of root.samples)if(State.finite(s.terrain))h=Math.max(h,s.terrain+1000)
-            return Math.max(5000,Math.ceil(h/2500)*2500)
+            for(const p of root.snapshot.phaseTrajectory||[])h=Math.max(h,p.fromFtMSL+500,p.toFtMSL+500)
+            return Math.max(5000,Math.ceil(h/1000)*1000)
         }
         readonly property real limit:State.finite(root.dragLimit)?root.dragLimit:normalLimit
         function px(i){let d=0;for(let j=0;j<i;j++)d+=lengths[j]||0;return byNm(d)}
@@ -76,30 +84,64 @@ Rectangle {
                 c.fillStyle="#637878";c.fillText(String(Math.round(ft)),leftMargin-3,Math.min(plotHeight-1,Math.max(9,y)))
             }
             c.save();c.beginPath();c.rect(leftMargin,0,plotWidth,plotHeight);c.clip()
-            let samples=root.samples,seen={},lastLabel=-100
-            for(let i=0;i<samples.length;i++){
-                let s=samples[i],a=i===0?s.distance:(s.distance+samples[i-1].distance)/2,
-                    b=i===samples.length-1?s.distance:(s.distance+samples[i+1].distance)/2
-                for(const air of s.spaces||[]){
-                    let band=RP.band(air,State.finite(s.terrain)?s.terrain:NaN,root.qnh)
-                    if(!band)continue
-                    const top=Math.min(limit,band.hi),bottom=Math.max(0,band.lo),style=RP.displayStyle(air.category)
-                    if(top<=bottom||style.info)continue
-                    c.fillStyle=style.fill;c.fillRect(byNm(a),py(top),byNm(b)-byNm(a),py(bottom)-py(top))
-                    c.strokeStyle=style.line;c.lineWidth=.7;c.beginPath();c.moveTo(byNm(a),py(bottom));c.lineTo(byNm(b),py(bottom));c.stroke()
-                    if(band.hi<=limit){c.beginPath();c.moveTo(byNm(a),py(top));c.lineTo(byNm(b),py(top));c.stroke()}
-                    const k=JSON.stringify([air.name,air.category,air.lower,air.upper]),label=String(air.name||air.category).slice(0,18)
-                    const xx=byNm(a)+3
-                    if(!seen[k]&&xx>lastLabel+5&&xx+c.measureText(label).width<width-rightMargin){
-                        seen[k]=true;lastLabel=xx+c.measureText(label).width
-                        c.fillStyle=style.line;c.textAlign="left";c.fillText(label,xx,Math.min(plotHeight-8,Math.max(10,py(top)+11)))
-                    }
+            const samples=root.samples
+            const regions=RP.airspaceRegions(samples,root.qnh)
+            // Plot a continuous outline rather than a stack of faint stripes.
+            // Large controlled regions are painted before smaller overlays.
+            const sorted=regions.slice().sort((a,b)=>(b.parts[b.parts.length-1].right-b.parts[0].left)-(a.parts[a.parts.length-1].right-a.parts[0].left))
+            const occupied=[]
+            for(const region of sorted){
+                const parts=region.parts
+                const visible=parts.filter(p=>Math.min(limit,p.hi)>Math.max(0,p.lo))
+                if(!visible.length)continue
+                for(const p of visible){
+                    c.fillStyle=region.style.fill
+                    c.fillRect(byNm(p.left),py(Math.min(limit,p.hi)),byNm(p.right)-byNm(p.left),py(Math.max(0,p.lo))-py(Math.min(limit,p.hi)))
                 }
+                c.strokeStyle=region.style.line;c.lineWidth=1.5
+                c.beginPath()
+                for(let j=0;j<visible.length;j++){
+                    const p=visible[j],lo=Math.max(0,p.lo)
+                    if(j===0)c.moveTo(byNm(p.left),py(lo))
+                    else c.lineTo(byNm(p.left),py(lo))
+                    c.lineTo(byNm(p.right),py(lo))
+                }
+                c.stroke()
+                c.beginPath()
+                let started=false
+                for(const p of visible){
+                    if(p.hi>limit){started=false;continue}
+                    if(!started){c.moveTo(byNm(p.left),py(p.hi));started=true}
+                    else c.lineTo(byNm(p.left),py(p.hi))
+                    c.lineTo(byNm(p.right),py(p.hi))
+                }
+                c.stroke()
+                for(const p of [visible[0],visible[visible.length-1]]){
+                    const x=byNm(p===visible[0]?p.left:p.right)
+                    c.beginPath();c.moveTo(x,py(Math.max(0,p.lo)));c.lineTo(x,py(Math.min(limit,p.hi)));c.stroke()
+                }
+                const first=visible[0],last=visible[visible.length-1],x=byNm(first.left)+4,
+                    maxW=byNm(last.right)-x-3, y=Math.max(11,Math.min(plotHeight-12,py(Math.min(limit,first.hi))+12))
+                c.font="bold 10px sans-serif";c.textAlign="left"
+                let title=(region.category?region.category+" ":"")+region.name
+                if(c.measureText(title).width>maxW)title=region.category||region.name
+                const w=c.measureText(title).width
+                if(w<maxW&&!occupied.some(o=>x<o.x+o.w&&o.x<x+w&&Math.abs(o.y-y)<13)){
+                    c.fillStyle=region.style.line;c.fillText(title,x,y);occupied.push({x:x,y:y,w:w})
+                    c.font="9px sans-serif"
+                    const bounds=region.lower+"–"+region.upper
+                    if(c.measureText(bounds).width<maxW&&py(first.lo)-y>13){c.fillText(bounds,x,y+11);occupied.push({x:x,y:y+11,w:c.measureText(bounds).width})}
+                }
+            }
+            c.font="10px sans-serif"
+            for(let i=0;i<samples.length;i++){
+                const s=samples[i],a=i===0?s.distance:(s.distance+samples[i-1].distance)/2,b=i===samples.length-1?s.distance:(s.distance+samples[i+1].distance)/2
                 if(!State.finite(s.terrain)){c.fillStyle="#94a3b8";c.fillRect(byNm(a),plotHeight-5,byNm(b)-byNm(a),5)}
                 else if(i>0&&State.finite(samples[i-1].terrain)){
                     const prev=samples[i-1]
-                    c.fillStyle="#cfbd96";c.beginPath();c.moveTo(byNm(prev.distance),plotHeight);c.lineTo(byNm(prev.distance),py(prev.terrain))
+                    c.fillStyle="#a9b980";c.beginPath();c.moveTo(byNm(prev.distance),plotHeight);c.lineTo(byNm(prev.distance),py(prev.terrain))
                     c.lineTo(byNm(s.distance),py(s.terrain));c.lineTo(byNm(s.distance),plotHeight);c.closePath();c.fill()
+                    c.strokeStyle="#72884c";c.lineWidth=1;c.beginPath();c.moveTo(byNm(prev.distance),py(prev.terrain));c.lineTo(byNm(s.distance),py(s.terrain));c.stroke()
                 }
             }
             const phases=root.snapshot.phaseTrajectory||[]
@@ -109,13 +151,17 @@ Rectangle {
                 if(!State.finite(ft))continue
                 c.strokeStyle=theme.route;c.lineWidth=root.dragLeg===i?4:2
                 // The dashed line is a chosen cruise target, not a flight path.
-                if(!phases.length||root.dragLeg>=0){
+                if(!phases.length||root.dragLeg>=0||i===selected){
                     for(let pos=a+2;pos<b-2;pos+=10){c.beginPath();c.moveTo(pos,py(ft));c.lineTo(Math.min(pos+6,b-2),py(ft));c.stroke()}
                 }
-                if(b-a>51){c.fillStyle=theme.muted;c.textAlign="center";c.fillText(ft+" ft",(a+b)/2,Math.max(10,py(ft)-5))}
+                if(b-a>45){c.fillStyle=theme.muted;c.textAlign="center";c.fillText(ft+" ft",(a+b)/2,Math.max(10,py(ft)-5))}
+                if(i===selected&&root.dragLeg<0){const x=(a+b)/2,y=py(ft)
+                    c.beginPath();c.arc(x,y,5,0,Math.PI*2);c.fillStyle="#ffffff";c.fill();c.strokeStyle=theme.route;c.lineWidth=2;c.stroke()}
             }
             if(root.dragLeg<0&&phases.length){
-                c.strokeStyle=theme.route;c.lineWidth=3
+                c.strokeStyle=theme.route;c.lineWidth=4
+                if(typeof c.setLineDash==="function")c.setLineDash(root.snapshot.phaseTrajectoryKind==="schematic"?[6,4]:[])
+                if(root.snapshot.phaseTrajectoryKind==="schematic")c.globalAlpha=.72
                 phases.forEach(function(p,i){
                     const a=byNm(p.startNM),b=byNm(p.endNM)
                     c.beginPath();c.moveTo(a,py(p.fromFtMSL))
@@ -124,19 +170,26 @@ Rectangle {
                     c.stroke()
                     const next=phases[i+1]
                     if(p.name==="Steigen"&&next&&next.name==="Reise"){
-                        c.fillStyle=theme.route;c.textAlign="left";c.fillText("TOC",b+3,Math.max(10,py(p.toFtMSL)-5))
+                        c.fillStyle=theme.route;c.textAlign="left";c.fillText("TOC",b+3,Math.max(10,py(p.toFtMSL)-12))
+                        c.beginPath();c.arc(b,py(p.toFtMSL),4,0,Math.PI*2);c.fillStyle="#fff";c.fill();c.stroke()
                     }
                     if(p.name==="Reise"&&next&&next.name==="Sinken"){
-                        c.fillStyle=theme.route;c.textAlign="right";c.fillText("TOD",b-3,Math.max(10,py(p.toFtMSL)-5))
+                        c.fillStyle=theme.route;c.textAlign="right";c.fillText("TOD",b-3,Math.max(10,py(p.toFtMSL)-12))
+                        c.beginPath();c.arc(b,py(p.toFtMSL),4,0,Math.PI*2);c.fillStyle="#fff";c.fill();c.stroke()
                     }
                 })
+                if(typeof c.setLineDash==="function")c.setLineDash([])
+                c.globalAlpha=1
             }
             c.restore()
             c.fillStyle=theme.muted;c.textAlign="center"
             for(let v=0;v<=4;v++)c.fillText((total*v/4).toFixed(0)+" NM",byNm(total*v/4),height-2)
         }
         MouseArea {
+            id:profileMouse
             anchors.fill:parent
+            preventStealing:true
+            scrollGestureEnabled:false
             property bool moved:false
             property real startY:0
             property string routeKey:""
@@ -149,7 +202,11 @@ Rectangle {
             }
             onPositionChanged:function(mouse){if(pressed&&root.dragLeg>=0&&Math.abs(mouse.y-startY)>5){moved=true;root.dragFt=graph.levelAt(mouse.y);graph.requestPaint()}}
             onReleased:function(mouse){
-                if(moved&&root.dragLeg>=0&&routeKey===(root.snapshot.routeKey||""))root.intent({type:"altitude.leg",index:root.dragLeg,ft:root.dragFt})
+                if((moved||Math.abs(mouse.y-startY)>5)&&root.dragLeg>=0&&routeKey===(root.snapshot.routeKey||"")){
+                    // Use the final pointer position, not a stale intermediate
+                    // move (Android may coalesce rapid touch updates).
+                    root.intent({type:"altitude.leg",index:root.dragLeg,ft:graph.levelAt(mouse.y)})
+                }
                 root.dragLeg=-1;root.dragFt=NaN;root.dragLimit=NaN;graph.requestPaint()
             }
             onCanceled:{root.dragLeg=-1;root.dragFt=NaN;root.dragLimit=NaN;graph.requestPaint()}

@@ -32,10 +32,12 @@ Page {
     property angle staticAngle
     property speed staticSpeed
     property string adoptedRoute: ""
+    property string adoptedAircraft: ""
     property bool syncingNative: false
     property var initialPlan: ({})
     property int initialTab: 0
     property string notice: ""
+    property var planningCamera:null
     property var undoEdit: null
     signal focusLegRequested(int index)
     property real profileQnh: NaN
@@ -57,6 +59,7 @@ Page {
         id: draftSettings
         category:"NbgTrialPlanningV2"
         property string draftJson:""
+        property string flightInputsJson:""
     }
     FlightPlanningReport{id:pdfReport}
     property bool initialized: false
@@ -71,6 +74,9 @@ Page {
     readonly property string nativeWaypointKey: waypointToken()
     readonly property string aircraftKey: AircraftData.aircraftPreferenceKey(nativeProfile)
     readonly property var routeBriefingLocations: briefingLocations()
+    readonly property var departureWeather: routeBriefingLocations.length&&routeBriefingLocations[0].index===0?routeBriefingLocations[0]:({})
+    readonly property real effectiveProfileQnh: State.finite(profileQnh)?profileQnh:State.finite(departureWeather.qnh)?departureWeather.qnh:NaN
+    readonly property var displayTrajectory: Engine.visualTrajectory(calculationInput,calculation,departureWeather.oat)
     readonly property bool hasDraft: !!Bridge.matchingDraft(draftSettings.draftJson,nativeWaypointKey,aircraftSnapshot)
     function airfieldForStage(stage){
         const pts=Navigator.flightRoute.waypoints
@@ -87,13 +93,13 @@ Page {
         const wp=airfieldForStage(stage)
         // The dialog captures the requested stage and the exact route-specific
         // choices together. Changing the route invalidates the planKey.
-        runwayDialog.init(stage,runwayOptionsForStage(stage),wp&&wp.isValid?wp.shortName:"Kein Routenendpunkt",!!wp&&wp.isValid,wp&&wp.isValid?wp.coordinate.altitude:NaN,profileQnh)
+        runwayDialog.init(stage,runwayOptionsForStage(stage),wp&&wp.isValid?wp.shortName:"Kein Routenendpunkt",!!wp&&wp.isValid,wp&&wp.isValid?wp.coordinate.altitude:NaN,effectiveProfileQnh,stage==="takeoff"?departureWeather:({}))
     }
     function requestRunwayWeather(stage){
         const wp=airfieldForStage(stage)
         if(wp&&wp.isValid)WeatherDataProvider.requestPlanningWeather(wp)
     }
-    readonly property var profileSummary: Bridge.profileSummary(sampledRoute===nativeWaypointKey?profileSamples:[],route.legs,calculation.route.phases,profileQnh,
+    readonly property var profileSummary: Bridge.profileSummary(sampledRoute===nativeWaypointKey?profileSamples:[],route.legs,calculation.route.phases,effectiveProfileQnh,
         (a,t,q)=>RP.band(a,t,q))
     function waypointToken(){
         return JSON.stringify(Array.from(Navigator.flightRoute.waypoints).map(w=>[w.shortName,w.coordinate.latitude,w.coordinate.longitude,w.coordinate.altitude]))
@@ -108,13 +114,17 @@ Page {
     readonly property var route: Route.fromSnapshot(nativeRows,session.altitudeFt,session.legAltitudes,
         template.route.departureElevationFtMSL,template.route.arrivalElevationFtMSL,template.route.mode,routeIdentity)
     readonly property var wx: forecastForPlan()
-    readonly property var calculationInput: Bridge.flightInput(session,template,route,routeIdentity,wx.wind,wx.key,nowEpoch,profileQnh)
+    readonly property var calculationInput: Bridge.flightInput(session,template,route,routeIdentity,wx.wind,wx.key,nowEpoch,effectiveProfileQnh)
     readonly property var calculation: Engine.calculate(calculationInput)
     readonly property var viewSnapshot: {
         try {
         const view=Trial.project(session,calculation,calculationInput)
         if(wx.reason){view.windSummary=wx.reason;view.briefing.weather=wx.reason}
         view.routeKey=nativeWaypointKey
+        view.phaseTrajectory=displayTrajectory.phases
+        view.phaseTrajectoryKind=displayTrajectory.kind
+        view.phaseTrajectoryLabel=displayTrajectory.label
+        view.profileQnhSource=State.finite(profileQnh)?"QNH manuell":departureWeather.station?"QNH "+departureWeather.station:"QNH fehlt"
         view.canUndo=!!undoEdit&&undoEdit.after===nativeWaypointKey
         view.profileStatus=profileStatus;view.profileDataGaps=profileSummary.gaps;view.profileUnknownBounds=profileSummary.unknownBands
         view.briefing.terrain=profileLoaded&&sampledRoute===nativeWaypointKey?profileSummary.count+" Stichproben · "+profileSummary.gaps+" Geländelücken · "+
@@ -181,15 +191,17 @@ Page {
     }
     function briefingLocations(){
         // Only local cached station data; no implicit network request.
-        const tick=nowEpoch,downloading=WeatherDataProvider.downloading
+        const tick=nowEpoch,downloading=WeatherDataProvider.downloading,reports=WeatherDataProvider.METARs
         const wp=Array.from(Navigator.flightRoute.waypoints),out=[]
         for(let i=0;i<wp.length;i++){
             const w=wp[i]
             if(i!==0&&i!==wp.length-1&&w.category!=="AD")continue
             let m={}
             try{m=WeatherDataProvider.planningMetar(w)||{}}catch(e){}
+            const decoded=Bridge.decodeMetar(m.raw)
             out.push({index:i,name:w.shortName,role:i===0?"Start":i===wp.length-1?"Ziel":"Zwischenplatz",
-                metar:m.raw||"",station:m.station||"",exact:m.exact===true})
+                metar:m.raw||"",station:m.station||"",exact:m.exact===true,time:m.time||"",distance:m.distance,
+                decoded:decoded.lines,oat:decoded.oat,qnh:State.finite(m.qnh)?m.qnh:decoded.qnh})
         }
         return out
     }
@@ -204,7 +216,7 @@ Page {
         return QtPositioning.coordinate()
     }
     readonly property var phaseMarkers:{
-        const phases=calculation.route.phases,out=[]
+        const phases=displayTrajectory.kind==="schematic"?[]:displayTrajectory.phases,out=[]
         for(let i=0;i<phases.length-1;i++){
             const p=phases[i],next=phases[i+1]
             const name=p.name==="Steigen"&&next.name==="Reise"?"TOC":p.name==="Reise"&&next.name==="Sinken"?"TOD":""
@@ -242,7 +254,7 @@ Page {
         }
         if(!current.cruiseProfiles.some(p=>p.id===restored.plan.cruiseProfileId))restored.plan.cruiseProfileId="normal"
         if(restored.route.mode==="curve"&&!current.planningCurve||restored.route.mode==="nativeCurve"&&!current.nativeCurve||restored.route.mode==="allowances"&&!current.phaseAllowance)restored.route.mode="phased"
-        template=restored
+        template=restored;rememberCurrentInputs()
         session=Bridge.sessionForRoute(State.demo(),nativeNames,h.commonFt,h.legAltitudes,dateLabel(template.plan.departureUtcSec),session.revision+1)
         profileQnh=State.finite(d.qnh)?d.qnh:NaN
         writeNativeHeights();ForecastWindProvider.planningDepartureEpoch=State.finite(template.plan.departureUtcSec)?template.plan.departureUtcSec:NaN
@@ -325,10 +337,14 @@ Page {
         const dest=hasEnds&&Number.isFinite(pts[pts.length-1].coordinate.altitude)?pts[pts.length-1].coordinate.altitude/0.3048:null
         const epoch=Number.isFinite(ep)&&ep>0?ep:null
         const routeChanged=adoptedRoute!==nativeWaypointKey
+        // Reset profile inputs only for a newly selected/changed aircraft, not
+        // for route signals or regeneration of the same native aircraft.
+        resetProfile=resetProfile&&adoptedAircraft!==aircraftSnapshot
         const wind=Bridge.nativeWind(routeIdentity,ForecastWindProvider.planningRouteKey,
             ForecastWindProvider.planningWindMode,Navigator.wind.directionFrom.toDEG(),Navigator.wind.speed.toKN(),
             routeChanged?null:template.wind)
         let t=resetProfile?Bridge.blankTemplate(Profile.adapt(nativeProfile,{nativeProfile:true}),localInputDefaults(),epoch,dep,dest):JSON.parse(JSON.stringify(template))
+        if(resetProfile)t=Bridge.restoreFlightInputs(t,draftSettings.flightInputsJson,aircraftKey)
         // Preserve the fields required by the input dialog even in forecast mode.
         t.wind=Object.assign({},t.wind,wind)
         if(!t.wind.manual)t.wind.manual={fromDeg:null,speedKt:null,source:"Manuelle Eingabe"}
@@ -341,14 +357,16 @@ Page {
             let next=Bridge.sessionForRoute(State.demo(),nativeNames,heights.commonFt,
                 heights.legAltitudes,dateLabel(ep),session.revision+1)
             if(!routeChanged){next.selectedLeg=session.selectedLeg;next.runway.stage=session.runway.stage}
-            session=next;adoptedRoute=nativeWaypointKey
+            session=next;adoptedRoute=nativeWaypointKey;adoptedAircraft=aircraftSnapshot
         }
     }
     function writeNativeHeights(){
         syncingNative=true
         try{
             if(State.finite(session.altitudeFt))
-                ForecastWindProvider.setPlanningHeights(routeIdentity,session.altitudeFt,JSON.stringify(session.legAltitudes))
+                ForecastWindProvider.setPlanningHeights(routeIdentity,Math.round(session.altitudeFt),JSON.stringify(session.legAltitudes))
+            else if(State.finite(session.legAltitudes[String(session.selectedLeg)]))
+                ForecastWindProvider.setPlanningLegAltitude(routeIdentity,session.selectedLeg,Math.round(session.legAltitudes[String(session.selectedLeg)]))
         }finally{syncingNative=false}
     }
     function writeNativeWind(){
@@ -423,6 +441,11 @@ Page {
                 source:d.model+" · vorhandener Cache / Reiseflug-Stichproben (Schätzung)"})}
     }
 
+    function rememberCurrentInputs(){
+        if(!initialized)return
+        draftSettings.flightInputsJson=Bridge.rememberFlightInputs(draftSettings.flightInputsJson,aircraftKey,template)
+        draftSettings.sync()
+    }
     function dispatch(action){
         if(action.type==="draft.save"){saveDraft();return}
         if(action.type==="draft.load"){loadDraftDialog.open();return}
@@ -469,6 +492,7 @@ Page {
             const next=Trial.applyInput(template,action.path,action.value)
             if(next===template)return
             template=next
+            if(action.path.indexOf("plan.loadsKg.")===0||action.path.indexOf("plan.fuel")===0||action.path==="plan.burnOrder"||action.path==="plan.cruiseProfileId")rememberCurrentInputs()
             if(action.path.indexOf("wind.")===0)writeNativeWind()
             return
         }
@@ -519,6 +543,9 @@ Page {
                 property point dragStart:Qt.point(0,0)
                 property point dragEnd:Qt.point(0,0)
                 property string dragRoute:""
+                property bool initialFitDone:false
+                property int lastPointCount:page.nativePath.length
+                readonly property bool gestureActive:mapContact.active||mapDrag.active||mapPinch.active||mapMouse.pressed
                 function hitAt(point){
                     if(!flightMap.mapReady||width<=0||height<=0)return null
                     const pts=Array.from(page.nativePath).map(c=>{
@@ -536,6 +563,10 @@ Page {
                     id: mapPlugin
                     name: "maplibre"
                     PluginParameter { name: "maplibre.map.styles"; value: GeoMapProvider.styleFileURL }
+                }
+                function rememberCamera(){
+                    if(initialFitDone&&flightMap.mapReady&&flightMap.center.isValid)
+                        page.planningCamera={center:flightMap.center,zoom:flightMap.zoomLevel,bearing:flightMap.bearing}
                 }
                 function fitRoute(){
                     if(!flightMap.mapReady||page.nativePath.length===0||width<1||height<1)return
@@ -560,25 +591,48 @@ Page {
                     Component.onCompleted: plugin=mapPlugin
                     Connections {
                         target: flightMap
-                        function onMapReadyChanged(){if(flightMap.mapReady)mapPane.fitRoute()}
+                        function onMapReadyChanged(){if(flightMap.mapReady&&!mapPane.initialFitDone){
+                            const camera=page.planningCamera
+                            if(camera&&camera.center.isValid){flightMap.center=camera.center;flightMap.zoomLevel=camera.zoom;flightMap.bearing=camera.bearing}
+                            else mapPane.fitRoute()
+                            mapPane.initialFitDone=true
+                        }}
+                        function onCenterChanged(){mapPane.rememberCamera()}
+                        function onZoomLevelChanged(){mapPane.rememberCamera()}
+                        function onBearingChanged(){mapPane.rememberCamera()}
                     }
+                    PointHandler {id:mapContact;target:null}
                     DragHandler {
-                        target:null
-                        enabled:!mapMouse.pressed
-                        onActiveTranslationChanged:function(delta){
-                            if(active&&!mapPinch.active){
-                                const centerPx=flightMap.fromCoordinate(flightMap.center,false)
-                                flightMap.center=flightMap.toCoordinate(Qt.point(centerPx.x-delta.x,centerPx.y-delta.y),false)
-                            }
+                        id: mapDrag
+                        target:null;minimumPointCount:1;maximumPointCount:1
+                        enabled:!mapMouse.pressed&&!mapPinch.active
+                        grabPermissions:PointerHandler.CanTakeOverFromItems|PointerHandler.ApprovesTakeOverByHandlersOfDifferentType
+                        // Qt's translationChanged signal supplies the incremental
+                        // delta, whereas activeTranslation is cumulative.
+                        onTranslationChanged:function(delta){
+                            if(active&&!mapPinch.active&&flightMap.mapReady)flightMap.pan(-delta.x,-delta.y)
                         }
                     }
                     PinchHandler {
                         id:mapPinch
                         target:null;enabled:!mapMouse.pressed
+                        minimumPointCount:2;maximumPointCount:2
+                        grabPermissions:PointerHandler.CanTakeOverFromAnything
                         property real startZoom
-                        onActiveChanged: if(active)startZoom=flightMap.zoomLevel
-                        onScaleChanged: flightMap.zoomLevel=Math.max(flightMap.minimumZoomLevel,
-                            Math.min(flightMap.maximumZoomLevel,startZoom+Math.log2(activeScale)))
+                        property geoCoordinate anchor
+                        function alignAnchor(){
+                            if(active&&flightMap.mapReady&&anchor.isValid)
+                                flightMap.alignCoordinateToPoint(anchor,centroid.position)
+                        }
+                        onActiveChanged:if(active){
+                            startZoom=flightMap.zoomLevel
+                            anchor=flightMap.toCoordinate(centroid.position,false)
+                        }
+                        onScaleChanged:if(active){
+                            flightMap.zoomLevel=Math.max(flightMap.minimumZoomLevel,Math.min(flightMap.maximumZoomLevel,startZoom+Math.log2(activeScale)))
+                            alignAnchor()
+                        }
+                        onTranslationChanged:if(active)alignAnchor()
                     }
                     TapHandler{
                         enabled:!mapPane.editMode
@@ -633,7 +687,10 @@ Page {
                 }
                 Connections {
                     target:page
-                    function onNativeWaypointKeyChanged(){Qt.callLater(mapPane.fitRoute);mapPane.hit=null;dragCanvas.requestPaint()}
+                    function onNativeWaypointKeyChanged(){
+                        if(mapPane.lastPointCount<2&&page.nativePath.length>=2)Qt.callLater(mapPane.fitRoute)
+                        mapPane.lastPointCount=page.nativePath.length;mapPane.hit=null;dragCanvas.requestPaint()
+                    }
                     function onFocusLegRequested(index){mapPane.focusLeg(index)}
                 }
                 Canvas{
@@ -719,7 +776,7 @@ Page {
             }
         }
         profileComponent: Component {
-            DemoProfile{snapshot:page.viewSnapshot;samples:page.sampledRoute===page.nativeWaypointKey?page.profileSamples:[];qnh:page.profileQnh;loaded:page.profileLoaded&&page.sampledRoute===page.nativeWaypointKey;sampleStatus:page.profileStatus;onIntent:action=>page.dispatch(action)}
+            DemoProfile{snapshot:page.viewSnapshot;samples:page.sampledRoute===page.nativeWaypointKey?page.profileSamples:[];qnh:page.effectiveProfileQnh;loaded:page.profileLoaded&&page.sampledRoute===page.nativeWaypointKey;sampleStatus:page.profileStatus;onIntent:action=>page.dispatch(action)}
         }
         onIntent:action=>page.dispatch(action)
     }
