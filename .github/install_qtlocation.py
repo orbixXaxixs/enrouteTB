@@ -29,6 +29,7 @@ ARCHS = {
     "linux_gcc_64": ("linux_x64/desktop", ""),
     "clang_64": ("mac_x64/desktop", ""),
     "android_arm64_v8a": ("all_os/android", "_arm64_v8a"),
+    "android_x86_64": ("all_os/android", "_x86_64"),
     "ios_device": ("mac_x64/ios", "_device"),
     "ios_simulator_x86_64": ("mac_x64/ios", "_simulator_x86_64"),
 }

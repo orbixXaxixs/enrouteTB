@@ -1,0 +1,177 @@
+name: Android NBG emulator smoke test
+# Independent qualification workflow: never accesses the ARM signing key and
+# cannot cancel the existing stable APK workflow. The x86 APK is internal only.
+on:
+  push:
+    branches: [nbg-planning-abb-test]
+    paths:
+      - 'src/**'
+      - 'CMakeLists.txt'
+      - 'tests/**'
+      - '.github/qt-version'
+      - '.github/install_qtlocation.py'
+      - '.github/scripts/android_emulator_smoke.py'
+      - '.github/workflows/android-nbg-emulator.yml'
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nbg-emulator-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-x86:
+    if: github.ref == 'refs/heads/nbg-planning-abb-test'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      ENROUTE_ANDROID_TEST_BUILD: '1'
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          path: enroute
+          fetch-depth: 0
+      - name: Checkout submodules
+        run: git -C enroute submodule update --init --recursive --depth 1 --jobs 8
+      - name: Verify resource closure and calculations
+        run: |
+          python3 enroute/.github/scripts/android_emulator_smoke.py --self-test
+          node --test enroute/tests/*.test.cjs enroute/tests/nbgtrial/*.test.cjs
+      - name: Read Qt version
+        run: echo "QT_VERSION=$(cat enroute/.github/qt-version)" >> "$GITHUB_ENV"
+      - name: Install Qt for Android x86_64
+        uses: jurplel/install-qt-action@v4
+        with:
+          aqtversion: ==3.3.*
+          cache: 'true'
+          cache-key-prefix: 'install-qt-action-android-x86'
+          host: 'all_os'
+          modules: 'qtconnectivity qthttpserver qtimageformats qtmultimedia qtpositioning qtsensors qtserialport qtshadertools qtspeech qttasktree qtwebsockets qtwebview'
+          target: 'android'
+          version: ${{ env.QT_VERSION }}
+          arch: 'android_x86_64'
+      - name: Install Qt Location
+        run: python3 enroute/.github/install_qtlocation.py android_x86_64 "$QT_ROOT_DIR"
+      - name: Set up OpenJDK
+        uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - name: Install Android build tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y ninja-build
+          SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
+          # The licenses are already accepted on the hosted runner.
+          "$SDKMANAGER" "platforms;android-36" "platform-tools" "build-tools;36.0.0" "ndk;30.0.16248370"
+          echo "ANDROID_NDK_ROOT=$ANDROID_SDK_ROOT/ndk/30.0.16248370" >> "$GITHUB_ENV"
+          UNWANTED=$("$SDKMANAGER" --list_installed | awk '$1 ~ /^platforms;/ && $1 !~ /^platforms;android-[0-9.]+$/{print $1}')
+          if [[ -n "$UNWANTED" ]]; then "$SDKMANAGER" --uninstall $UNWANTED; fi
+      - name: ccache (independent emulator build)
+        uses: hendrikmuhs/ccache-action@v1.2.26
+        with:
+          key: android-x86-emu
+          max-size: "500M"
+      - name: Cache Gradle distribution
+        uses: actions/cache@v6
+        with:
+          path: ~/.gradle/wrapper/dists
+          key: gradle-wrapper-${{ hashFiles('enroute/src/android/gradle/wrapper/gradle-wrapper.properties') }}
+      - name: Cache Gradle dependencies
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.gradle/caches/modules-2
+            !~/.gradle/caches/modules-2/*.lock
+          key: gradle-deps-${{ env.QT_VERSION }}-${{ hashFiles('enroute/src/android/build.gradle', 'enroute/src/android/gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: |
+            gradle-deps-${{ env.QT_VERSION }}-
+            gradle-deps-
+      - name: Configure and compile emulator APK
+        shell: bash
+        run: |
+          set -euo pipefail
+          export QT_HOST_PATH="$(readlink -f "$QT_ROOT_DIR/../gcc_64")"
+          "$QT_ROOT_DIR/bin/qt-cmake" -S enroute -B build-enroute -G Ninja \
+            -DCMAKE_BUILD_TYPE:STRING=Debug -DFLIGHTLOG=ON -DENROUTE_DIRECT_OPERA=ON \
+            -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          cmake --build build-enroute
+          mkdir -p emulator-apk
+          cp build-enroute/src/android-build/build/outputs/apk/debug/android-build-debug.apk emulator-apk/Enroute-NBG-EMULATOR-x86_64.apk
+          "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt" dump badging emulator-apk/Enroute-NBG-EMULATOR-x86_64.apk > emulator-apk/badging.txt
+          grep -F "package: name='de.akaflieg_freiburg.enroute.niederberg.test.stable'" emulator-apk/badging.txt
+          grep -E "^native-code:.*'x86_64'" emulator-apk/badging.txt
+          echo "Internal emulator build, DEBUG SIGNED. Not an update for the stable ARM64 APK. Do not install on real devices." > emulator-apk/README.txt
+      - name: Upload internal x86_64 APK
+        uses: actions/upload-artifact@v6
+        with:
+          name: NBG-emulator-x86_64-INTERNAL-not-for-install
+          path: emulator-apk/
+          if-no-files-found: error
+          retention-days: 3
+
+  runtime-smoke:
+    needs: build-x86
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout test script
+        uses: actions/checkout@v7
+        with:
+          path: enroute
+      - name: Download internal APK
+        uses: actions/download-artifact@v4
+        with:
+          name: NBG-emulator-x86_64-INTERNAL-not-for-install
+          path: emulator-apk
+      - name: Start clean Android 16 emulator
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p emulator-results
+          test -c /dev/kvm
+          sudo chmod 666 /dev/kvm
+          "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager" "platform-tools" "emulator" "system-images;android-36;google_apis;x86_64"
+          "$ANDROID_SDK_ROOT/emulator/emulator" -accel-check
+          echo no | "$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/avdmanager" create avd --force --name nbg_smoke --package "system-images;android-36;google_apis;x86_64"
+          nohup "$ANDROID_SDK_ROOT/emulator/emulator" -avd nbg_smoke -no-window -no-audio -no-snapshot -wipe-data \
+            -gpu swiftshader_indirect -no-boot-anim -camera-back none -camera-front none -accel on \
+            -memory 3072 -cores 2 > emulator-results/emulator-startup.log 2>&1 < /dev/null &
+          timeout 300 adb wait-for-device
+          for i in $(seq 1 120); do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == "1" ]]; then break; fi
+            sleep 3
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell input keyevent 82
+          adb shell wm size 1080x1920
+          adb shell wm density 420
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global transition_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+      - name: Open real application and navigate flight planner
+        run: |
+          python3 enroute/.github/scripts/android_emulator_smoke.py \
+            --apk emulator-apk/Enroute-NBG-EMULATOR-x86_64.apk --out emulator-results
+      - name: Collect diagnostic evidence
+        if: always()
+        shell: bash
+        run: |
+          mkdir -p emulator-results
+          adb logcat -d -t 2000 -v brief 'AndroidRuntime:E' 'Qt:W' 'libc:F' '*:S' > emulator-results/android-runtime.log 2>&1 || true
+          adb exec-out screencap -p > emulator-results/final-screen.png || true
+          adb emu kill || true
+      - name: Upload emulator screenshots and test results
+        if: always()
+        uses: actions/upload-artifact@v6
+        with:
+          name: NBG-emulator-runtime-evidence
+          path: emulator-results/
+          if-no-files-found: error
+          retention-days: 14
