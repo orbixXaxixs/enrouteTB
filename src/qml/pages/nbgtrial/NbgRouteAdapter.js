@@ -6,7 +6,7 @@ function finite(x){return typeof x==="number"&&Number.isFinite(x)}
 function fromSnapshot(routeData,commonFt,legAltitudes,departureFt,arrivalFt,mode,routeIdentity){
     const valid=Array.isArray(routeData)&&typeof routeIdentity==="string"&&routeIdentity.length>0&&routeData.length>0&&routeData.length<=200&&routeData.every(l=>l&&typeof l==="object")
     if(!valid)return {mode:mode,legs:[],departureElevationFtMSL:null,arrivalElevationFtMSL:null}
-    return {mode:mode==="phased"?"phased":"cruiseOnly",
+    return {mode:["phased","allowances","curve","nativeCurve"].includes(mode)?mode:"cruiseOnly",
         departureElevationFtMSL:finite(departureFt)?departureFt:null,
         arrivalElevationFtMSL:finite(arrivalFt)?arrivalFt:null,
         legs:routeData.map((l,i)=>({id:routeIdentity+"#"+i,name:typeof l.name==="string"?l.name:"",

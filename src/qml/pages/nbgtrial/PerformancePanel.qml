@@ -9,6 +9,7 @@ ScrollView {
     signal intent(var action)
     clip:true;contentWidth:availableWidth;contentHeight:performanceGrid.implicitHeight
     property bool pendingRunwayFocus: false
+    property bool detailsExpanded: false
     function focusRunway(){
         pendingRunwayFocus=true
         if(visible)runwayFocusTimer.restart()
@@ -57,8 +58,9 @@ ScrollView {
                         Label{text:State.fmt(modelData.v,1,"l");font.bold:true;color:theme.ink}
                     }
                 }
+                ToolButton{Layout.fillWidth:true;text:root.detailsExpanded?"Einzelposten ausblenden":"Einzelposten anzeigen";onClicked:root.detailsExpanded=!root.detailsExpanded}
                 Repeater{
-                    model:root.snapshot.fuel.details||[]
+                    model:root.detailsExpanded?(root.snapshot.fuel.details||[]):[]
                     delegate:RowLayout{
                         required property var modelData
                         Layout.fillWidth:true
@@ -76,8 +78,6 @@ ScrollView {
                         State.fmt(root.snapshot.fuel.allowanceEstimate.litres,1,"l")+" ohne Rollen und Reserven.":""}
                 Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.muted
                     visible:!!root.snapshot.fuel.reserveBasis;text:root.snapshot.fuel.reserveBasis||""}
-                Button{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Flugdaten bearbeiten";onClicked:root.intent({type:"input.open"})}
-                Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.amber;text:"Beladung und Reserveanforderungen separat prüfen. Fehlende Werte werden nicht zu 0."}
             }
         }
         Rectangle{
@@ -112,67 +112,60 @@ ScrollView {
                         c.textAlign="center";c.fillStyle="#637878"
                         for(let i=0;i<4;i++){let mm=x0+(x1-x0)*i/3;c.fillText(String(Math.round(mm)),x(mm),height-4)}
                         if(m.shape.length>2){c.beginPath();m.shape.forEach(function(p,i){if(i===0)c.moveTo(x(p[0]),y(p[1]));else c.lineTo(x(p[0]),y(p[1]))});c.closePath();c.fillStyle="#d4eae6";c.fill();c.strokeStyle=theme.action;c.stroke()}
+                        const track=m.trajectory||[]
+                        if(track.length>1){c.beginPath();track.forEach((p,i)=>{if(!i)c.moveTo(x(p[0]),y(p[1]));else c.lineTo(x(p[0]),y(p[1]))});c.strokeStyle=theme.action;c.stroke()}
+                        c.fillStyle=theme.muted;c.textAlign="left";c.fillText("kg",3,10);c.textAlign="right";c.fillText("mm",width-1,height-4)
                         pts.forEach(function(p){if(State.finite(p[0])&&State.finite(p[1])){c.fillStyle=theme.action;c.beginPath();c.arc(x(p[0]),y(p[1]),4,0,Math.PI*2);c.fill();c.textAlign="left";c.fillText(p[2],x(p[0])+6,y(p[1])-3)}})
                         if(!State.finite(m.takeoffKg)){c.textAlign="center";c.fillStyle=theme.muted;c.fillText("Keine aktuelle Berechnung",width/2,height/2)}
                     }
                 }
                 RowLayout{Layout.fillWidth:true;Layout.minimumWidth:0;Label{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Landemasse";color:theme.muted}
                     Label{text:State.fmt(root.snapshot.mass.landingKg,0,"kg");font.bold:true}}
-                Button{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Masse / Beladung bearbeiten";onClicked:root.intent({type:"input.open"})}
-                Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.amber;text:(root.snapshot.isSynthetic?"Synthetische Profilgrenzen. ":"Eingegebene Profilgrenzen. ")+"Kein Handbuchnachweis. "+(root.snapshot.mass.status||"")}
-                Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.amber;text:(root.snapshot.mass.issues||[]).join("\n")}
+                Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:root.snapshot.mass.status==="outside"?theme.amber:theme.muted;text:root.snapshot.mass.status==="within-input-limits"?"Innerhalb hinterlegter Grenzen":root.snapshot.mass.status==="outside"?"Außerhalb hinterlegter Grenzen":"Schwerpunktprüfung offen"}
             }
         }
         Rectangle{
             id:runwayCard
             Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignTop;Layout.preferredWidth:1;Layout.preferredHeight:runway.implicitHeight+24
             color:theme.surface;border.color:theme.border;radius:8
-            readonly property var result:root.snapshot.runway[root.snapshot.runway.stage]
+            readonly property var result:root.snapshot.runway[root.snapshot.takeoffReviewOnly?"takeoff":root.snapshot.runway.stage]
             ColumnLayout{
                 id:runway;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:12;spacing:9
-                Label{text:"Start & Landung";font.bold:true;font.pixelSize:18;color:theme.ink}
+                Label{text:root.snapshot.takeoffReviewOnly?"Startleistung":"Start & Landung";font.bold:true;font.pixelSize:18;color:theme.ink}
                 TabBar{
-                    id:stages;Layout.fillWidth:true
+                    id:stages;visible:!root.snapshot.takeoffReviewOnly;Layout.fillWidth:true
                     currentIndex:["takeoff","landing","alternate"].indexOf(root.snapshot.runway.stage)
                     onCurrentIndexChanged: if(currentIndex>=0&&["takeoff","landing","alternate"][currentIndex]!==root.snapshot.runway.stage)
                         root.intent({type:"runway.stage",stage:["takeoff","landing","alternate"][currentIndex]})
                     TabButton{text:"Start"}
                     TabButton{text:"Ziel"}
-                    TabButton{text:"Ausweich"}
+                    TabButton{text:"Ausweich";visible:root.snapshot.runway.alternate.comparisonStatus!=="not-selected"}
                 }
                 Label{Layout.fillWidth:true;Layout.minimumWidth:0;text:runwayCard.result.runwayId||runwayCard.result.name;font.bold:true;color:theme.ink;wrapMode:Text.Wrap}
                 Repeater{
                     model:[
-                        {k:root.snapshot.runway.stage==="takeoff"?"Startrollstrecke / TORA":"Landerollstrecke",need:runwayCard.result.needRollM,available:runwayCard.result.availableRollM},
-                        {k:root.snapshot.runway.stage==="takeoff"?"Startstrecke / TODA":"Landestrecke / LDA",need:runwayCard.result.needTotalM,available:runwayCard.result.availableTotalM}
+                        {k:(root.snapshot.takeoffReviewOnly||root.snapshot.runway.stage==="takeoff")?"Startrollstrecke / TORA":"Landerollstrecke",need:runwayCard.result.needRollM,available:runwayCard.result.availableRollM},
+                        {k:(root.snapshot.takeoffReviewOnly||root.snapshot.runway.stage==="takeoff")?"Startstrecke / TODA":"Landestrecke / LDA",need:runwayCard.result.needTotalM,available:runwayCard.result.availableTotalM}
                     ]
                     delegate:ColumnLayout{
                         required property var modelData
                         readonly property var ratio:State.barRatio(modelData.need,modelData.available)
                         Layout.fillWidth:true;Layout.minimumWidth:0;spacing:3
                         Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:modelData.k;font.bold:true;color:theme.ink}
-                        Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:"Bedarf: "+State.fmt(modelData.need,0,"m")+(root.snapshot.runway.stage!=="takeoff"&&modelData.k==="Landerollstrecke"?"":"  /  Verfügbar: "+State.fmt(modelData.available,0,"m"));color:theme.muted}
+                        Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:"Bedarf: "+State.fmt(modelData.need,0,"m")+(!root.snapshot.takeoffReviewOnly&&root.snapshot.runway.stage!=="takeoff"&&modelData.k==="Landerollstrecke"?"":"  /  Verfügbar: "+State.fmt(modelData.available,0,"m"));color:theme.muted}
                         Rectangle{
                             Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:16;radius:4;color:theme.background;clip:true
                             Rectangle{anchors.left:parent.left;anchors.top:parent.top;height:parent.height;width:parent.width*(ratio===null?0:ratio);visible:ratio!==null;color:modelData.need>modelData.available?"#be5a50":theme.action;radius:4}
                         }
                     }
                 }
-                Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.amber;font.bold:true;text:runwayCard.result.comparisonStatus==="exceeds"?"Bedarf überschreitet verfügbare Strecke":runwayCard.result.comparisonStatus==="not-selected"?"Kein Ausweichplan":runwayCard.result.reasons.length?"Hinweise zur Referenz:":"Vergleich · keine Freigabe"}
-                Repeater{
-                    model:runwayCard.result.reasons
-                    delegate:Label{required property string modelData;Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:"• "+modelData;color:theme.amber}
-                }
-                Button{Layout.fillWidth:true;Layout.minimumWidth:0;visible:root.snapshot.runway.stage!=="alternate";text:"Geprüfte Referenz eingeben";onClicked:root.intent({type:"runway.open",stage:root.snapshot.runway.stage})}
+                Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.amber;font.bold:true;text:runwayCard.result.comparisonStatus==="exceeds"?"Bedarf überschreitet verfügbare Strecke":runwayCard.result.estimateOnly?"FL95-Grasschätzung":runwayCard.result.comparisonStatus==="not-selected"?"Kein Ausweichplan":runwayCard.result.reasons.length?runwayCard.result.reasons[0]:"Rechnerischer Vergleich"}
+                Button{Layout.fillWidth:true;Layout.minimumWidth:0;visible:root.snapshot.takeoffReviewOnly||root.snapshot.runway.stage!=="alternate";text:"Pistendaten ergänzen";onClicked:root.intent({type:"runway.open",stage:root.snapshot.takeoffReviewOnly?"takeoff":root.snapshot.runway.stage})}
                 Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.muted;text:runwayCard.result.source||(runwayCard.result.profileReferenceCount?runwayCard.result.profileReferenceCount+" Profil-Referenzwerte vorhanden · im Referenzdialog ansehen":"Keine Handbuchreferenz.")}
                 Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.muted;visible:!!runwayCard.result.conditions;text:runwayCard.result.conditions||""}
                 Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.muted;visible:!!runwayCard.result.distanceBasis;text:runwayCard.result.distanceBasis||""}
+                Label{visible:root.snapshot.takeoffReviewOnly;Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;text:"Landestrecke: später."}
             }
-        }
-        RowLayout{
-            Layout.columnSpan:root.compact?1:3;Layout.fillWidth:true;Layout.minimumWidth:0
-            Button{Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;text:"Entwurf speichern";onClicked:root.intent({type:"draft.save"})}
-            Button{Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;text:"Planungsentwurf / PDF";onClicked:root.intent({type:"pdf.save"})}
         }
     }
 }

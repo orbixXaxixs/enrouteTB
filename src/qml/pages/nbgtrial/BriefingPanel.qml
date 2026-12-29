@@ -10,7 +10,6 @@ ColumnLayout {
     RowLayout{
         Layout.fillWidth:true;Layout.minimumWidth:0
         Label{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Streckenbriefing";font.bold:true;font.pixelSize:18;color:theme.ink;elide:Text.ElideRight}
-        Label{text:root.snapshot.issues.length+" Hinweise";color:theme.amber;font.pixelSize:11}
     }
     TabBar{
         id:briefTabs;Layout.fillWidth:true;Layout.minimumWidth:0;spacing:0
@@ -24,14 +23,16 @@ ColumnLayout {
             delegate:Rectangle{
                 id:card
                 required property var modelData
+                property bool expanded:false
                 Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:issueBody.implicitHeight+12
                 radius:6;color:root.snapshot.selectedIssue===modelData.id?theme.amberBackground:theme.background
                 border.color:root.snapshot.selectedIssue===modelData.id?"#d3a24b":theme.border
                 ColumnLayout{
                     id:issueBody;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:6;spacing:3
-                    Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:card.modelData.category+" · Prüfen";color:theme.amber;font.bold:true;font.pixelSize:11}
+                    Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:card.modelData.severity==="warning"||card.modelData.severity==="attention"?"Warnung":"Offen";color:theme.amber;font.bold:true;font.pixelSize:11}
                     Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:card.modelData.text;font.bold:true;color:theme.ink}
-                    Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:card.modelData.detail;color:theme.muted;font.pixelSize:12}
+                    Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:card.expanded?card.modelData.detail:card.modelData.detail.split("\n")[0];color:theme.muted;font.pixelSize:12}
+                    ToolButton{visible:card.modelData.detail.indexOf("\n")>=0;text:card.expanded?"Details ausblenden":"Weitere Details";font.pixelSize:11;onClicked:card.expanded=!card.expanded}
                     Button{visible:card.modelData.leg!==null;Layout.fillWidth:true;Layout.minimumWidth:0;text:"Auf Karte / Profil zeigen";font.pixelSize:11;onClicked:root.intent({type:"briefing.select",id:card.modelData.id})}
                 }
             }
@@ -66,9 +67,9 @@ ColumnLayout {
             }
         }
     }
-    Label{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Datenquellen und Aktualität";font.bold:true;color:theme.ink;topPadding:6}
+    Label{visible:root.filter===0;Layout.fillWidth:true;Layout.minimumWidth:0;text:"Datenquellen und Aktualität";font.bold:true;color:theme.ink;topPadding:6}
     Repeater{
-        model:[{k:"Wind",v:root.snapshot.briefing.weather},{k:"NOTAM",v:root.snapshot.briefing.notam},
+        model:root.filter!==0?[]:[{k:"Wind",v:root.snapshot.briefing.weather},{k:"NOTAM",v:root.snapshot.briefing.notam},
                {k:"Flugplätze",v:root.snapshot.briefing.airfields},{k:"Gelände / Luftraum",v:root.snapshot.briefing.terrain}]
         delegate:ColumnLayout{
             required property var modelData
@@ -77,5 +78,4 @@ ColumnLayout {
             Label{Layout.fillWidth:true;Layout.minimumWidth:0;text:modelData.v;color:theme.amber;wrapMode:Text.Wrap;font.pixelSize:12}
         }
     }
-    Button{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Flugleistung öffnen";onClicked:root.intent({type:"section.performance"})}
 }

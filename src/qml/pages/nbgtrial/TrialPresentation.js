@@ -35,21 +35,27 @@ function project(s,r,input){
         input.wind&&input.wind.mode==="forecast"&&input.wind.validated?"Cache · Reiseflug-Stichproben (Schätzung)":input.wind&&input.wind.mode==="stillAir"&&input.wind.explicit?"Windstille ausdrücklich angenommen":"Wind nicht bestätigt"
     x.summary={distanceNM:route.distanceNM,minutes:route.flightMinutes!==null?route.flightMinutes:route.cruiseMinutes,
         requiredL:f.requiredL,durationKind:route.durationKind}
+    x.takeoffReviewOnly=!!(input.context&&input.context.takeoffReviewOnly)
+    x.phaseModel=input.route.mode
+    x.phaseModelLabel=input.route.mode==="allowances"?"Profil-Pauschalen (FL95-Prinzip)":input.route.mode==="curve"?"FL95-Höhenkurve (Schätzung)":input.route.mode==="nativeCurve"?"Profil-Höhenkurve (Schätzung)":input.route.mode==="cruiseOnly"?"Nur Reiseflug":"Flugphasen"
     x.fuel={availableL:f.availableL,requiredL:f.requiredL,tripL:sum([f.taxiL,f.tripL,f.landingAllowanceL]),
         reserveL:sum([f.contingencyL,f.alternateL,f.holdingL,f.finalReserveL]),marginL:f.marginL,
         cruiseEstimateL:f.cruiseEstimateL,allowanceEstimate:f.allowanceEstimate||null,reserveBasis:f.reserveBasis||"",
-        details:[{label:"Rollen/Start",value:f.taxiL},{label:"Flugphasen",value:f.tripL},{label:"Landepauschale",value:f.landingAllowanceL},
+        afterLandingL:f.afterLandingL,phaseBreakdown:route.phaseBreakdown||null,
+        details:[{label:"Rollen/Start",value:f.taxiL},...(route.phaseBreakdown?
+            [{label:"Abflugpauschale",value:route.phaseBreakdown.departureL},{label:"Reiseflug",value:route.phaseBreakdown.cruiseL},{label:"Anflugpauschale",value:route.phaseBreakdown.arrivalL}]:
+            [{label:"Flugphasen",value:f.tripL},{label:"Landepauschale",value:f.landingAllowanceL}]),
             {label:"Zuschlag",value:f.contingencyL},{label:"Ausweich",value:f.alternateL},{label:"Holding",value:f.holdingL},{label:"Endreserve",value:f.finalReserveL}]}
     x.mass={takeoffKg:m.takeoff?m.takeoff.massKg:null,landingKg:m.arrival?m.arrival.massKg:null,
         cgMm:m.takeoff&&m.takeoff.cgM!==null?m.takeoff.cgM*1000:null,
         landingCgMm:m.arrival&&m.arrival.cgM!==null?m.arrival.cgM*1000:null,
         shape:m.envelope.map(p=>[p.forwardM*1000,p.massKg]).concat(m.envelope.slice().reverse().map(p=>[p.aftM*1000,p.massKg])),
-        status:m.cgPathStatus,issues:m.issues.map(a=>a.text)}
+        trajectory:(m.trajectory||[]).filter(p=>p.cgM!==null).map(p=>[p.cgM*1000,p.massKg]),status:m.cgPathStatus,issues:m.issues.map(a=>a.text)}
     for(const k of ["takeoff","landing","alternate"]){
         const a=r.runways[k]
         x.runway[k]={name:k==="takeoff"?(s.waypoints[0]?s.waypoints[0].name:"Start"):k==="landing"?(s.waypoints.length?s.waypoints[s.waypoints.length-1].name:"Ziel"):"Ausweich",
             needRollM:a.needRollM,needTotalM:a.needTotalM,availableRollM:a.availableRollM,availableTotalM:a.availableTotalM,
-            reasons:a.issues.map(i=>i.text),comparisonStatus:a.comparisonStatus,source:a.source,runwayId:a.runwayId||"",conditions:a.conditions||"",distanceBasis:a.distanceBasis||"",referenceMassKg:a.referenceMassKg,safetyPct:a.safetyPct}
+            reasons:a.issues.map(i=>i.text),comparisonStatus:a.comparisonStatus,estimateOnly:a.estimateOnly===true,source:a.source,runwayId:a.runwayId||"",conditions:a.conditions||"",distanceBasis:a.distanceBasis||"",referenceMassKg:a.referenceMassKg,safetyPct:a.safetyPct}
     }
     x.log=r.navlog.map(l=>({name:l.name,nm:l.nm,track:l.track,heading:l.heading,gs:l.gs,min:l.min,etaUtcSec:l.etaUtcSec,
         fuelRemainingL:number(l.fuelRemainingL),headingKind:l.headingKind}))
@@ -62,8 +68,28 @@ function project(s,r,input){
     x.legDistances=route.legs.map(l=>l.nm)
     // Never use a generic "all clear": preserve the schematic briefing and
     // show calculation warnings beside it without coupling selection to IO.
-    x.issues=x.issues.concat(r.issues.map((a,i)=>({id:"calc-"+i,severity:a.severity,category:a.module,leg:null,text:a.text,detail:"Berechnungsentwurf · prüfen."})))
-    x.message=route.durationKind==="phased-estimate"?(x.isSynthetic?"Neue Modellrechnung · synthetische Daten · kein operatives Ergebnis":"Neue Modellrechnung · ungeprüfter Test · keine Freigabe"):
+    x.issues=x.issues.concat(r.issues.filter(a=>!x.takeoffReviewOnly||a.stage!=="landing"&&a.stage!=="alternate").map((a,i)=>({id:"calc-"+i,severity:a.severity,category:a.module,leg:null,text:a.text,detail:"Berechnungsentwurf · prüfen."})))
+    x.rawIssues=x.issues.slice()
+    if(input.demoOnly===false){
+        const groups={}
+        for(const issue of x.issues){
+            const k=issue.id.startsWith("calc-")&&issue.severity!=="warning"?issue.category:null
+            if(!k)continue
+            if(!groups[k])groups[k]=[]
+            groups[k].push(issue)
+        }
+        const primary={"profile":"Flugzeugprofil abgleichen","route":"Flugphasen oder Wind prüfen","fuel":"Kraftstoffplanung ergänzen","mass":"Beladung / Schwerpunkt prüfen","runway":"Pistenleistung ergänzen","alternate":"Ausweichroute ergänzen"}
+        const seen={}
+        x.issues=x.issues.flatMap(issue=>{
+            const k=issue.id.startsWith("calc-")&&issue.severity!=="warning"?issue.category:null
+            if(!k)return [issue]
+            if(seen[k])return []
+            seen[k]=true
+            return [Object.assign({},issue,{category:primary[k]||k,text:primary[k]||issue.text,
+                detail:Array.from(new Set(groups[k].map(i=>i.text))).join("\n")})]
+        })
+    }
+    x.message=route.durationKind==="allowance-estimate"?"Flugzeit inkl. Profil-Pauschalen; kein berechneter Vertikalpfad":route.durationKind==="phased-estimate"?(x.isSynthetic?"Neue Modellrechnung · synthetische Daten · kein operatives Ergebnis":"Neue Modellrechnung · ungeprüfter Test · keine Freigabe"):
         route.durationKind==="cruise-estimate"?"Nur Reisezeit-Schätzung · vollständige Flugphasen offen":"Teilberechnungen · Eingaben fehlen"
     return x
 }
@@ -74,7 +100,7 @@ const allowedNumbers={
     "profile.taxiL":[0,100],"profile.landingAllowanceL":[0,100],"profile.reserveFuelLph":[1,300],
     "plan.loadsKg.front":[0,400],"plan.loadsKg.rear":[0,400],"plan.loadsKg.bag":[0,300],
     "plan.fuelUsableL.tank1":[0,200],"plan.fuelUsableL.tank2":[0,200],
-    "plan.fuel.finalReserveMin":[1,300],"plan.fuel.contingencyPct":[0,100],"plan.fuel.holdingMin":[0,300],
+    "plan.performanceOatC":[-80,60],"plan.fuel.finalReserveMin":[1,300],"plan.fuel.contingencyPct":[0,100],"plan.fuel.holdingMin":[0,300],
     "wind.manual.fromDeg":[0,359.999],"wind.manual.speedKt":[0,200],
     "route.departureElevationFtMSL":[-1500,15000],"route.arrivalElevationFtMSL":[-1500,15000],"profile.maxPlanningAltitudeFtMSL":[1,30000]
 }
@@ -92,7 +118,8 @@ function applyInput(template,path,value){
     const isDeparture=path==="plan.departureUtcSec"&&(value===null||number(value)!==null&&value>0)
     const isReserveChoice=path==="plan.fuel.alternateMode"&&[null,"none","route"].includes(value)
     const isBurnOrder=path==="plan.burnOrder"&&Array.isArray(value)&&value.every(id=>template.profile.tanks.some(t=>t.id===id))&&new Set(value).size===value.length
-    const bound=multi&&!multiSource&&!multiReview?(multi[2]==="speed.kt"?[1,400]:[0,300]):allowedNumbers[path],isMode=path==="route.mode"&&["cruiseOnly","phased"].includes(value)
+    const bound=multi&&!multiSource&&!multiReview?(multi[2]==="speed.kt"?[1,400]:[0,300]):allowedNumbers[path],isMode=path==="route.mode"&&["cruiseOnly","phased","allowances","curve","nativeCurve"].includes(value)
+    if(isMode&&((value==="allowances"&&!template.profile.phaseAllowance)||(value==="curve"&&!template.profile.planningCurve)||(value==="nativeCurve"&&!template.profile.nativeCurve)))return template
     if(!bound&&!isMode&&!isSelect&&!multiSource&&!multiReview&&!isPhaseReview&&!isEmptyReview&&!isReserveChoice&&!isBurnOrder&&!isWindMode&&!isDeparture)return template
     let v=multiSource?(typeof value==="string"?value.trim().slice(0,500):""):value
     if(bound){
@@ -131,4 +158,26 @@ function demoRunway(template,session,input,r,stage){
         declared:{reviewed:true,source:"SYNTHETISCHE BEISPIELDISTANZEN",planKey:key,toraM:650,todaM:700,ldaM:640}}
     return t
 }
-if(typeof module!=="undefined"&&module.exports)module.exports={flightInput,project,applyInput,demoRunway,valueAt}
+// Same export text used by Qt's FlightPlanningReport and headless tests.
+function reportText(v,timestamp){
+    function finite(x){return number(x)!==null}
+    function fmt(x,d,u){return finite(x)?x.toFixed(d).replace(".",",")+(u?" "+u:""):"—"}
+        let t="ENROUTE NBG – TEST-PLANUNGSENTWURF\nKeine Flugfreigabe. Geprüfte Flugvorbereitungsunterlagen separat verwenden.\n"+
+            timestamp+"\n"+v.aircraft+"\n"+v.waypoints.map(w=>w.name).join(" → ")+"\nAbflug: "+v.departureLocal+
+            "\nWind: "+v.windSummary+"\nStrecke: "+fmt(v.summary.distanceNM,1,"NM")+" · "+v.phaseModelLabel+
+            " · "+fmt(v.summary.minutes,1,"min")+"\nGesamtbedarf: "+fmt(v.summary.requiredL,1,"l")+
+            "\nStartmasse: "+fmt(v.mass.takeoffKg,1,"kg")+" · Landemasse: "+fmt(v.mass.landingKg,1,"kg")+"\n\nNAVIGATIONSLOG (WAHRE KURSE)\n"
+        for(const l of v.log)t+=l.name+" · "+fmt(l.nm,1,"NM")+" · "+fmt(l.altitudeFt,0,"ft MSL")+" · TC "+fmt(l.track,0,"°T")+
+            " · TH "+fmt(l.heading,0,"°T")+" · GS "+fmt(l.gs,0,"kt")+" · "+fmt(l.min,1,"min")+" · ETA "+(finite(l.etaUtcSec)?new Date(l.etaUtcSec*1000).toISOString().slice(11,16)+"Z":"—")+" · Rest "+fmt(l.fuelRemainingL,1,"l")+"\n"
+        t+="\nKRAFTSTOFF (l) · "+v.phaseModelLabel+"\n"
+        for(const f of v.fuel.details)t+=f.label+": "+fmt(f.value,1,"l")+"\n"
+        t+="Vorrat: "+fmt(v.fuel.availableL,1,"l")+" · Bedarf: "+fmt(v.fuel.requiredL,1,"l")+" · Rest nach Landung: "+fmt(v.fuel.afterLandingL,1,"l")+"\n"
+        t+="\nMASSE UND SCHWERPUNKT\nStart: "+fmt(v.mass.takeoffKg,1,"kg")+" / "+fmt(v.mass.cgMm,0,"mm")+" · Ziel: "+fmt(v.mass.landingKg,1,"kg")+" / "+fmt(v.mass.landingCgMm,0,"mm")+"\n"
+        t+="\nPISTENVERGLEICH (Referenzen)\n"
+        for(const k of (v.takeoffReviewOnly?["takeoff"]:["takeoff","landing","alternate"])){const r=v.runway[k];t+=r.name+" · Roll "+fmt(r.needRollM,0,"m")+" / "+fmt(r.availableRollM,0,"m")+
+            " · Gesamt "+fmt(r.needTotalM,0,"m")+" / "+fmt(r.availableTotalM,0,"m")+"\n"+r.reasons.join("; ")+"\n"}
+        if(v.takeoffReviewOnly)t+="Landestreckenplanung: für einen späteren Entwicklungsstand vorgesehen.\n"
+        t+="\nHINWEISE\n"+(v.rawIssues||v.issues).map(i=>i.text+" · "+i.detail).join("\n")
+    return t
+}
+if(typeof module!=="undefined"&&module.exports)module.exports={flightInput,project,applyInput,demoRunway,valueAt,reportText}

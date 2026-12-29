@@ -17,12 +17,12 @@ GridLayout {
         Layout.row:root.mobile?2:1;Layout.fillWidth:true;Layout.minimumWidth:0;spacing:5
         RowLayout{
             Layout.fillWidth:true;Layout.minimumWidth:0
-            Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:root.snapshot.aircraft;color:theme.action;font.bold:true;font.pixelSize:12}
-            ToolButton{text:"Wechseln";font.pixelSize:11;onClicked:root.intent({type:"aircraft.select"})}
+            Label{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Flugzeug";color:theme.muted;font.pixelSize:12}
+            ToolButton{text:"Andere Maschine";font.pixelSize:11;onClicked:root.intent({type:"aircraft.select"})}
         }
         ComboBox {
             Layout.fillWidth:true;Layout.minimumWidth:0
-            visible:root.snapshot.cruiseProfiles&&root.snapshot.cruiseProfiles.length>0
+            visible:root.snapshot.cruiseProfiles&&root.snapshot.cruiseProfiles.length>1
             model:root.snapshot.cruiseProfiles||[];textRole:"label"
             currentIndex:model.findIndex(p=>root.snapshot.selectedCruise&&p.id===root.snapshot.selectedCruise.id)
             onActivated:root.intent({type:"input.set",path:"plan.cruiseProfileId",value:model[index].id})
@@ -120,16 +120,11 @@ GridLayout {
         Layout.row:3;Layout.fillWidth:true;Layout.minimumWidth:0;spacing:4
         RowLayout{
             Layout.fillWidth:true;Layout.minimumWidth:0;spacing:3
-            Button{Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;text:"+ Wegpunkt";font.pixelSize:12;onClicked:root.intent({type:"route.search"})}
-            Button{Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;text:"Streckenprofil";font.pixelSize:12;onClicked:root.intent({type:"profile.show"})}
         }
         RowLayout{
             Layout.fillWidth:true;Layout.minimumWidth:0;spacing:3
-            Button{Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;text:"Briefing prüfen";font.pixelSize:12;onClicked:root.intent({type:"section.briefing"})}
             Button{visible:!!root.snapshot.canUndo;text:"↶";Accessible.name:"Letzte Routeänderung rückgängig";onClicked:root.intent({type:"route.undo"})}
         }
-        Button{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Flugdaten / Leistungswerte prüfen";font.pixelSize:11;onClicked:root.intent({type:"input.open"})}
-        Button{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Route verwalten / Bibliothek";font.pixelSize:11;onClicked:root.intent({type:"native.routeEdit"})}
         Label{visible:!!root.snapshot.notice;Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;font.pixelSize:11;color:theme.amber;text:root.snapshot.notice||""}
     }
 }

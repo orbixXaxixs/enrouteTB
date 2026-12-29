@@ -39,7 +39,25 @@ function cruiseProfiles(p,choices){
     const f=choices.fast||{}
     rows.push({id:"fast",label:"Schnell",speed:speed(f.tas),fuelLph:number(f.fuelLph),
         reviewed:f.reviewed===true,source:typeof f.source==="string"?f.source:""})
-    return rows
+    return choices.nativeProfile===true?rows.filter((r,i)=>i===0||(r.speed.kt>0&&r.fuelLph>0)):rows
+}
+function readPlanningCurve(p){
+    if(typeof p.planSource!=="string"||!p.planSource.trim()||typeof p.planningCurveJson!=="string")return null
+    try{
+        const c=JSON.parse(p.planningCurveJson)
+        const keys=["maxHeight","cLow","cHigh","cTasLow","cTasHigh","cFuelLow","cFuelHigh","sLow","sHigh","sRateLow","sRateHigh","sFuelLow","sFuelHigh","dRate","dFuel","climbCas","descentCas"]
+        if(!c||!["density","pressure"].includes(c.basis)||!keys.every(k=>Number.isFinite(c[k]))||
+            c.cHigh<=c.cLow||c.sHigh<=c.sLow||!keys.filter(k=>!["cLow","cHigh","sLow","sHigh"].includes(k)).every(k=>c[k]>0))return null
+        return Object.assign({},c,{source:p.planSource,climbSpeed:{basis:"CAS",kt:c.climbCas},descentSpeed:{basis:"CAS",kt:c.descentCas}})
+    }catch(e){return null}
+}
+function readNativeCurve(p){
+    const c={basis:p.perfBasis,source:p.perfSource,climbSpeed:speed(p.climbTas),descentSpeed:speed(p.descentTas)}
+    for(const k of ["maxHeight","cLow","cHigh","cTasLow","cTasHigh","cFuelLow","cFuelHigh","sLow","sHigh","sRateLow","sRateHigh","sFuelLow","sFuelHigh","dRate","dFuel"])c[k]=number(p[k])
+    if(!["pressure","density"].includes(c.basis)||typeof c.source!=="string"||!c.source.trim()||c.cLow===null||c.cHigh===null||c.sLow===null||c.sHigh===null||
+        c.cHigh<=c.cLow||c.sHigh<=c.sLow||!["maxHeight","cTasLow","cTasHigh","cFuelLow","cFuelHigh","sRateLow","sRateHigh","sFuelLow","sFuelHigh","dRate","dFuel"].every(k=>c[k]>0)||
+        !(c.climbSpeed.kt>0&&c.descentSpeed.kt>0))return null
+    return c
 }
 function adapt(p,choices){
     p=p||{};choices=choices||{}
@@ -67,7 +85,16 @@ function adapt(p,choices){
         climb:{speed:speed(p.climbTas),rateFtMin:number(choices.climbRateFtMin),fuelLph:number(p.climb)},
         descent:{speed:speed(p.descentTas),rateFtMin:number(choices.descentRateFtMin)??(p.perfSource?number(p.dRate):null),fuelLph:number(p.descent)??(p.perfSource?number(p.dFuel):null)},
         phaseConditionsReviewed:choices.phaseConditionsReviewed===true,
-        phaseAllowance:phaseAllowance,
+        phaseAllowance:phaseAllowance,defaultReserveMin:planSource?number(p.planReserveMin):null,
+        planningCurve:readPlanningCurve(p),nativeCurve:readNativeCurve(p),
+        performanceSource:p.perfSource||"",performanceBasis:p.perfBasis||"",
+        performanceReferences:{maxHeight:number(p.maxHeight),cLow:number(p.cLow),cHigh:number(p.cHigh),cTasLow:number(p.cTasLow),cTasHigh:number(p.cTasHigh),
+            cFuelLow:number(p.cFuelLow),cFuelHigh:number(p.cFuelHigh),sLow:number(p.sLow),sHigh:number(p.sHigh),sRateLow:number(p.sRateLow),sRateHigh:number(p.sRateHigh),
+            sFuelLow:number(p.sFuelLow),sFuelHigh:number(p.sFuelHigh),dRate:number(p.dRate),dFuel:number(p.dFuel)},
+        runwayTableJson:typeof p.runwayTableJson==="string"?p.runwayTableJson:"",
+        runwayDefaults:{takeoffSafety:number(p.planTakeoffSafety),landingSafety:number(p.planLandingSafety),
+            minMass:number(p.minMass),referenceMass:number(p.maxTakeoff),grassRollMinPct:number(p.grassRollMinPct),crosswindKt:number(p.demonstratedCrosswind)},
+        referenceSpeeds:{vyIAS:number(p.vyIAS),approachIAS:number(p.approachIAS),vneIAS:number(p.vneIAS)},
         reserveBasis:choices.nativeProfile===true?"selected-cruise":null,
         maxPlanningAltitudeFtMSL:number(choices.maxPlanningAltitudeFtMSL),
         taxiL:number(p.taxi),landingAllowanceL:number(choices.landingAllowanceL),

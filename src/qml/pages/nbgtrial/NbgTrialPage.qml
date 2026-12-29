@@ -87,7 +87,7 @@ Page {
         const wp=airfieldForStage(stage)
         // The dialog captures the requested stage and the exact route-specific
         // choices together. Changing the route invalidates the planKey.
-        runwayDialog.init(stage,runwayOptionsForStage(stage),wp&&wp.isValid?wp.shortName:"Kein Routenendpunkt",!!wp&&wp.isValid)
+        runwayDialog.init(stage,runwayOptionsForStage(stage),wp&&wp.isValid?wp.shortName:"Kein Routenendpunkt",!!wp&&wp.isValid,wp&&wp.isValid?wp.coordinate.altitude:NaN,profileQnh)
     }
     function requestRunwayWeather(stage){
         const wp=airfieldForStage(stage)
@@ -108,7 +108,7 @@ Page {
     readonly property var route: Route.fromSnapshot(nativeRows,session.altitudeFt,session.legAltitudes,
         template.route.departureElevationFtMSL,template.route.arrivalElevationFtMSL,template.route.mode,routeIdentity)
     readonly property var wx: forecastForPlan()
-    readonly property var calculationInput: Bridge.flightInput(session,template,route,routeIdentity,wx.wind,wx.key,nowEpoch)
+    readonly property var calculationInput: Bridge.flightInput(session,template,route,routeIdentity,wx.wind,wx.key,nowEpoch,profileQnh)
     readonly property var calculation: Engine.calculate(calculationInput)
     readonly property var viewSnapshot: {
         const view=Trial.project(session,calculation,calculationInput)
@@ -121,6 +121,10 @@ Page {
         view.briefing.notam=(Qt.formatDateTime(NOTAMProvider.lastUpdate,"dd.MM.yyyy HH:mm")||"Stand unbekannt")+" · Originaltexte einzeln prüfen"
         view.briefing.airfields="Lokale Kartendaten · Originalunterlagen prüfen"
         view.issues=view.issues.concat(profileSummary.issues)
+        if(profileLoaded&&sampledRoute===nativeWaypointKey&&(profileSummary.gaps||profileSummary.unknown||profileSummary.unknownBands))
+            view.issues=view.issues.concat([{id:"map-coverage",category:"Datenqualität",severity:"unknown",leg:null,text:"Kartengrundlage teilweise ungeprüft",
+                detail:profileSummary.gaps+" Geländelücken · "+profileSummary.unknown+" Abtastungen ohne Luftraumdaten · "+profileSummary.unknownBands+" nicht aufgelöste Höhenbegrenzungen"}])
+        view.rawIssues=(view.rawIssues||[]).concat(profileSummary.issues)
         view.briefingLocations=routeBriefingLocations
         view.aircraft=nativeProfile.name||view.aircraft
         if(AircraftData.validRunwayTable(nativeProfile.runwayTableJson)){
@@ -224,7 +228,16 @@ Page {
         const d=Bridge.matchingDraft(draftSettings.draftJson,nativeWaypointKey,aircraftSnapshot)
         if(!d){notice="Kein passender Entwurf für diese Route und dieses Flugzeug.";return}
         const h=Bridge.nativeHeights(routeIdentity,routeIdentity,d.heights.commonFt,d.heights.legAltitudes,nativeRows.length)
-        template=d.template
+        const restored=d.template
+        const current=Profile.adapt(nativeProfile,{nativeProfile:true})
+        restored.profile=current
+        if(!Object.prototype.hasOwnProperty.call(restored.plan,"performanceOatC")){
+            restored.plan.performanceOatC=null
+            restored.route.mode=Bridge.blankTemplate(current,{},null,null,null).route.mode
+        }
+        if(!current.cruiseProfiles.some(p=>p.id===restored.plan.cruiseProfileId))restored.plan.cruiseProfileId="normal"
+        if(restored.route.mode==="curve"&&!current.planningCurve||restored.route.mode==="nativeCurve"&&!current.nativeCurve||restored.route.mode==="allowances"&&!current.phaseAllowance)restored.route.mode="phased"
+        template=restored
         session=Bridge.sessionForRoute(State.demo(),nativeNames,h.commonFt,h.legAltitudes,dateLabel(template.plan.departureUtcSec),session.revision+1)
         profileQnh=State.finite(d.qnh)?d.qnh:NaN
         writeNativeHeights();ForecastWindProvider.planningDepartureEpoch=State.finite(template.plan.departureUtcSec)?template.plan.departureUtcSec:NaN
@@ -232,18 +245,7 @@ Page {
         notice="Lokaler Entwurf geladen; Anwendbarkeit und aktuelle Wetter-/Pistenbedingungen prüfen."
     }
     function savePdf(){
-        const v=viewSnapshot
-        let t="ENROUTE NBG – TEST-PLANUNGSENTWURF\nKeine Flugfreigabe. Geprüfte Flugvorbereitungsunterlagen separat verwenden.\n"+
-            new Date().toISOString()+"\n"+v.aircraft+"\n"+nativeNames.join(" → ")+"\nAbflug: "+session.departureLocal+
-            "\nWind: "+v.windSummary+"\nStrecke: "+State.fmt(v.summary.distanceNM,1,"NM")+" · "+v.summary.durationKind+
-            " · "+State.fmt(v.summary.minutes,0,"min")+"\nGesamtbedarf: "+State.fmt(v.summary.requiredL,1,"l")+
-            "\nStartmasse: "+State.fmt(v.mass.takeoffKg,1,"kg")+" · Landemasse: "+State.fmt(v.mass.landingKg,1,"kg")+"\n\nNAVIGATIONSLOG (WAHRE KURSE)\n"
-        for(const l of v.log)t+=l.name+" · "+State.fmt(l.nm,1,"NM")+" · "+State.fmt(l.altitudeFt,0,"ft MSL")+" · TC "+State.fmt(l.track,0,"°T")+
-            " · TH "+State.fmt(l.heading,0,"°T")+" · GS "+State.fmt(l.gs,0,"kt")+" · "+State.fmt(l.min,0,"min")+"\n"
-        t+="\nPISTENVERGLEICH (Referenzen)\n"
-        for(const k of ["takeoff","landing","alternate"]){const r=v.runway[k];t+=r.name+" · Roll "+State.fmt(r.needRollM,0,"m")+" / "+State.fmt(r.availableRollM,0,"m")+
-            " · Gesamt "+State.fmt(r.needTotalM,0,"m")+" / "+State.fmt(r.availableTotalM,0,"m")+"\n"+r.reasons.join("; ")+"\n"}
-        t+="\nHINWEISE\n"+v.issues.map(i=>i.text+" · "+i.detail).join("\n")
+        const t=Trial.reportText(viewSnapshot,new Date().toISOString())
         const bytes=pdfReport.render(t)
         if(bytes.byteLength===0||bytes.length===0){notice="PDF konnte nicht erzeugt werden.";return}
         FileExchange.saveContent(bytes,"application/pdf","pdf","Enroute-NBG-Testplanung")
@@ -465,7 +467,7 @@ Page {
             return
         }
         if(action.type==="runway.open"){openRunwayReference(action.stage);return}
-        if(action.type==="runway.apply"){template=Reference.install(template,calculationInput,calculation,action.stage,action.draft).template;return}
+        if(action.type==="runway.apply"){template=Reference.install(template,calculationInput,calculation,action.stage,action.draft,true).template;return}
         if(action.type==="demo.reset"){initFromNative(true);return}
         if(["altitude.common","altitude.leg","altitude.clearOverrides","route.selectLeg","runway.stage","briefing.select"].includes(action.type)){
             if(action.type.indexOf("altitude.")===0)adoptSharedSession()
@@ -488,18 +490,14 @@ Page {
         contentItem: RowLayout{
             ToolButton{text:"‹";Accessible.name:"Zurück";onClicked:if(!page.handleBack())Global.stackView.pop()}
             Label{Layout.fillWidth:true;Layout.minimumWidth:0;text:page.width>=900?"enroute NBG  |  Flugplanung":"enroute NBG";font.pixelSize:19;font.bold:true;elide:Text.ElideRight;color:"white"}
-            ToolButton{visible:page.width>=900;text:"Entwurf speichern";onClicked:page.saveDraft()}
-            ToolButton{visible:page.width>=900;text:"Kartenansicht";onClicked:Global.stackView.pop(null)}
-            ToolButton{text:"Wind";onClicked:page.dispatch({type:"native.windEdit"})}
-            ToolButton{text:"Daten";onClicked:page.dispatch({type:"input.open"})}
+            ToolButton{text:"Flugdaten";onClicked:page.dispatch({type:"input.open"})}
             ToolButton {
                 text:"⋮";Accessible.name:"Planungsmenü";onClicked:planMenu.open()
                 Menu {
                     id:planMenu
                     MenuItem{text:"Entwurf speichern";onTriggered:page.saveDraft()}
                     MenuItem{text:"Entwurf laden";enabled:page.viewSnapshot.hasSavedDraft;onTriggered:loadDraftDialog.open()}
-                    MenuItem{text:"Planungsentwurf / PDF";onTriggered:page.savePdf()}
-                    MenuItem{text:"Flugzeug wählen";onTriggered:page.dispatch({type:"aircraft.select"})}
+                    MenuItem{text:"Route verwalten";onTriggered:page.dispatch({type:"native.routeEdit"})}
                     MenuItem{text:"Kartenansicht";onTriggered:Global.stackView.pop(null)}
                 }
             }
@@ -765,7 +763,7 @@ Page {
         }
         onAccepted:{
             const q=RP.number(qnhInput.text)
-            page.profileQnh=State.finite(q)&&q>=800&&q<=1100?q:NaN
+            page.profileQnh=State.finite(q)&&q>=800&&q<=1100?q:NaN;page.invalidateConditions()
         }
     }
     Dialog{

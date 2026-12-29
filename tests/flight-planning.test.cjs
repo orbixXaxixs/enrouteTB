@@ -277,16 +277,18 @@ test('new four-section planner preserves the required workflows without a legacy
     for(const name of ['RoutePanel','BriefingPanel','PerformancePanel','NavigationLog','mapComponent','profileComponent'])
         assert.ok(workspace.includes(name),name);
     assert.ok(workspace.includes('model:4'));
-    for(const action of ['aircraft.select','departure.open','altitude.common','native.windEdit','route.search','profile.show'])
+    for(const action of ['aircraft.select','departure.open','altitude.common','native.windEdit'])
         assert.ok(route.includes(action),action);
+    assert.ok(page.includes("route.search"));assert.ok(workspace.includes("Streckenprofil anzeigen"));
+    assert.doesNotMatch(route,/route.search|profile.show|type:"input.open"/);
     for(const name of ['FlightMap','terrainElevationAMSL','airspacesAtPosition','forecastForPlan','savePdf','saveDraft','restoreDraft'])
         assert.ok(page.includes(name),name);
     assert.ok(profile.includes('altitude.leg'));
     for(const name of ['briefing.weatherFetch','briefing.notam','briefing.field','briefing.select'])
         assert.ok(brief.includes(name),name);
-    for(const name of ['Kraftstoff','Masse & Schwerpunkt','Start & Landung','runway.open','pdf.save'])
+    for(const name of ['Kraftstoff','Masse & Schwerpunkt','Start & Landung','runway.open'])
         assert.ok(performance.includes(name),name);
-    assert.ok(navlog.includes('pdf.save'));
+    assert.ok(navlog.includes('pdf.save'));assert.doesNotMatch(performance,/pdf.save|draft.save|type:"input.open"/);
     assert.ok(page.includes('property string rememberedJson'));
     assert.ok(page.includes('phaseConditionsReviewed=false'));
     // No implicit confirmation or destructive migration of old persisted data.

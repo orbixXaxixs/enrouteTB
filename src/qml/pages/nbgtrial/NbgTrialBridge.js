@@ -12,11 +12,11 @@ function blankTemplate(profile,oldPlan,departureEpoch,depFt,destFt){
     const fuel={tank1:p(old.fuel1)}
     if(profile.tanks.some(t=>t.id==="tank2"))fuel.tank2=p(old.fuel2)
     return {demoOnly:false,profile:copy(profile),
-        route:{mode:"phased",departureElevationFtMSL:n(depFt),arrivalElevationFtMSL:n(destFt),legs:[]},
+        route:{mode:profile.nativeCurve?"nativeCurve":profile.phaseAllowance&&n(profile.phaseAllowance.climbMin)!==null&&n(profile.phaseAllowance.descentMin)!==null&&profile.phaseAllowance.climbMin>=0&&profile.phaseAllowance.descentMin>=0&&profile.phaseAllowance.climbFlow>0&&n(profile.phaseAllowance.descentFlow)!==null&&profile.phaseAllowance.descentFlow>=0?"allowances":"phased",departureElevationFtMSL:n(depFt),arrivalElevationFtMSL:n(destFt),legs:[]},
         context:{runwayReferenceSchema:2},runways:{takeoff:{},landing:{},alternate:{}},
         wind:{mode:"none",explicit:false,manual:{fromDeg:null,speedKt:null,source:"Manuelle Eingabe"}},
-        plan:{cruiseProfileId:"normal",departureUtcSec:n(departureEpoch),loadsKg:loads,fuelUsableL:fuel,burnOrder:[],
-            fuel:{contingencyPct:p(old.extraPct),alternateMode:null,holdingMin:null,finalReserveMin:p(old.reserveMin)}}}
+        plan:{cruiseProfileId:"normal",performanceOatC:null,departureUtcSec:n(departureEpoch),loadsKg:loads,fuelUsableL:fuel,burnOrder:[],
+            fuel:{contingencyPct:p(old.extraPct),alternateMode:null,holdingMin:null,finalReserveMin:p(old.reserveMin)??(profile.defaultReserveMin>0?profile.defaultReserveMin:null)}}}
 }
 // All heights share the native route/wind editor's supported range, in ft MSL.
 function height(v){return n(v)!==null&&v>=500&&v<=15000?v:null}
@@ -57,11 +57,13 @@ function sessionForRoute(base,waypointNames,commonFt,legElevations,departureLabe
 // Altitude revisions and input revisions are included. Also include entire
 // selected profile, exact route legs, weather basis and actual planned UTC,
 // so a snapshot from another profile/route/weather cannot retain the reference.
-function flightInput(session,template,route,routeIdentity,wind,weatherKey,now){
+function flightInput(session,template,route,routeIdentity,wind,weatherKey,now,qnh){
     const t=copy(template)
     t.route=copy(route)
+    t.route.performanceQnh=n(qnh)
+    t.route.performanceOatC=n(t.plan.performanceOatC)
     t.wind=copy(wind||{mode:"none"})
-    t.context={runwayReferenceSchema:2,nowEpochSec:now,weatherKey:weatherKey||"",
+    t.context={runwayReferenceSchema:2,takeoffReviewOnly:true,nowEpochSec:now,weatherKey:weatherKey||"",
         planKey:JSON.stringify([routeIdentity,session.revision||0,template.inputRevision||0,t.profile,t.route,
             t.plan,t.wind,weatherKey||""])}
     return t
@@ -73,7 +75,16 @@ if(typeof module!=="undefined"&&module.exports)module.exports={blankTemplate,ses
 function lineHeightAt(sample,legs,phases){
     if(phases&&phases.length){
         const p=phases.find(x=>sample.distance>=x.startNM-1e-8&&sample.distance<=x.endNM+1e-8)
-        return p&&p.endNM>p.startNM?p.fromFtMSL+(p.toFtMSL-p.fromFtMSL)*Math.max(0,Math.min(1,(sample.distance-p.startNM)/(p.endNM-p.startNM))):null
+        if(!p||p.endNM<=p.startNM)return null
+        if(p.steps&&p.steps.length){
+            let off=p.startNM
+            for(const step of p.steps){
+                const end=off+step.distanceNM
+                if(sample.distance<=end+1e-8)return step.fromFtMSL+(step.toFtMSL-step.fromFtMSL)*Math.max(0,Math.min(1,(sample.distance-off)/step.distanceNM))
+                off=end
+            }
+        }
+        return p.fromFtMSL+(p.toFtMSL-p.fromFtMSL)*Math.max(0,Math.min(1,(sample.distance-p.startNM)/(p.endNM-p.startNM)))
     }
     const l=legs[sample.leg]
     return l?n(l.altitudeFtMSL):null

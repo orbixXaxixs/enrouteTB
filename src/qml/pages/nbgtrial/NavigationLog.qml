@@ -12,7 +12,7 @@ ScrollView {
     ColumnLayout {
         width:root.availableWidth;spacing:6
         Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:"Navigationslog · wahre Kurse";font.bold:true;font.pixelSize:18;color:theme.ink}
-        Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:"TH = wahrer Steuerkurs (Reise-/Einzelphase). ETA in UTC. Testrechnung.";color:theme.amber;font.pixelSize:12}
+        Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:"TC = wahrer Kurs · TH = wahrer Steuerkurs der Reisephase · ETA UTC";color:theme.amber;font.pixelSize:12}
         RowLayout{
             visible:root.width>=900;Layout.fillWidth:true;Layout.minimumWidth:0;spacing:4
             Repeater{
@@ -36,7 +36,7 @@ ScrollView {
                         model:[tableRow.modelData.name,State.fmt(tableRow.modelData.nm,1,""),State.fmt(tableRow.modelData.altitudeFt,0,""),
                             tableRow.modelData.wind?State.fmt(tableRow.modelData.wind.fromDeg,0,"°")+"/"+State.fmt(tableRow.modelData.wind.speedKt,0,"kt"):"—",
                             State.fmt(tableRow.modelData.track,0,""),State.fmt(tableRow.modelData.heading,0,""),State.fmt(tableRow.modelData.gs,0,""),
-                            State.fmt(tableRow.modelData.min,0,""),root.utc(tableRow.modelData.etaUtcSec),State.fmt(tableRow.modelData.fuelRemainingL,1,"")]
+                            State.fmt(tableRow.modelData.min,1,""),root.utc(tableRow.modelData.etaUtcSec),State.fmt(tableRow.modelData.fuelRemainingL,1,"")]
                         delegate:Label{required property int index;required property string modelData;Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:index===0?2.3:1;text:modelData;elide:Text.ElideRight;font.pixelSize:12;color:theme.ink}
                     }
                 }
@@ -65,7 +65,7 @@ ScrollView {
                                 {k:"TC",v:State.fmt(row.modelData.track,0,"°T")},
                                 {k:"TH",v:State.fmt(row.modelData.heading,0,"°T")},
                                 {k:"GS",v:State.fmt(row.modelData.gs,0,"kt")},
-                                {k:"Zeit",v:State.fmt(row.modelData.min,0,"min")},
+                                {k:"Zeit",v:State.fmt(row.modelData.min,1,"min")},
                                 {k:"ETA UTC",v:root.utc(row.modelData.etaUtcSec)},
                                 {k:"Rest",v:State.fmt(row.modelData.fuelRemainingL,1,"l")}
                             ]

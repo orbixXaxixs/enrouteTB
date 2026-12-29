@@ -36,7 +36,7 @@ Rectangle {
         readonly property var row: leg>=0&&root.snapshot.log&&root.snapshot.log.length>leg?root.snapshot.log[leg]:null
         text:(leg<0?"Abschnitt wählen":"Abs. "+(leg+1)+" · "+State.fmt(State.legHeight(root.snapshot,leg),0,"ft")+
             " · "+(row&&row.wind?"Wind "+State.fmt(row.wind.fromDeg,0,"°")+" / "+State.fmt(row.wind.speedKt,0,"kt"):"Wind fehlt"))+
-            " · "+(root.loaded?(root.snapshot.profileDataGaps||0)+" Geländelücken · "+(root.snapshot.profileUnknownBounds||0)+" Grenzen offen · keine Freigabe":root.sampleStatus||"Gelände/Luftraum offen")
+            " · "+(root.loaded?(root.snapshot.profileDataGaps||0)+" Geländelücken · "+(root.snapshot.profileUnknownBounds||0)+" Grenzen offen":root.sampleStatus||"Gelände/Luftraum offen")
     }
     Canvas {
         id:graph
@@ -118,7 +118,10 @@ Rectangle {
                 c.strokeStyle=theme.route;c.lineWidth=3
                 phases.forEach(function(p,i){
                     const a=byNm(p.startNM),b=byNm(p.endNM)
-                    c.beginPath();c.moveTo(a,py(p.fromFtMSL));c.lineTo(b,py(p.toFtMSL));c.stroke()
+                    c.beginPath();c.moveTo(a,py(p.fromFtMSL))
+                    if(p.steps&&p.steps.length){let off=p.startNM;for(const step of p.steps){off+=step.distanceNM;c.lineTo(byNm(off),py(step.toFtMSL))}}
+                    else c.lineTo(b,py(p.toFtMSL))
+                    c.stroke()
                     const next=phases[i+1]
                     if(p.name==="Steigen"&&next&&next.name==="Reise"){
                         c.fillStyle=theme.route;c.textAlign="left";c.fillText("TOC",b+3,Math.max(10,py(p.toFtMSL)-5))

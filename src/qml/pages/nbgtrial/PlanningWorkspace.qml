@@ -26,7 +26,7 @@ Item {
     clip:true
     Theme { id: theme }
     Rectangle { anchors.fill: parent; color: theme.background }
-    function selectSection(i){section=i;if(i===1){detailsOpen=true;if(compact&&mapOpen)profileOpen=false}}
+    function selectSection(i){section=i;if(i<2){detailsOpen=true;if(compact)profileOpen=false}}
     function showRunway(){selectSection(2);performanceBody.focusRunway()}
     function focusBriefing(){
         mapOpen=true;profileOpen=true;detailsOpen=!compact
@@ -68,7 +68,7 @@ Item {
         }
         Loader{active:!root.compact;visible:active;Layout.fillWidth:true;Layout.minimumWidth:0;sourceComponent:tabsComponent}
         Rectangle {
-            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:root.compact?86:79
+            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:root.compact?76:79
             color:theme.surface
             GridLayout {
                 anchors.fill:parent;anchors.margins:8;columns:root.compact?1:2;columnSpacing:14;rowSpacing:4
@@ -85,9 +85,9 @@ Item {
                     Repeater {
                         model:[
                             {label:"Strecke",value:State.fmt(root.snapshot.summary.distanceNM,1,"NM")},
-                            {label:root.snapshot.summary.durationKind==="cruise-estimate"?"Reisezeit*":"Flugzeit",value:State.fmt(root.snapshot.summary.minutes,0,"min")},
+                            {label:root.snapshot.summary.durationKind==="cruise-estimate"?"Reisezeit":"Flugzeit",value:State.fmt(root.snapshot.summary.minutes,1,"min")},
                             {label:Object.keys(root.snapshot.legAltitudes).length&&root.snapshot.selectedLeg>=0?"Höhe "+(root.snapshot.selectedLeg+1):"Reisehöhe",
-                             value:State.fmt(root.snapshot.selectedLeg>=0?State.legHeight(root.snapshot,root.snapshot.selectedLeg):root.snapshot.altitudeFt,0,"ft")},
+                             value:State.fmt(Object.keys(root.snapshot.legAltitudes).length&&root.snapshot.selectedLeg>=0?State.legHeight(root.snapshot,root.snapshot.selectedLeg):root.snapshot.altitudeFt,0,"ft")},
                             {label:"Bedarf",value:State.fmt(root.snapshot.summary.requiredL,1,"l")}
                         ]
                         delegate:ColumnLayout {
@@ -119,28 +119,14 @@ Item {
                             Layout.minimumWidth:0;Layout.minimumHeight:0;spacing:4
                             RowLayout {
                                 Layout.fillWidth:true;Layout.minimumWidth:0;spacing:3
-                                Button {
-                                    Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1
-                                    text:root.mapOpen?"Karte −":"Karte +";font.pixelSize:11
-                                    Accessible.name:root.mapOpen?"Karte minimieren":"Karte anzeigen"
-                                    onClicked:{root.mapOpen=!root.mapOpen;if(!root.mapOpen)root.detailsOpen=true;else if(root.compact&&root.profileOpen&&root.detailsOpen)root.detailsOpen=false}
-                                }
-                                Button {
-                                    Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1
-                                    text:root.profileOpen?"Profil −":"Profil +";font.pixelSize:11
+                                Label{Layout.fillWidth:true;color:theme.muted;text:root.compact?(root.profileOpen?"Streckenprofil":"Karte und Liste"):"Karte";font.pixelSize:11}
+                                ToolButton {
+                                    text:root.compact?(root.profileOpen?"Liste anzeigen":"Streckenprofil anzeigen"):(root.profileOpen?"Profil ausblenden":"Profil anzeigen")
+                                    font.pixelSize:11
                                     onClicked:{
+                                        root.mapOpen=true
                                         root.profileOpen=!root.profileOpen
-                                        if(root.profileOpen&&root.compact&&root.mapOpen)root.detailsOpen=false
-                                        if(!root.profileOpen&&!root.mapOpen)root.detailsOpen=true
-                                    }
-                                }
-                                Button {
-                                    Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1
-                                    text:root.detailsOpen?"Details −":"Details +";font.pixelSize:11
-                                    onClicked:{
-                                        root.detailsOpen=!root.detailsOpen
-                                        if(root.detailsOpen&&root.compact&&root.mapOpen)root.profileOpen=false
-                                        if(!root.detailsOpen&&!root.mapOpen&&!root.profileOpen)root.mapOpen=true
+                                        if(root.compact)root.detailsOpen=!root.profileOpen
                                     }
                                 }
                             }
@@ -166,12 +152,6 @@ Item {
                                 visible:root.profileOpen;active:root.profileOpen
                                 sourceComponent:root.profileComponent
                             }
-                            ToolButton {
-                                visible:root.profileOpen
-                                Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:24
-                                font.pixelSize:11;text:root.profileLarge?"Profil verkleinern":"Profil vergrößern"
-                                onClicked:root.profileLarge=!root.profileLarge
-                            }
                         }
                         Rectangle {
                             id:detailsPane
@@ -193,7 +173,7 @@ Item {
                                     property real startFraction:0
                                     onPressed:function(mouse){startY=mapToItem(mainArea,mouse.x,mouse.y).y;startFraction=root.sheetFraction}
                                     onPositionChanged:function(mouse){if(pressed)root.sheetFraction=Math.max(0.20,Math.min(0.75,startFraction+(startY-mapToItem(mainArea,mouse.x,mouse.y).y)/Math.max(1,mainArea.height)))}
-                                    onReleased:if(root.sheetFraction<=0.21&&root.mapOpen)root.detailsOpen=false
+                                    onReleased:if(root.sheetFraction<=0.21&&root.mapOpen){root.detailsOpen=false;root.profileOpen=true}
                                 }
                             }
                             StackLayout{
@@ -242,11 +222,11 @@ Item {
         }
         Loader{active:root.compact;visible:active;Layout.fillWidth:true;Layout.minimumWidth:0;sourceComponent:tabsComponent}
         Rectangle {
-            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:32
+            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:24
             color:theme.amberBackground
             Label {
                 anchors.fill:parent;anchors.margins:4
-                text:(root.liveTrial?"TEST":"DEMO")+" · keine Flugfreigabe · "+root.snapshot.message
+                text:"Planungsentwurf · keine Flugfreigabe"
                 color:theme.amber;wrapMode:Text.Wrap;font.pixelSize:10;verticalAlignment:Text.AlignVCenter
             }
         }

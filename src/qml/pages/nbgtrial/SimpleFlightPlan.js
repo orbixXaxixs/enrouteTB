@@ -56,7 +56,61 @@ function phase(name,leg,startFt,endFt,minutes,distance,perf,wind,air){
         tasKt:tas,gsKt:v.gsKt,headingTrueDeg:v.headingTrueDeg,
         fuelL:flow===null?null:minutes*flow/60,wind:wind}
 }
-function transitionPhase(leg,a,b,profile,wind){
+// Analytical planning atmosphere; the caller explicitly supplies QNH and a
+// representative OAT. The constant-temperature approximation is for planning
+// estimates only, not certified aircraft performance. Never use MSL as DA/PA.
+function planningAir(ft,qnh,temp){
+    if(num(ft)===null||num(qnh)===null||qnh<800||qnh>1100||num(temp)===null||temp< -80||temp>60)return null
+    const pressure=145366.45*(1-Math.pow(qnh/1013.25,1/5.2558797)*(1-ft/145366.45))
+    if(pressure< -2000||pressure>30000)return null
+    const sigma=Math.pow(1-0.0065*pressure*0.3048/288.15,5.2558797)*288.15/(temp+273.15)
+    const density=(1-Math.pow(sigma,1/4.2558797))*288.15/0.0065/0.3048
+    return {pressure:pressure,density:density,sigma:sigma}
+}
+function bounded(x,a,b,y,z){
+    if(![x,a,b,y,z].every(v=>num(v)!==null)||b<=a||x<a-1e-7||x>b+1e-7)return null
+    return y+(z-y)*Math.max(0,Math.min(1,(x-a)/(b-a)))
+}
+function modelAir(c,route,h){
+    const a=planningAir(h,route.performanceQnh,route.performanceOatC)
+    return a&&a.pressure<=c.maxHeight+1e-7?a:null
+}
+function cruiseAt(profile,route,leg){
+    if(!["curve","nativeCurve"].includes(route.mode))return profile.cruise
+    const c=route.mode==="curve"?profile.planningCurve:profile.nativeCurve
+    if(!c)return null
+    const a=modelAir(c,route,leg.altitudeFtMSL)
+    if(!a)return null
+    const h=a[c.basis],tas=bounded(h,c.cLow,c.cHigh,c.cTasLow,c.cTasHigh),flow=bounded(h,c.cLow,c.cHigh,c.cFuelLow,c.cFuelHigh)
+    return pos(tas)!==null&&pos(flow)!==null?{speed:{basis:"TAS",kt:tas},fuelLph:flow}:null
+}
+function curvedTransition(leg,a,b,profile,wind,route){
+    if(a===b)return {ok:true,phase:null}
+    const c=route.mode==="curve"?profile.planningCurve:profile.nativeCurve,climb=b>a
+    if(!c)return {ok:false,why:"Leistungskurve fehlt"}
+    const count=Math.ceil(Math.abs(b-a)/50)
+    let minutes=0,dist=0,fuel=0,weightedTas=0,steps=[]
+    for(let i=0;i<=count*2;i++){
+        const h=a+(b-a)*i/(count*2),air=modelAir(c,route,h)
+        if(!air)return {ok:false,why:"Druckhöhe/Temperatur fehlt oder Höhenbereich überschritten"}
+        const rate=climb?bounded(air[c.basis],c.sLow,c.sHigh,c.sRateLow,c.sRateHigh):c.dRate
+        const flow=climb?bounded(air[c.basis],c.sLow,c.sHigh,c.sFuelLow,c.sFuelHigh):c.dFuel
+        const speed=climb?c.climbSpeed:c.descentSpeed
+        const tas=speed&&speed.basis==="CAS"?speed.kt/Math.sqrt(air.sigma):speed&&speed.basis==="TAS"?speed.kt:null
+        const v=windTriangle(tas,leg.trackTrueDeg,wind)
+        if(pos(rate)===null||pos(flow)===null||!v)return {ok:false,why:"Flugphase außerhalb der hinterlegten Leistungskurve"}
+        if(i%2===1){
+            const dt=Math.abs(b-a)/count/rate, nm=dt*v.gsKt/60
+            steps.push({fromFtMSL:a+(b-a)*(i-1)/(count*2),toFtMSL:a+(b-a)*(i+1)/(count*2),distanceNM:nm,minutes:dt})
+            minutes+=dt;dist+=nm;fuel+=dt*flow/60;weightedTas+=dt*tas
+        }
+    }
+    const tas=weightedTas/minutes,v=windTriangle(tas,leg.trackTrueDeg,wind)
+    return {ok:true,phase:{name:climb?"Steigen":"Sinken",legId:leg.id,fromFtMSL:a,toFtMSL:b,distanceNM:dist,minutes:minutes,
+        tasKt:tas,gsKt:dist*60/minutes,headingTrueDeg:v?v.headingTrueDeg:null,fuelL:fuel,wind:wind,steps:steps}}
+}
+function transitionPhase(leg,a,b,profile,wind,route){
+    if(["curve","nativeCurve"].includes(route.mode))return curvedTransition(leg,a,b,profile,wind,route)
     if(a===b)return {ok:true,phase:null}
     const climb=b>a, p=climb?profile.climb:profile.descent
     if(!p||pos(p.rateFtMin)===null)return {ok:false,why:climb?"Steigrate fehlt":"Sinkrate fehlt"}
@@ -76,20 +130,41 @@ function routePlan(route,profile,wind,context,module){
     r.distanceNM=sum(legs.map(l=>l.distanceNM))
     let basic=[],allBasic=true
     for(const l of legs){
-        const w=windFor(l,wind,context),tas=trueSpeed(profile.cruise&&profile.cruise.speed,l.air)
+        const w=windFor(l,wind,context),cruise=cruiseAt(profile,route,l),tas=trueSpeed(cruise&&cruise.speed,l.air)
         const v=w?windTriangle(tas,l.trackTrueDeg,w):null
         if(!w)addIssue(r,module,"wind","Wind fehlt oder passt nicht zur Planung: "+l.id)
-        else if(tas===null)addIssue(r,module,"speed","Geschwindigkeit / Dichtedaten fehlen: "+l.id)
+        else if(tas===null)addIssue(r,module,"speed",(["curve","nativeCurve"].includes(route.mode)?"Höhenkurve: QNH, OAT und Höhenbereich prüfen: ":"Geschwindigkeit / Dichtedaten fehlen: ")+l.id)
         else if(!v)addIssue(r,module,"wind-impossible","Winddreieck nicht lösbar: "+l.id,"warning")
         const t=v?60*l.distanceNM/v.gsKt:null
-        const f=profile.cruise&&pos(profile.cruise.fuelLph)!==null&&t!==null?t*profile.cruise.fuelLph/60:null
+        const f=cruise&&pos(cruise.fuelLph)!==null&&t!==null?t*cruise.fuelLph/60:null
         basic.push({id:l.id,name:l.name||l.id,nm:l.distanceNM,track:l.trackTrueDeg,heading:v?v.headingTrueDeg:null,headingKind:"cruise-estimate-true",
-            gs:v?v.gsKt:null,min:t,plannedAltitudeFtMSL:num(l.altitudeFtMSL),cruiseFuelL:f,wind:w,air:l.air||null})
+            gs:v?v.gsKt:null,min:t,plannedAltitudeFtMSL:num(l.altitudeFtMSL),cruiseFuelL:f,wind:w,air:l.air||null,cruisePerf:cruise})
         if(t===null)allBasic=false
     }
     r.legs=basic
     if(allBasic){r.cruiseMinutes=sum(basic.map(l=>l.min));r.cruiseFuelL=sum(basic.map(l=>l.cruiseFuelL));r.durationKind="cruise-estimate"}
-    if(!route||route.mode!=="phased") {
+    if(route.mode==="allowances"){
+        const a=profile.phaseAllowance
+        if(!allBasic||!a||!a.source||nonneg(a.climbMin)===null||nonneg(a.descentMin)===null||
+            (a.climbMin>0&&pos(a.climbFlow)===null)||(a.descentMin>0&&nonneg(a.descentFlow)===null)){
+            addIssue(r,module,"phase-allowances","Profil-Zeitpauschalen oder Reisedaten fehlen.");return r
+        }
+        // FL95-like additive times: departure and approach are extra time,
+        // not a fictitious vertical trajectory or a shortening of cruise legs.
+        const depFuel=a.climbMin===0?0:a.climbMin*a.climbFlow/60,arrFuel=a.descentMin===0?0:a.descentMin*a.descentFlow/60
+        r.legs=basic.map((l,i)=>{
+            const first=i===0,last=i===basic.length-1,extra=(first?a.climbMin:0)+(last?a.descentMin:0)
+            return Object.assign({},l,{min:l.min+extra,fuelL:l.cruiseFuelL===null?null:l.cruiseFuelL+(first?depFuel:0)+(last?arrFuel:0),
+                phaseNames:[...(first?["Abflugpauschale"]:[]),"Reise",...(last?["Anflugpauschale"]:[])]})
+        })
+        r.flightMinutes=sum(r.legs.map(l=>l.min));r.flightFuelL=sum(r.legs.map(l=>l.fuelL))
+        r.durationKind="allowance-estimate"
+        if(r.flightFuelL===null)addIssue(r,module,"phase-fuel","Reiseverbrauch fehlt.")
+        if(profile.performanceSource)addIssue(r,module,"reference-cruise","Reise-Referenz als Pauschale verwendet; keine bestätigte Höhenkorrektur.")
+        r.phaseBreakdown={departureMin:a.climbMin,departureL:depFuel,cruiseMin:r.cruiseMinutes,cruiseL:r.cruiseFuelL,arrivalMin:a.descentMin,arrivalL:arrFuel}
+        return r
+    }
+    if(!route||!["phased","curve","nativeCurve"].includes(route.mode)) {
         addIssue(r,module,"cruise-only","Nur Reisezeit-Schätzung; keine vollständige Flugphasen- oder Kraftstoffplanung.")
         return r
     }
@@ -107,11 +182,11 @@ function routePlan(route,profile,wind,context,module){
     for(let i=0;i<legs.length;i++){
         const l=legs[i], h=num(l.altitudeFtMSL), w=basic[i].wind
         if(h===null){addIssue(r,module,"altitude","Abschnittshöhe fehlt: "+l.id);return r}
-        if((previous!==h||(i===legs.length-1&&target!==h))&&profile.phaseConditionsReviewed!==true){
+        if(route.mode==="phased"&&(previous!==h||(i===legs.length-1&&target!==h))&&profile.phaseConditionsReviewed!==true){
             addIssue(r,module,"phase-conditions","Anwendbarkeit der Steig-/Sinkleistungswerte für diese Planung fehlt.");return r
         }
-        const start=transitionPhase(l,previous,h,profile,w)
-        const end=i===legs.length-1?transitionPhase(l,h,target,profile,w):{ok:true,phase:null}
+        const start=transitionPhase(l,previous,h,profile,w,route)
+        const end=i===legs.length-1?transitionPhase(l,h,target,profile,w,route):{ok:true,phase:null}
         if(!start.ok||!end.ok){addIssue(r,module,"phase-data",(!start.ok?start.why:end.why)+": "+l.id);return r}
         const d1=start.phase?start.phase.distanceNM:0,d2=end.phase?end.phase.distanceNM:0
         if(d1+d2>l.distanceNM+1e-8){
@@ -121,10 +196,10 @@ function routePlan(route,profile,wind,context,module){
         const entries=[]
         if(start.phase)entries.push(start.phase)
         if(dc>1e-8){
-            const cruise=phase("Reise",l,h,h,60*dc/basic[i].gs,dc,profile.cruise,w,l.air)
+            const cruise=phase("Reise",l,h,h,60*dc/basic[i].gs,dc,basic[i].cruisePerf,w,l.air)
             if(!cruise){addIssue(r,module,"phase-cruise","Reiseflugphase nicht berechenbar: "+l.id);return r}
             // A powered cruise with no verified positive fuel flow is unknown.
-            if(pos(profile.cruise.fuelLph)===null)cruise.fuelL=null
+            if(!basic[i].cruisePerf||pos(basic[i].cruisePerf.fuelLph)===null)cruise.fuelL=null
             entries.push(cruise)
         }
         if(end.phase)entries.push(end.phase)
@@ -163,7 +238,7 @@ function tankState(profile,plan,r){
 }
 function fuelPlan(profile,plan,route,alternate,tanks){
     const r={issues:[],availableL:tanks?tanks.totalL:null,taxiL:nonneg(profile.taxiL),tripL:route.flightFuelL,
-        cruiseEstimateL:route.cruiseFuelL,landingAllowanceL:nonneg(profile.landingAllowanceL),
+        cruiseEstimateL:route.cruiseFuelL,landingAllowanceL:route.durationKind==="allowance-estimate"?0:nonneg(profile.landingAllowanceL),
         contingencyL:null,alternateL:null,holdingL:null,finalReserveL:null,requiredL:null,marginL:null,
         arrivalL:null,afterLandingL:null}
     const f=plan&&plan.fuel||{}
@@ -201,7 +276,7 @@ function fuelPlan(profile,plan,route,alternate,tanks){
     }
     // Remaining fuel at waypoint is pre-landing, not minimum fuel.
     let remaining=r.availableL!==null&&r.taxiL!==null?r.availableL-r.taxiL:null
-    if(route.durationKind==="phased-estimate")for(const l of route.legs){
+    if(["phased-estimate","allowance-estimate"].includes(route.durationKind))for(const l of route.legs){
         remaining=remaining!==null&&num(l.fuelL)!==null?remaining-l.fuelL:null;l.fuelRemainingL=remaining
     }
     return r
@@ -346,6 +421,8 @@ function runwayPlan(stage,input,mass,context){
     else if(nonneg(ref.safetyPct)===null||ref.safetyPct>1000)addIssue(r,"runway","margin","Sicherheitszuschlag ausdrücklich festlegen.")
     else{
         r.source=ref.source
+        r.estimateOnly=ref.estimateOnly===true
+        if(r.estimateOnly)addIssue(r,"runway","estimated","FL95-Grasannahme – keine bestätigte Gesamtstreckenkorrektur.")
         r.runwayId=ref.runwayId||"";r.conditions=ref.conditions||"";r.distanceBasis=ref.distanceBasis||"";r.referenceMassKg=ref.massKg;r.safetyPct=ref.safetyPct
         if(pos(ref.rollM)!==null)r.needRollM=Math.ceil(ref.rollM*(1+ref.safetyPct/100))
         if(pos(ref.totalM)!==null&&(pos(ref.rollM)===null||ref.totalM>=ref.rollM))r.needTotalM=Math.ceil(ref.totalM*(1+ref.safetyPct/100))
@@ -372,7 +449,7 @@ function runwayPlan(stage,input,mass,context){
     if(r.needTotalM!==null&&r.availableTotalM!==null)r.totalMarginM=r.availableTotalM-r.needTotalM
     if((r.rollMarginM!==null&&r.rollMarginM<0)||(r.totalMarginM!==null&&r.totalMarginM<0)){
         r.comparisonStatus="exceeds";addIssue(r,"runway","length","Errechneter Bedarf überschreitet eine erklärte Strecke.","warning")
-    }else if((r.rollMarginM!==null||(v2&&stage==="landing"&&r.needRollM!==null))&&r.totalMarginM!==null)r.comparisonStatus="computed-not-clearance"
+    }else if((r.rollMarginM!==null||(v2&&stage==="landing"&&r.needRollM!==null))&&r.totalMarginM!==null)r.comparisonStatus=r.estimateOnly?"estimated-not-clearance":"computed-not-clearance"
     return r
 }
 // A named cruise setting is a choice, not a suggestion or automatic fallback.
@@ -406,6 +483,7 @@ function calculate(input){
             "Pistenwerte nur nach bereits durchgeführter und bestätigter Handbuchkorrektur."]}
     const rawProfile=input&&input.profile||{}, plan=input&&input.plan||{},context=input&&input.context||{}
     const choice=selectCruiseProfile(rawProfile,plan,result),p=choice.profile
+    if(["curve","nativeCurve"].includes(input&&input.route&&input.route.mode)&&choice.selected&&choice.selected.id!=="normal"){p.planningCurve=null;p.nativeCurve=null;addIssue(result,"profile","curve-choice","Höhenkurve ist nur dem Normalprofil zugeordnet.")}
     result.cruiseProfile=choice.selected
     if(p.reviewed!==true)addIssue(result,"profile","review","Flugzeugprofildaten mit den gültigen Unterlagen abgleichen.")
     result.route=routePlan(input&&input.route,p,input&&input.wind,context,"route")
@@ -443,8 +521,9 @@ function calculate(input){
         eta=eta!==null&&num(l.min)!==null?eta+l.min*60:null
         return Object.assign({},l,{etaUtcSec:eta,headingReference:"true"})
     })
-    for(const a of [result.route,result.alternate,result.fuel,result.mass,result.runways.takeoff,result.runways.landing,result.runways.alternate])
+    for(const a of [result.route,result.alternate,result.fuel,result.mass])
         if(a)result.issues=result.issues.concat(a.issues)
+    for(const stage of ["takeoff","landing","alternate"])result.issues=result.issues.concat(result.runways[stage].issues.map(issue=>Object.assign({},issue,{stage:stage})))
     return result
 }
-if(typeof module!=="undefined"&&module.exports)module.exports={calculate,selectCruiseProfile,windTriangle,trueSpeed,routePlan,runwayPlan,massPlan,segmentOutside,limitsAt}
+if(typeof module!=="undefined"&&module.exports)module.exports={calculate,planningAir,bounded,selectCruiseProfile,windTriangle,trueSpeed,routePlan,runwayPlan,massPlan,segmentOutside,limitsAt}
