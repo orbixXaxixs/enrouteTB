@@ -75,7 +75,7 @@ test("automatic takeoff from native table rounds conservatively; needed distance
  const i=input(),r=E.calculate(i),m=r.mass.takeoff;
  const d={planKey:i.context.planKey,massKg:m.massKg,runwayId:"01",safetyPct:i.profile.runwayDefaults.takeoffSafety,declaredReviewed:false};
  const c={height:200,temp:10,head:5,cross:0,gustDifferent:false,slope:0,surface:1};
- const match=R.tableDraft(d,"takeoff",i.profile,r,c,FP.tableReference);
+ const match=R.tableDraft(d,"takeoff",i.profile,r,c);
  assert.ok(match);near(match.rollM,340);near(match.totalM,440);
  match.corrected=true;const x=R.install(i,i,r,"takeoff",match,true);
  assert.deepEqual(x.errors,[]);const v=E.calculate(x.template).runways.takeoff;
@@ -84,18 +84,18 @@ test("automatic takeoff from native table rounds conservatively; needed distance
 test("grass requires explicit estimate, minimum defined correction, never upgrades to confirmed AFM",()=>{
  const i=input(),r=E.calculate(i),d={planKey:i.context.planKey,massKg:r.mass.takeoff.massKg,runwayId:"01",safetyPct:25,declaredReviewed:true,declaredSource:"SYNTHETIC",toraM:900,todaM:950};
  const c={height:200,temp:10,head:5,cross:0,gustDifferent:false,slope:0,surface:2,grassPct:15};
- assert.equal(R.tableDraft(d,"takeoff",i.profile,r,c,FP.tableReference),null);
- const ref=R.tableDraft(d,"takeoff",i.profile,r,{...c,grassEstimate:true},FP.tableReference);
+ assert.equal(R.tableDraft(d,"takeoff",i.profile,r,c),null);
+ const ref=R.tableDraft(d,"takeoff",i.profile,r,{...c,grassEstimate:true});
  assert.ok(ref.estimateOnly);ref.corrected=true;
  const y=E.calculate(R.install(i,i,r,"takeoff",ref,true).template).runways.takeoff;
  assert.equal(y.comparisonStatus,"estimated-not-clearance");assert.ok(y.issues.some(x=>x.code==="estimated"));
- assert.equal(R.tableDraft(d,"takeoff",i.profile,r,{...c,grassEstimate:true,grassPct:10},FP.tableReference),null)
+ assert.equal(R.tableDraft(d,"takeoff",i.profile,r,{...c,grassEstimate:true,grassPct:10}),null)
 });
 test("table refuses tailwind, crosswind, gust, missing values, slope or outside range; no landing substitute",()=>{
  const i=input(),r=E.calculate(i),d={massKg:r.mass.takeoff.massKg},c={height:200,temp:10,head:5,cross:0,gustDifferent:false,slope:0,surface:1};
  for(const change of [{head:-2},{cross:3},{gustDifferent:true},{slope:1},{height:900},{temp:NaN}])
-    assert.equal(R.tableDraft(d,"takeoff",i.profile,r,{...c,...change},FP.tableReference),null);
- assert.equal(R.tableDraft({massKg:r.mass.arrival.massKg},"landing",i.profile,r,c,FP.tableReference),null);
+    assert.equal(R.tableDraft(d,"takeoff",i.profile,r,{...c,...change}),null);
+ assert.equal(R.tableDraft({massKg:r.mass.arrival.massKg},"landing",i.profile,r,c),null);
 });
 test("presentation groups missing details but never suppresses separate actual warnings",()=>{
  const i=input();i.plan.loadsKg.front=300;i.plan.fuel.contingencyPct=null;i.plan.fuel.finalReserveMin=null;
@@ -117,4 +117,33 @@ test("takeoff-only view does not repeatedly flag unsupported landing; arrival ma
  assert.equal(v.takeoffReviewOnly,true);assert.ok(v.mass.landingKg>0);
  assert.equal(v.rawIssues.filter(x=>x.category==="runway").length,r.runways.takeoff.issues.length);
  assert.ok(T.reportText(v,"2000-01-01T10:00:00Z").includes("Landestreckenplanung: für einen späteren Entwicklungsstand vorgesehen."));
+});
+
+test("packaged runway helpers work from an empty dialog and preserve legacy reference math",()=>{
+ const legacy=qmlModule("RunwayPerformance.js"),i=input(),r=E.calculate(i);
+ const blank=R.conditionsForDraft({});
+ assert.equal(blank.temp,null);assert.ok(Number.isNaN(blank.height));assert.ok(blank.gustDifferent);
+ assert.equal(R.tableDraft({}, "takeoff", i.profile,r,blank),null);
+ const d={massKg:r.mass.takeoff.massKg,elevation:"200",qnh:"1013,25",oat:"10",heading:"90",windFrom:"90",windSpeed:"5",gust:"5",surface:1,slope:"0"};
+ const c=R.conditionsForDraft(d);
+ near(c.height,legacy.pressureAltitude(200,1013.25));near(c.head,5);near(c.cross,0);
+ const oldMatch=FP.tableReference(i.profile.runwayTableJson,"takeoff",{...c,mass:d.massKg,referenceMass:800,minMass:400}).match;
+ const match=R.tableDraft(d,"takeoff",i.profile,r,c);
+ assert.equal(match.rollM,oldMatch.roll);assert.equal(match.totalM,oldMatch.total);
+ assert.equal(match.source,oldMatch.source);
+ const invalid=JSON.stringify(JSON.parse(i.profile.runwayTableJson).slice(1));
+ assert.equal(R.selectRunwayPoint(invalid,"takeoff",{...c,mass:d.massKg,referenceMass:800,minMass:400}),null);
+ const tail=R.conditionsForDraft({...d,windFrom:"270"});assert.equal(R.tableDraft(d,"takeoff",i.profile,r,tail),null);
+});
+test("cold planner initialization with an empty route and empty aircraft leaves unknown values without throwing",()=>{
+ const p=P.adapt(AD.fromAircraft(null),{nativeProfile:true});
+ const s=B.sessionForRoute(S.demo(),[],null,{},"",0);
+ const t=B.blankTemplate(p,{},null,null,null);
+ const route=A.fromSnapshot([],null,{},null,null,t.route.mode,"");
+ const i=B.flightInput(s,t,route,"",{mode:"unknown"},"",10000,NaN);
+ const r=E.calculate(i),v=T.project(s,r,i);
+ assert.ok(v&&v.summary&&v.runway&&v.mass&&Array.isArray(v.issues));
+ assert.equal(v.runway.takeoff.needRollM,null);
+ assert.equal(v.mass.takeoffKg,null);
+ assert.equal(R.tableDraft({},"takeoff",i.profile,r,R.conditionsForDraft({})),null);
 });

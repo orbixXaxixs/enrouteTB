@@ -2,8 +2,6 @@ import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
 import "RunwayReference.js" as Reference
-import "../FlightPlanning.js" as Planning
-import "../RunwayPerformance.js" as Runway
 Dialog {
     id:root
     required property var input
@@ -42,12 +40,10 @@ Dialog {
         draft=d;errors=[]
     }
     function value(k){const v=draft[k];return v===null||v===undefined?"":String(v)}
-    readonly property var condition:{
-        const n=k=>Runway.number(root.draft[k]),w=Runway.windComponents(n("heading"),n("windFrom"),n("windSpeed"),n("gust"))
-        return {height:Runway.pressureAltitude(n("elevation"),n("qnh")),temp:n("oat"),head:w?w.head:NaN,cross:w?w.cross:NaN,
-            gustDifferent:!w||n("gust")!==n("windSpeed"),surface:n("surface"),slope:n("slope"),grassPct:n("grassPct"),grassEstimate:draft.grassEstimate===true}
-    }
-    readonly property var autoDraft:manual?null:Reference.tableDraft(draft,stage,input.profile,calculation,condition,Planning.tableReference)
+    // Keep every dependency in the packaged NBG resource set. An empty draft
+    // is initialized before the page opens and must be safe to evaluate.
+    readonly property var condition:Reference.conditionsForDraft(draft)
+    readonly property var autoDraft:manual||!input||!input.profile||!calculation?null:Reference.tableDraft(draft,stage,input.profile,calculation,condition)
     function submit(){
         const d=manual?draft:autoDraft?Object.assign({},autoDraft,{corrected:draft.corrected,declaredReviewed:draft.declaredReviewed}):null
         if(!d){errors=["Keine passende Tabellenreferenz für die eingegebenen Bedingungen."];return}

@@ -1,5 +1,5 @@
-// A-B-B runway workflow. User supplies distances ALREADY corrected under
-// the relevant manual. Never derives distances or assumes corrections.
+// Planner runway reference workflow. Selects unchanged documented table values
+// or a separately identified estimate; no legacy planner imports at runtime.
 function finite(x){return typeof x==="number"&&Number.isFinite(x)}
 function number(v){
     if(typeof v==="string"){
@@ -45,18 +45,85 @@ function install(template,input,result,stage,draft,partial){
     }
     return {template:t,errors:[]}
 }
-// Explicit test-only draft button. Does not confirm or install on its own.
-function tableDraft(draft,stage,profile,result,condition,lookup){
+// Only the pure resource-safe calculation helpers are reused from the legacy
+// planner. Neither the old planner nor the D-TEST runway module is loaded.
+function isPositive(v){return finite(v)&&v>0}
+function validRunwayTable(raw) {
+    try {
+        var rows=JSON.parse(raw)
+        return Array.isArray(rows)&&rows.length>0&&rows.length<=250&&rows.every(r=>
+            r&&["takeoff","landing","alternate"].includes(r.stage)&&isPositive(r.mass)&&
+            ["height","temp","head","surface","slope","roll","total"].every(k=>Number.isFinite(r[k]))&&
+            [1,2].includes(r.surface)&&isPositive(r.roll)&&r.total>=r.roll&&
+            (r.reference===undefined||typeof r.reference==="boolean")&&
+            typeof r.source==="string"&&r.source.trim()&&r.source.length<=500)
+    }catch(e){return false}
+}
+function selectRunwayPoint(raw,stage,conditions) {
+    if(!validRunwayTable(raw))return null
+    var candidates=JSON.parse(raw).filter(r=>r.stage===stage || (stage==="alternate"&&r.stage==="landing"))
+    var keys=["mass","height","temp","head","surface","slope"]
+    if(!keys.every(k=>Number.isFinite(conditions[k]))||!isPositive(conditions.mass))return null
+    var exact=candidates.filter(r=>keys.every(k=>Math.abs(r[k]-conditions[k])<1e-6))
+    if(exact.length)return exact.length===1?exact[0]:null
+    // Opt-in published maximum-mass takeoff grid, unchanged distances.
+    // No interpolation, extrapolation or correction for other conditions.
+    // Only select the next higher altitude/temperature and lower headwind
+    // when the profile explicitly marks the grid as suitable for this rule.
+    if(stage!=="takeoff"||!isPositive(conditions.referenceMass)||!isPositive(conditions.minMass)||
+        conditions.mass<conditions.minMass||conditions.mass>conditions.referenceMass||
+        conditions.surface!==1||conditions.slope!==0)return null
+    var grid=candidates.filter(r=>r.reference===true&&r.mass===conditions.referenceMass&&r.surface===1&&r.slope===0)
+    if(!grid.length)return null
+    function axis(k,up){
+        var values=grid.map(r=>r[k]).sort((a,b)=>a-b), x=conditions[k]
+        if(x<values[0]-1e-6||x>values[values.length-1]+1e-6)return NaN
+        if(up)return values.find(v=>v>=x-1e-6)
+        return values.reverse().find(v=>v<=x+1e-6)
+    }
+    var h=axis("height",true),t=axis("temp",true),w=axis("head",false)
+    var selected=grid.filter(r=>r.height===h&&r.temp===t&&r.head===w)
+    if(selected.length!==1)return null
+    // Refuse incomplete or contradictory grids; do not assume monotonicity.
+    var hs=[...new Set(grid.map(r=>r.height))],ts=[...new Set(grid.map(r=>r.temp))],ws=[...new Set(grid.map(r=>r.head))]
+    if(grid.length!==hs.length*ts.length*ws.length||
+        hs.some(h=>ts.some(t=>ws.some(w=>grid.filter(r=>r.height===h&&r.temp===t&&r.head===w).length!==1))))return null
+    if(grid.some(a=>grid.some(b=>a.height<=b.height&&a.temp<=b.temp&&a.head>=b.head&&(a.roll>b.roll||a.total>b.total))))return null
+    var r=selected[0]
+    return Object.assign({},r,{source:r.source+" | Tabellenreferenz unverändert: "+r.mass+" kg, "+r.height+" m Druckhöhe, "+r.temp+" °C, "+r.head+" kt Gegenwind. Keine Verkürzung bei geringerer Masse; Anwendbarkeit prüfen."})
+}
+
+// Pressure altitude and wind components, using the same tested equations as
+// the legacy module. Null means missing or invalid data, never zero.
+function pressureAltitude(elevation,qnh) {
+    if(!finite(elevation)||elevation < -500||elevation>4000||!finite(qnh)||qnh<800||qnh>1100)return NaN
+    return 44330.769*(1-Math.pow(qnh/1013.25,1/5.25588)*(1-elevation/44330.769))
+}
+function windComponents(heading,from,speed,gust) {
+    if(!finite(speed)||speed<0||!finite(gust)||gust<speed)return null
+    if(gust===0)return {head:0,cross:0}
+    if(!finite(heading)||heading<0||heading>=360||!finite(from)||from<0||from>=360)return null
+    const a=(from-heading)*Math.PI/180
+    let cos=Math.cos(a);if(Math.abs(cos)<1e-12)cos=0
+    return {head:cos<0?gust*cos:speed*cos,cross:Math.abs(gust*Math.sin(a))}
+}
+function conditionsForDraft(draft){
+    const d=draft||{},n=k=>number(d[k]),w=windComponents(n("heading"),n("windFrom"),n("windSpeed"),n("gust"))
+    return {height:pressureAltitude(n("elevation"),n("qnh")),temp:n("oat"),head:w?w.head:NaN,cross:w?w.cross:NaN,
+        gustDifferent:!w||n("gust")!==n("windSpeed"),surface:n("surface"),slope:n("slope"),grassPct:n("grassPct"),grassEstimate:d.grassEstimate===true}
+}
+// A table reference remains a pending draft until the user confirms it.
+function tableDraft(draft,stage,profile,result,condition){
     const c=condition||{}, d=Object.assign({},draft)
     const mass=number(d.massKg),defaults=profile.runwayDefaults||{}
     if(!positive(mass)||!positive(defaults.referenceMass)||mass>defaults.referenceMass)return null
     if(![c.height,c.temp,c.head,c.cross,c.slope].every(finite)||c.head<0||c.cross>1e-8||c.gustDifferent||c.slope!==0)return null
-    const base=lookup(profile.runwayTableJson,stage,Object.assign({},c,{mass:mass,referenceMass:defaults.referenceMass,minMass:defaults.minMass,
-        surface:c.surface===2?1:c.surface}))
-    if(!base||!base.match)return null
-    const m=base.match,grass=c.surface===2
-    if(grass&&(stage!=="takeoff"||c.grassEstimate!==true||!finite(c.grassPct)||c.grassPct<defaults.grassRollMinPct||!positive(defaults.grassRollMinPct)))return null
     if(![1,2].includes(c.surface))return null
+    const m=selectRunwayPoint(profile.runwayTableJson,stage,Object.assign({},c,{mass:mass,referenceMass:defaults.referenceMass,minMass:defaults.minMass,
+        surface:1}))
+    if(!m)return null
+    const grass=c.surface===2
+    if(grass&&(stage!=="takeoff"||c.grassEstimate!==true||!finite(c.grassPct)||c.grassPct<defaults.grassRollMinPct||!positive(defaults.grassRollMinPct)))return null
     const factor=grass?1+c.grassPct/100:1
     d.rollM=m.roll*factor;d.totalM=m.total*factor
     d.source=m.source+(grass?" | FL95-Gras-Annahme, beide Strecken mit Faktor "+factor.toFixed(2)+"; keine bestätigte Hinderniskorrektur":"")
@@ -72,4 +139,4 @@ function syntheticDraft(stage,key,mass){
         rollM:stage==="takeoff"?320:280,totalM:stage==="takeoff"?490:450,safetyPct:20,
         declaredSource:"Synthetische Beispielstrecken",toraM:650,todaM:700,ldaM:640,corrected:false,declaredReviewed:false}
 }
-if(typeof module!=="undefined"&&module.exports)module.exports={validate,install,syntheticDraft,stageMass,tableDraft}
+if(typeof module!=="undefined"&&module.exports)module.exports={validate,install,syntheticDraft,stageMass,tableDraft,conditionsForDraft,selectRunwayPoint,validRunwayTable,pressureAltitude,windComponents}
