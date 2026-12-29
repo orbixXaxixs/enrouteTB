@@ -10,6 +10,8 @@ import subprocess
 import sys
 
 PACKAGE = "de.akaflieg_freiburg.enroute.niederberg"
+TEST_PACKAGE = PACKAGE + ".test"
+STABLE_TEST_PACKAGE = TEST_PACKAGE + ".stable"
 MAX_VERSION = 2_100_000_000
 
 
@@ -55,9 +57,9 @@ def inspect(apk, tools):
                 abis=re.findall(r"'([^']+)'", abi[1]) if abi else [])
 
 
-def validate(candidate, expected_cert, expected_code):
-    if candidate["package"] != PACKAGE:
-        raise ValueError(f"Wrong package: {candidate['package']}; expected {PACKAGE}.")
+def validate(candidate, expected_cert, expected_code, package=PACKAGE):
+    if candidate["package"] != package:
+        raise ValueError(f"Wrong package: {candidate['package']}; expected {package}.")
     if candidate["signerSha256"] != fingerprint(expected_cert):
         raise ValueError("APK signing certificate differs from pinned certificate; never uninstall to bypass.")
     if candidate["versionCode"] != expected_code or not 0 < expected_code <= MAX_VERSION:
@@ -89,10 +91,16 @@ def main():
     number.add_argument("attempt", type=int)
     info = sub.add_parser("inspect")
     info.add_argument("apk")
+    verify = sub.add_parser("verify")
+    verify.add_argument("apk")
+    verify.add_argument("--cert", required=True)
+    verify.add_argument("--code", required=True, type=int)
+    verify.add_argument("--package", default=PACKAGE, choices=[PACKAGE, TEST_PACKAGE, STABLE_TEST_PACKAGE])
     check = sub.add_parser("check")
     check.add_argument("apk")
     check.add_argument("--previous", required=True)
     check.add_argument("--cert", required=True)
+    check.add_argument("--package", default=PACKAGE, choices=[PACKAGE, TEST_PACKAGE, STABLE_TEST_PACKAGE])
     check.add_argument("--code", required=True, type=int)
     check.add_argument("--allow-new-identity", action="store_true")
     args = parser.parse_args()
@@ -100,8 +108,9 @@ def main():
         print(version_code(args.run, args.attempt))
         return
     candidate = inspect(args.apk, args.tools)
+    if args.command in ("verify", "check"):
+        validate(candidate, args.cert, args.code, args.package)
     if args.command == "check":
-        validate(candidate, args.cert, args.code)
         previous = inspect(args.previous, args.tools)
         compare(previous, candidate, args.allow_new_identity)
     print(json.dumps(candidate, indent=2, sort_keys=True))

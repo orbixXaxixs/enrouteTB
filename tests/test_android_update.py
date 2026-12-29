@@ -51,6 +51,18 @@ class UpdateTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 u.version_code(run, attempt)
 
+    def test_stable_test_identity(self):
+        old = self.old | {"package": u.STABLE_TEST_PACKAGE}
+        new = self.new | {"package": u.STABLE_TEST_PACKAGE}
+        u.validate(new, "a"*64, new["versionCode"], u.STABLE_TEST_PACKAGE)
+        u.compare(old, new)
+        with self.assertRaises(ValueError):
+            u.validate(new, "a"*64, new["versionCode"])
+        with self.assertRaises(ValueError):
+            u.compare(self.old | {"package": u.TEST_PACKAGE}, new)
+        with self.assertRaises(ValueError):
+            u.compare(old, new | {"signerSha256": "b"*64})
+
     def test_invalid_fingerprint(self):
         with self.assertRaises(ValueError):
             u.fingerprint("unknown")

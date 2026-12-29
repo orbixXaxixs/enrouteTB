@@ -90,7 +90,7 @@ android {
     defaultConfig {
         // Independent installed app; retain the Qt/JNI namespace.
         applicationId (System.getenv("ENROUTE_ANDROID_TEST_BUILD") == "1"
-                ? "de.akaflieg_freiburg.enroute.niederberg.test"
+                ? "de.akaflieg_freiburg.enroute.niederberg.test.stable"
                 : "de.akaflieg_freiburg.enroute.niederberg")
         // CI allocates a unique monotonically increasing install version.
         // Leave the upstream manifest's version alone for local development.

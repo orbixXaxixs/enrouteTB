@@ -393,8 +393,8 @@ if(ANDROID)
     set(ENROUTE_ANDROID_APP_LABEL "Enroute NBG")
     set(ENROUTE_ANDROID_PROVIDER_AUTHORITY "de.akaflieg_freiburg.enroute.niederberg")
     if("$ENV{ENROUTE_ANDROID_TEST_BUILD}" STREQUAL "1")
-        set(ENROUTE_ANDROID_APP_LABEL "Enroute NBG Test")
-        set(ENROUTE_ANDROID_PROVIDER_AUTHORITY "de.akaflieg_freiburg.enroute.niederberg.test")
+        set(ENROUTE_ANDROID_APP_LABEL "Enroute NBG Test (stabil)")
+        set(ENROUTE_ANDROID_PROVIDER_AUTHORITY "de.akaflieg_freiburg.enroute.niederberg.test.stable")
     else()
         # Stable NBG Android package: explicitly enable the tested upload path.
         # All existing account, billing, duplicate and confirmation checks remain.

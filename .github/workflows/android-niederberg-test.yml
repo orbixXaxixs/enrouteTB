@@ -1,4 +1,4 @@
-name: Android NBG A-B-B isolated test APK
+name: Android NBG A-B-B stable test APK
 # Keep the existing workflow filename to preserve test-build version numbering.
 on:
   push:
@@ -8,10 +8,12 @@ on:
       - 'CMakeLists.txt'
       - 'tests/**'
       - '.github/qt-version'
+      - '.github/scripts/android_update.py'
       - '.github/workflows/android-niederberg-test.yml'
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 concurrency:
   group: nbg-android-test-${{ github.ref }}
   cancel-in-progress: true
@@ -21,12 +23,31 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       ENROUTE_ANDROID_TEST_BUILD: '1'
+      TEST_PACKAGE: de.akaflieg_freiburg.enroute.niederberg.test.stable
+      TEST_ARTIFACT: Enroute-NBG-ABB-TEST-STABLE-arm64
     steps:
     - name: Checkout enroute
       uses: actions/checkout@v7
       with:
         path: enroute
         fetch-depth: 0
+    - name: Require dedicated test signing identity
+      env:
+        TEST_CERT: ${{ vars.ANDROID_TEST_SIGNING_CERT_SHA256 }}
+        TEST_KEYSTORE: ${{ secrets.ANDROID_TEST_KEYSTORE_BASE64 }}
+        TEST_STORE_PASSWORD: ${{ secrets.ANDROID_TEST_KEYSTORE_PASSWORD }}
+        TEST_KEY_ALIAS: ${{ secrets.ANDROID_TEST_KEY_ALIAS }}
+        TEST_KEY_PASSWORD: ${{ secrets.ANDROID_TEST_KEY_PASSWORD }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        for name in TEST_CERT TEST_KEYSTORE TEST_STORE_PASSWORD TEST_KEY_ALIAS TEST_KEY_PASSWORD; do
+          if [[ -z "${!name}" ]]; then
+            echo "::error::Missing dedicated test signing configuration ($name). No debug or production key fallback."
+            exit 1
+          fi
+        done
+        [[ "$TEST_CERT" =~ ^[a-fA-F0-9]{64}$ ]] || { echo "::error::Invalid test certificate pin"; exit 1; }
     - name: Allocate test-only version
       run: |
         code=$(python3 enroute/.github/scripts/android_update.py version "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_ATTEMPT")
@@ -38,6 +59,7 @@ jobs:
         git -C enroute submodule update --init --recursive --depth 1 --jobs 8
     - name: Test planning, wind and OPERA projection on host
       run: |
+        python3 -m unittest discover -s enroute/tests -p test_android_update.py
         node --test enroute/tests/*.test.cjs
         node --test enroute/tests/nbgtrial/*.test.cjs
         node enroute/tests/tst_WindForecastMath.js
@@ -142,23 +164,54 @@ jobs:
         export QT_HOST_PATH="$(readlink -f "$QT_ROOT_DIR/../gcc_64")"
         cmake --build build-enroute
 
-    - name: Verify isolated test APK
+    - name: Sign APK with permanent test key
+      env:
+        TEST_KEYSTORE: ${{ secrets.ANDROID_TEST_KEYSTORE_BASE64 }}
+        TEST_STORE_PASSWORD: ${{ secrets.ANDROID_TEST_KEYSTORE_PASSWORD }}
+        TEST_KEY_ALIAS: ${{ secrets.ANDROID_TEST_KEY_ALIAS }}
+        TEST_KEY_PASSWORD: ${{ secrets.ANDROID_TEST_KEY_PASSWORD }}
+      shell: bash
       run: |
         set -euo pipefail
-        APK=build-enroute/src/android-build/build/outputs/apk/debug/android-build-debug.apk
+        umask 077
+        keystore=$(mktemp "$RUNNER_TEMP/test-keystore.XXXXXX")
+        trap 'rm -f "$keystore"' EXIT
+        printf '%s' "$TEST_KEYSTORE" | base64 --decode > "$keystore"
         mkdir -p test-output
-        python3 enroute/.github/scripts/android_update.py inspect "$APK" > test-output/test-apk.json
-        jq -e --argjson code "$ENROUTE_ANDROID_VERSION_CODE" '.package == "de.akaflieg_freiburg.enroute.niederberg.test" and .versionCode == $code and .minSdk == 28 and (.abis | index("arm64-v8a") != null)' test-output/test-apk.json
-        "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt" dump badging "$APK" | grep -Fx "application-label:'Enroute NBG Test'"
+        "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" sign \
+          --ks "$keystore" --ks-key-alias "$TEST_KEY_ALIAS" \
+          --ks-pass env:TEST_STORE_PASSWORD --key-pass env:TEST_KEY_PASSWORD \
+          --out test-output/Enroute-NBG-TEST-STABLE.apk \
+          build-enroute/src/android-build/build/outputs/apk/debug/android-build-debug.apk
+    - name: Verify stable test APK
+      env:
+        TEST_CERT: ${{ vars.ANDROID_TEST_SIGNING_CERT_SHA256 }}
+        GH_TOKEN: ${{ github.token }}
+      shell: bash
+      run: |
+        set -euo pipefail
+        APK=test-output/Enroute-NBG-TEST-STABLE.apk
+        python3 enroute/.github/scripts/android_update.py verify "$APK" --package "$TEST_PACKAGE" --cert "$TEST_CERT" --code "$ENROUTE_ANDROID_VERSION_CODE" > test-output/test-apk.json
+        "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt" dump badging "$APK" | grep -Fx "application-label:'Enroute NBG Test (stabil)'"
         "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml > "$RUNNER_TEMP/test-manifest.txt"
-        grep -F 'android:authorities' "$RUNNER_TEMP/test-manifest.txt" | grep -F 'de.akaflieg_freiburg.enroute.niederberg.test'
-        cp "$APK" test-output/Enroute-NBG-TEST.apk
-        echo 'Temporary debug test APK, not a release. This uses a separate package ID and may need a fresh install for each test build. Do not rely on it for flight navigation.' > test-output/README.txt
+        grep -F 'android:authorities' "$RUNNER_TEMP/test-manifest.txt" | grep -F "\"$TEST_PACKAGE\""
+        # Only compare to the new independent identity. This explicitly excludes the old debug APK.
+        previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$TEST_ARTIFACT&per_page=100" --jq '.artifacts[] | select(.expired == false and .workflow_run != null) | [.id, .workflow_run.id] | @tsv' | sort -k1,1nr | awk 'NR == 1 {print}')
+        if [[ -n "$previous" ]]; then
+          previous_run=$(awk '{print $2}' <<< "$previous")
+          mkdir -p previous-test-apk
+          gh run download "$previous_run" --repo "$GITHUB_REPOSITORY" --name "$TEST_ARTIFACT" --dir previous-test-apk
+          python3 enroute/.github/scripts/android_update.py check "$APK" --previous previous-test-apk/Enroute-NBG-TEST-STABLE.apk --package "$TEST_PACKAGE" --cert "$TEST_CERT" --code "$ENROUTE_ANDROID_VERSION_CODE" > test-output/test-apk.json
+          echo "Signature, package and version increase verified against previous stable test APK." >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "No retained predecessor APK; first stable test build or predecessor expired. Pinned certificate, package and allocated version verified." >> "$GITHUB_STEP_SUMMARY"
+        fi
+        echo 'Experimental planner; not a flight release. Independent app data. Future test APKs use the same test key and package.' > test-output/README.txt
         cat test-output/test-apk.json >> "$GITHUB_STEP_SUMMARY"
-    - name: Upload separate temporary test APK
+    - name: Upload stable test APK
       uses: actions/upload-artifact@v6
       with:
-        name: Enroute-NBG-ABB-TEST-arm64
+        name: ${{ env.TEST_ARTIFACT }}
         path: test-output/
         if-no-files-found: error
-        retention-days: 7
+        retention-days: 30
