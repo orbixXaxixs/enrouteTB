@@ -21,6 +21,7 @@ Dialog {
     property bool availableOpen:false
     title:"Startleistung"
     modal:true
+    background:Rectangle{color:"#ffffff";radius:12;border.color:"#d4e0de"}
     // Bound to the usable overlay so the close/apply controls cannot be hidden
     // below the system navigation bar.
     anchors.centerIn:Overlay.overlay
@@ -46,13 +47,26 @@ Dialog {
         errors=Reference.validate(autoDraft,stage,input.context.planKey,Reference.stageMass(calculation,stage),true)
         if(!errors.length){applyReference(stage,autoDraft);close()}
     }
-    footer:RowLayout{
-        spacing:8
-        Item{Layout.fillWidth:true}
-        Button{text:"Schließen";onClicked:root.close()}
-        Button{text:"Übernehmen"
-            enabled:(root.synthetic||root.hasEndpoint)&&root.draft.planKey===root.input.context.planKey&&root.autoDraft!==null&&!!root.draft.runwayId
-            onClicked:root.submit()}
+    footer:ColumnLayout{
+        spacing:4
+        Rectangle{
+            Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12
+            implicitHeight:summary.implicitHeight+12;radius:7;color:"#eaf5f3"
+            ColumnLayout{
+                id:summary;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:6;spacing:2
+                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;font.bold:true;font.pixelSize:11;text:root.autoDraft?"Benötigte Strecken (Schätzung)":"Grundstrecken oder Eingaben fehlen"}
+                Label{visible:!!root.autoDraft;Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#23686b";font.pixelSize:18;font.bold:true
+                    text:root.autoDraft?root.autoDraft.needRollM+" m Roll / "+root.autoDraft.needTotalM+" m Gesamt":""}
+            }
+        }
+        RowLayout{
+            Layout.fillWidth:true;Layout.leftMargin:12;Layout.rightMargin:12;spacing:4
+            Item{Layout.fillWidth:true}
+            Button{text:"Schließen";onClicked:root.close()}
+            Button{text:"Übernehmen"
+                enabled:(root.synthetic||root.hasEndpoint)&&root.draft.planKey===root.input.context.planKey&&root.autoDraft!==null&&!!root.draft.runwayId
+                onClicked:root.submit()}
+        }
     }
     ScrollView {
         id:scroll;anchors.fill:parent;clip:true;contentWidth:availableWidth;contentHeight:fields.implicitHeight
@@ -85,19 +99,12 @@ Dialog {
                 TextField{Layout.preferredWidth:100;text:root.value("grassPct");inputMethodHints:Qt.ImhFormattedNumbersOnly;onTextEdited:root.edit("grassPct",text)}}
             RowLayout{Layout.fillWidth:true;Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:"Sicherheitszuschlag (%)"}
                 TextField{Layout.preferredWidth:100;text:root.value("safetyPct");inputMethodHints:Qt.ImhFormattedNumbersOnly;onTextEdited:root.edit("safetyPct",text)}}
-            Rectangle{
-                Layout.fillWidth:true;implicitHeight:results.implicitHeight+12;radius:7;color:"#eaf5f3"
-                ColumnLayout{
-                    id:results;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:6;spacing:3
-                    Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:root.autoDraft?"Benötigte Strecken (Schätzung)":"Grundstrecken oder Eingaben fehlen";font.bold:true}
-                    Label{visible:!!root.autoDraft;Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#23686b";font.pixelSize:19;font.bold:true
-                        text:root.autoDraft?root.autoDraft.needRollM+" m Roll / "+root.autoDraft.needTotalM+" m Gesamt":""}
-                    Label{visible:!!root.autoDraft;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11
-                        text:root.autoDraft?"Basis "+root.autoDraft.baseRollM+" / "+root.autoDraft.baseTotalM+" m · "+root.autoDraft.conditions:""}
-                    Label{visible:!root.manual&&!root.autoDraft;Layout.fillWidth:true;wrapMode:Text.Wrap;text:"Falls keine passende Profilreferenz vorliegt: Handbuch-Grundstrecken manuell eingeben."}
-                    Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#91600d";font.pixelSize:11;text:"FL95-Schätzung: Wind, Neigung und andere Korrekturen müssen in der Grundstrecke berücksichtigt sein. Kein Handbuchnachweis."}
-                }
-            }
+            Label{visible:!!root.autoDraft;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11
+                text:root.autoDraft?"Basis "+root.autoDraft.baseRollM+" / "+root.autoDraft.baseTotalM+" m · "+root.autoDraft.conditions:""}
+            Label{visible:!root.manual&&!root.autoDraft;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11
+                text:"Falls keine passende Profilreferenz vorliegt: Handbuch-Grundstrecken manuell eingeben."}
+            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#91600d";font.pixelSize:11
+                text:"FL95-Schätzung: Wind, Neigung und andere Korrekturen müssen in der Grundstrecke berücksichtigt sein. Kein Handbuchnachweis."}
             ToolButton{Layout.fillWidth:true;text:root.availableOpen?"Verfügbare Strecken ausblenden":"TORA / TODA ergänzen (optional)";onClicked:root.availableOpen=!root.availableOpen}
             Repeater{model:root.availableOpen?[["TORA (m)","toraM"],["TODA (m)","todaM"]]:[]
                 delegate:RowLayout{required property var modelData;Layout.fillWidth:true;Label{Layout.fillWidth:true;text:modelData[0]}

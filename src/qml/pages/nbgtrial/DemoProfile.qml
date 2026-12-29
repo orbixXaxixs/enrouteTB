@@ -170,11 +170,11 @@ Rectangle {
                     c.stroke()
                     const next=phases[i+1]
                     if(p.name==="Steigen"&&next&&next.name==="Reise"){
-                        c.fillStyle=theme.route;c.textAlign="left";c.fillText("TOC",b+3,Math.max(10,py(p.toFtMSL)-12))
+                        c.fillStyle=theme.route;c.textAlign="left";c.fillText("TOC",b+3,Math.max(10,py(p.toFtMSL)-22))
                         c.beginPath();c.arc(b,py(p.toFtMSL),4,0,Math.PI*2);c.fillStyle="#fff";c.fill();c.stroke()
                     }
                     if(p.name==="Reise"&&next&&next.name==="Sinken"){
-                        c.fillStyle=theme.route;c.textAlign="right";c.fillText("TOD",b-3,Math.max(10,py(p.toFtMSL)-12))
+                        c.fillStyle=theme.route;c.textAlign="right";c.fillText("TOD",b-3,Math.max(10,py(p.toFtMSL)-22))
                         c.beginPath();c.arc(b,py(p.toFtMSL),4,0,Math.PI*2);c.fillStyle="#fff";c.fill();c.stroke()
                     }
                 })

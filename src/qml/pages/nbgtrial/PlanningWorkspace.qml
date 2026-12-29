@@ -85,7 +85,7 @@ Item {
                     }
                     Item {
                         id:mapViewport
-                        property bool gestureActive: root.profileOpen?(profileLoader.item&&profileLoader.item.gestureActive===true):(mapLoader.item&&mapLoader.item.gestureActive===true)
+                        property bool gestureActive: root.profileOpen?!!(profileLoader.item&&profileLoader.item.gestureActive===true):!!(mapLoader.item&&mapLoader.item.gestureActive===true)
                         Layout.fillWidth:true;Layout.preferredHeight:root.compact?Math.max(225,Math.min(295,root.height*0.40)):340
                         clip:true
                         Loader {

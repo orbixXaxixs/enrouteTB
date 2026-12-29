@@ -27,7 +27,7 @@ Item {
     }
     readonly property var calculated: {
         const c=Engine.calculate(input)
-        if(!populated)return c
+        if(!populated||!c.mass.takeoff)return c
         const d={planKey:input.context.planKey,massKg:c.mass.takeoff.massKg,runwayId:"01",safetyPct:25,declaredReviewed:true,declaredSource:"SYNTHETISCH",toraM:900,todaM:950}
         const ref=Reference.tableDraft(d,"takeoff",input.profile,c,{height:200,temp:10,head:5,cross:0,gustDifferent:false,slope:0,surface:1})
         if(!ref)throw Error("Synthetic runway reference not found")

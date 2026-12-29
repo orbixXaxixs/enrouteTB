@@ -42,7 +42,7 @@ Item {
             d.edit("surface",2);d.edit("grassPct",20)
             tryVerify(()=>d.autoDraft!==null,3000)
             compare(d.autoDraft.needRollM,510);compare(d.autoDraft.needTotalM,660)
-            wait(200);grabImage(root).save("qt-feedback-start-dialog.png")
+            d.width=336;wait(200);grabImage(d.contentItem.parent).save("qt-feedback-start-dialog.png")
             d.submit()
             tryVerify(()=>!!fixture.appliedRunway,3000)
             compare(fixture.appliedRunway.needTotalM,660)
@@ -57,6 +57,9 @@ Item {
             one("Test A → Test C");one("50,0 NM");one("40 min");one("25,9 l");one("Test A");one("Test C");one("Wegpunkt suchen");one("Streckenprofil")
             shot("qt-populated-route")
             fixture.workspace.selectSection(1);one("Streckenbriefing");shot("qt-populated-briefing")
+            const weather=matches(fixture.workspace,"Wetter",[])[0]
+            verify(!!weather);mouseClick(weather)
+            one("METAR-Rohtext anzeigen");shot("qt-feedback-weather")
             fixture.workspace.selectSection(2);one("Startleistung");one("425 m / 900 m");one("550 m / 950 m");one("Pistendaten ergänzen");shot("qt-populated-start")
             const perf=findChild(fixture.workspace,"plannerPerformanceScroll");verify(perf!==null)
             perf.contentItem.contentY=Math.min(perf.contentHeight-perf.availableHeight,300);wait(150);one("Kraftstoff");one("24,1 l");shot("qt-populated-fuel")

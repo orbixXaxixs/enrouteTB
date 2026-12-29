@@ -664,7 +664,7 @@ Page {
                             sourceItem:Row{
                                 spacing:3
                                 Rectangle{width:10;height:10;radius:5;color:"#23686b";border.color:"white"}
-                                Label{text:phaseMarker.modelData.name+" · Plan";font.pixelSize:10;color:"#203638";padding:2;background:Rectangle{color:"white";radius:3}}
+                                Label{text:phaseMarker.modelData.name+(page.displayTrajectory.kind==="calculated"?" · Plan":" · Schätzung");font.pixelSize:10;color:"#203638";padding:2;background:Rectangle{color:"white";radius:3}}
                             }
                         }
                     }
