@@ -38,7 +38,13 @@ jobs:
           test -x "$RUNNER"
           mkdir -p qt-ui-results
           cd qt-ui-results
-          export QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material
+          export QT_PLUGIN_PATH="$HOST_QT/plugins" QML2_IMPORT_PATH="$HOST_QT/qml" QML_IMPORT_PATH="$HOST_QT/qml"
+          export LD_LIBRARY_PATH="$HOST_QT/lib" QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QT_QUICK_CONTROLS_STYLE=Material
+          ldd "$HOST_QT/plugins/platforms/libqoffscreen.so" | tee platform-deps.txt
+          if grep -q 'not found' platform-deps.txt; then
+            sudo apt-get update
+            sudo apt-get install -y libxcb-cursor0 libxkbcommon-x11-0 libxcb-xinerama0 libegl1 libgl1 libfontconfig1
+          fi
           "$RUNNER" -input "$GITHUB_WORKSPACE/enroute/tests/nbgtrial/ui" -o qt-ui-tests.txt,txt || { cat qt-ui-tests.txt; exit 1; }
           cat qt-ui-tests.txt
       - name: Upload synthetic UI evidence
