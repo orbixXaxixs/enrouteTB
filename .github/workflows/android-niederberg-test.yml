@@ -10,6 +10,7 @@ on:
       - '.github/qt-version'
       - '.github/scripts/android_update.py'
       - '.github/scripts/android_emulator_smoke.py'
+      - '.github/scripts/start_android_emulator.sh'
       - '.github/install_qtlocation.py'
       - '.github/workflows/android-nbg-emulator.yml'
       - '.github/workflows/android-niederberg-test.yml'
