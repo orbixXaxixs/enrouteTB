@@ -164,7 +164,7 @@ class Smoke:
         time.sleep(0.6)
 
     def tap(self,names,prefix=False,timeout=35):
-        tree=self.wait("/".join(names),lambda t:matching(t,names,prefix=prefix,click=True),timeout)
+        tree=self.wait("/".join(names),lambda t:matching(t,names,prefix=prefix,click=True) is not None,timeout)
         self.tap_node(matching(tree,names,prefix=prefix,click=True))
 
     def screen(self):
@@ -402,7 +402,16 @@ def self_test():
     ocr=ocr_nodes(tsv,PACKAGE)
     assert matching(ocr,("Flugplanung",),click=True) is not None
     assert matching(ocr,("Accept",)) is None
-    print("UI matcher, screenshot and OCR self-test passed")
+    # ElementTree leaves have false truth value even if they represent a real
+    # matched control. Exercise the *actual* wait/tap path on synthetic OCR.
+    fake=object.__new__(Smoke)
+    fake.alive=lambda: None
+    fake.snapshot=lambda: ocr
+    tapped=[]
+    fake.tap_node=lambda node: tapped.append(rect(node))
+    fake.tap(("Flugplanung",),timeout=0.1)
+    assert tapped==[(10,20,60,40)], tapped
+    print("UI matcher, screenshot, OCR and wait/tap regression self-test passed")
 
 def main():
     parser=argparse.ArgumentParser()
