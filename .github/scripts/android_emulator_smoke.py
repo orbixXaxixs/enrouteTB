@@ -1,0 +1,338 @@
+#!/usr/bin/env python3
+"""Exercise the actual Android app UI in a fresh, isolated CI AVD.
+
+No private profiles, account credentials, real route data or map downloads.
+Successful launch alone is NOT a passed planner test. Every required page
+must expose its own distinct accessible controls after actual navigation.
+Screenshots and XML are saved for both success and failure.
+"""
+import argparse
+import json
+import re
+import struct
+import subprocess
+import time
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+PACKAGE = "de.akaflieg_freiburg.enroute.niederberg.test"
+DUMP_PATH = "/sdcard/nbg-emulator-ui.xml"
+BOUNDS = re.compile(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]")
+
+def normalize(v):
+    return " ".join((v or "").casefold().split())
+
+def labels(node):
+    return tuple(normalize(node.get(k)) for k in ("text", "content-desc"))
+
+def rect(node):
+    m = BOUNDS.fullmatch(node.get("bounds",""))
+    if not m:
+        return None
+    x1, y1, x2, y2 = map(int,m.groups())
+    return (x1,y1,x2,y2) if x2>x1 and y2>y1 else None
+
+def matching(tree, names, prefix=False, click=False):
+    wanted = tuple(normalize(n) for n in names)
+    nodes = []
+    for node in tree.iter("node"):
+        if node.get("visible-to-user") == "false" or not rect(node):
+            continue
+        if click and node.get("enabled") == "false":
+            continue
+        if any((v.startswith(n) if prefix else v==n) for v in labels(node) for n in wanted):
+            nodes.append(node)
+    # A clickable parent is preferable. Qt virtual accessibility labels can
+    # appear as non-clickable child nodes, whose center is still tappable.
+    if click:
+        nodes.sort(key=lambda n:n.get("clickable")!="true")
+    return nodes[0] if nodes else None
+
+def read_png_size(data):
+    if len(data)<24 or data[:8]!=b"\x89PNG\r\n\x1a\n" or data[12:16]!=b"IHDR":
+        raise RuntimeError("screencap did not return a PNG")
+    return struct.unpack(">II",data[16:24])
+
+class Smoke:
+    def __init__(self, out):
+        self.out=Path(out)
+        self.out.mkdir(parents=True,exist_ok=True)
+        self.results=[]
+        self.last_tree=None
+        self.last_xml=b""
+
+    def adb(self,*args, timeout=30, check=True, binary=False):
+        result=subprocess.run(["adb",*args],capture_output=True,timeout=timeout)
+        if check and result.returncode:
+            raise RuntimeError(f"adb {args[0]} failed: {result.stderr.decode(errors='replace')[-600:]}")
+        return result.stdout if binary else result.stdout.decode(errors="replace").strip()
+
+    def shell(self,*args,**kw):
+        return self.adb("shell",*args,**kw)
+
+    def alive(self):
+        if not self.shell("pidof",PACKAGE,check=False):
+            raise RuntimeError("Enroute process is not running")
+
+    def snapshot(self):
+        # Remove the old dump to prevent accidentally matching stale content.
+        self.shell("rm","-f",DUMP_PATH,check=False)
+        self.shell("uiautomator","dump",DUMP_PATH,timeout=24)
+        xml=self.adb("exec-out","cat",DUMP_PATH,binary=True)
+        start=xml.find(b"<?xml")
+        if start<0:
+            start=xml.find(b"<hierarchy")
+        if start<0:
+            raise RuntimeError("Android accessibility dump not available")
+        xml=xml[start:]
+        tree=ET.fromstring(xml)
+        self.last_tree=tree
+        self.last_xml=xml
+        return tree
+
+    def wait(self, name, predicate, timeout=45):
+        deadline=time.monotonic()+timeout
+        last_error=""
+        while time.monotonic()<deadline:
+            self.alive()
+            try:
+                tree=self.snapshot()
+                if predicate(tree):
+                    return tree
+            except (RuntimeError,ET.ParseError,subprocess.TimeoutExpired) as e:
+                last_error=str(e)
+            time.sleep(0.7)
+        raise RuntimeError(f"Timed out waiting for {name}. {last_error}")
+
+    def exists(self,tree,*names,prefix=False):
+        return matching(tree,names,prefix=prefix) is not None
+
+    def tap_node(self,node):
+        x1,y1,x2,y2=rect(node)
+        self.shell("input","tap",str((x1+x2)//2),str((y1+y2)//2))
+        time.sleep(0.6)
+
+    def tap(self,names,prefix=False,timeout=35):
+        tree=self.wait("/".join(names),lambda t:matching(t,names,prefix=prefix,click=True),timeout)
+        self.tap_node(matching(tree,names,prefix=prefix,click=True))
+
+    def screen(self):
+        return self.adb("exec-out","screencap","-p",binary=True,timeout=30)
+
+    def save(self,name,orientation=None):
+        self.alive()
+        png=self.screen()
+        w,h=read_png_size(png)
+        if orientation=="portrait" and not h>w:
+            raise RuntimeError(f"{name}: expected portrait but got {w}x{h}")
+        if orientation=="landscape" and not w>h:
+            raise RuntimeError(f"{name}: expected landscape but got {w}x{h}")
+        (self.out/f"{name}.png").write_bytes(png)
+        self.snapshot()
+        if self.last_xml:
+            (self.out/f"{name}.xml").write_bytes(self.last_xml)
+        self.results.append({"step":name,"result":"passed","width":w,"height":h})
+        print("PASS:",name,w,h,flush=True)
+
+    def onboarding_and_open_menu(self):
+        # No simulated physical position or account is required. Decline
+        # location/notification dialogs; accept the app's local test onboarding.
+        deadline=time.monotonic()+180
+        attempt=0
+        while time.monotonic()<deadline:
+            self.alive()
+            try:
+                t=self.snapshot()
+            except (RuntimeError,ET.ParseError,subprocess.TimeoutExpired):
+                continue
+            if any(n.get("package")==PACKAGE for n in t.iter("node")) and self.exists(t,"Flugplanung"):
+                return
+            node=matching(t,("Don't allow","Don’t allow","Deny","Nicht zulassen",
+                            "Accept","Akzeptieren","Annehmen","Done","Fertig",
+                            "OK"),click=True)
+            if node is not None:
+                self.tap_node(node)
+                continue
+            node=matching(t,("Main Menu","Main menu","Hauptmenü","Menü"),click=True)
+            if node is not None:
+                self.tap_node(node)
+                continue
+            # Map drawer icon has no text on some Qt versions. Only the drawer
+            # opening may use a coordinate fallback; tests must still locate
+            # the real Flugplanung entry and visible page controls afterwards.
+            w,h=read_png_size(self.screen())
+            if attempt%2==0:
+                self.shell("input","tap",str(int(w*.065)),str(int(h*.16)))
+            else:
+                self.shell("input","swipe","2",str(h//2),str(w//2),str(h//2),"350")
+            attempt+=1
+            time.sleep(1.0)
+        raise RuntimeError("Could not reach the application's real main menu")
+
+    def scroll_to(self,names,prefix=False):
+        for _ in range(7):
+            t=self.snapshot()
+            node=matching(t,names,prefix=prefix)
+            if node is not None:
+                # UIAutomator can expose scrolled-away nodes. Rect has to
+                # intersect the realized screen, and be above nav controls.
+                x1,y1,x2,y2=rect(node)
+                w,h=read_png_size(self.screen())
+                if x1<w and x2>0 and y1>=0 and y2<h*.91:
+                    return node
+            w,h=read_png_size(self.screen())
+            self.shell("input","swipe",str(w//2),str(int(h*.74)),str(w//2),str(int(h*.28)),"500")
+            time.sleep(0.5)
+        raise RuntimeError("Could not scroll to "+"/".join(names))
+
+    def run(self,apk):
+        self.adb("logcat","-c")
+        self.shell("settings","put","system","accelerometer_rotation","0")
+        self.shell("settings","put","system","user_rotation","0")
+        # Fresh data, no network/real aviation datasets. These commands apply
+        # solely to the private CI AVD, never to the user's handset.
+        self.shell("cmd","location","set-location-enabled","false",check=False)
+        self.shell("svc","wifi","disable",check=False)
+        self.shell("svc","data","disable",check=False)
+        installed=self.adb("install","-r",str(apk),timeout=120)
+        if "Success" not in installed:
+            raise RuntimeError("APK install failed: "+installed)
+        comp=self.shell("cmd","package","resolve-activity","--brief","-a","android.intent.action.MAIN",
+                        "-c","android.intent.category.LAUNCHER","-p",PACKAGE).splitlines()[-1]
+        if not comp.startswith(PACKAGE+"/"):
+            raise RuntimeError("No matching launcher activity")
+        started=self.shell("am","start","-W","-n",comp,timeout=90)
+        if "Error" in started or "Exception" in started:
+            raise RuntimeError("App launch failed")
+        self.onboarding_and_open_menu()
+        self.save("01_main_menu","portrait")
+        self.tap(("Flugplanung",))
+        self.wait("planner overview",lambda t:self.exists(t,"Route und Wind") and self.exists(t,"Beladung und Kraftstoff"))
+        self.save("02_planner_overview","portrait")
+        for idx,(label,marker) in enumerate((
+            ("Route und Wind","Route bearbeiten"),
+            ("Beladung und Kraftstoff","Beladung"),
+            ("Höhenprofil und Flugleistung","Reiseflughöhe"),
+            ("Start- und Landestrecken","Leistungsdaten aus dem Profil"),
+            ("Masse und Schwerpunkt","Masse und Schwerpunkt"),
+        ),3):
+            node=self.scroll_to((label,))
+            self.assert_unique(self.last_tree,label)
+            self.tap_node(node)
+            self.wait("section "+label,lambda t:self.exists(t,marker) and self.exists(t,"Zurück"))
+            self.save(f"{idx:02d}_section","portrait")
+            if label=="Start- und Landestrecken":
+                self.wait("runway tabs",lambda t:all(self.exists(t,x) for x in ("Start","Ziel","Ausweich")))
+                for stage in ("Start","Ziel","Ausweich"):
+                    self.tap((stage,))
+                    self.save("runway_"+stage,"portrait")
+            self.tap(("Zurück",))
+            self.wait("return to planner",lambda t:self.exists(t,"Route und Wind") or self.exists(t,"Beladung und Kraftstoff"))
+        self.tap(("Ergebnisse anzeigen",))
+        self.wait("results",lambda t:self.exists(t,"Planungsergebnis"))
+        self.save("08_results","portrait")
+        self.tap(("Zurück",)) if self.exists(self.last_tree,"Zurück") else self.shell("input","keyevent","4")
+        self.wait("planner overview",lambda t:self.exists(t,"Route und Wind") or self.exists(t,"Beladung und Kraftstoff"))
+        self.shell("settings","put","system","user_rotation","1")
+        deadline=time.monotonic()+30
+        while time.monotonic()<deadline:
+            w,h=read_png_size(self.screen())
+            if w>h:
+                break
+            time.sleep(1)
+        self.wait("landscape planner",lambda t:self.exists(t,"Flugplanung"))
+        self.save("09_planner_landscape","landscape")
+        self.assert_no_planner_errors()
+        self.alive()
+
+    def assert_unique(self,tree,label):
+        # Deduplicate the same accessible element exposed as both text and
+        # content description; distinct touch areas count as duplicates.
+        bounds=set()
+        w,h=read_png_size(self.screen())
+        for node in tree.iter("node"):
+            r=rect(node)
+            if r and r[0]<w and r[1]<h and r[2]>0 and r[3]>0 and normalize(label) in labels(node) and node.get("visible-to-user")!="false":
+                bounds.add(r)
+        # Some Qt controls expose nested text at slightly different bounds.
+        # Count only disjoint rectangles, never a containing parent + child.
+        outer=[r for r in bounds if not any(r!=q and q[0]<=r[0] and q[1]<=r[1] and q[2]>=r[2] and q[3]>=r[3] for q in bounds)]
+        if len(outer)!=1:
+            raise RuntimeError(f"Expected one visible {label!r}, got {len(outer)} distinct bounds: {outer}")
+
+    def assert_tabs(self,tree):
+        for label in ("Route","Briefing","Leistung","Navlog"):
+            self.assert_unique(tree,label)
+        for label in ("enroute NBG · Demo","Reset","Flugplanung konnte nicht berechnet werden. Bitte erneut öffnen."):
+            if self.exists(tree,label):
+                raise RuntimeError("Unexpected planner UI: "+label)
+
+    def assert_no_planner_errors(self):
+        log=self.adb("logcat","-d","-v","brief",timeout=60)
+        issue=re.compile(r"TypeError|ReferenceError|Cannot read|is not a function|Unable to assign|Binding loop|Cannot assign|NBG_PLANNER_SNAPSHOT",re.I)
+        error_lines=[line for line in log.splitlines() if issue.search(line) and
+                     ("flightplanningpage.qml" in line.lower() or "NBG_PLANNER_SNAPSHOT" in line)]
+        if error_lines:
+            (self.out/"planner-binding-errors.txt").write_text("\n".join(error_lines),encoding="utf-8")
+            raise RuntimeError("Planner runtime binding errors detected: "+error_lines[0][:300])
+
+    def report(self,passed,error=None):
+        (self.out/"test-result.json").write_text(json.dumps({
+            "status":"passed" if passed else "failed",
+            "checks":self.results,
+            "error":error,
+            "scope":"Clean x86_64 test APK; empty planner navigation; no actual flight, private profile, PDF-save or ARM64 runtime test"
+        },indent=2,ensure_ascii=False)+"\n",encoding="utf-8")
+
+    def fail_evidence(self):
+        try:
+            (self.out/"failure.png").write_bytes(self.screen())
+        except Exception:
+            pass
+        if self.last_xml:
+            (self.out/"last-ui.xml").write_bytes(self.last_xml)
+
+def self_test():
+    xml="""<hierarchy><node text="Route" clickable="true" bounds="[1,2][3,4]"/>
+      <node text="Flugplanung" enabled="false" bounds="[0,0][40,40]"/>
+      <node content-desc="Flugplanung" clickable="true" enabled="true" bounds="[2,3][50,100]"/>
+      <node text="Briefing (2)" bounds="[0,0][20,20]"/>
+      <node text="Startleistung" bounds="[0,0][0,0]"/></hierarchy>"""
+    t=ET.fromstring(xml)
+    assert matching(t,("route",)) is not None
+    assert rect(matching(t,("Flugplanung",),click=True))==(2,3,50,100)
+    assert matching(t,("Briefing (",),prefix=True) is not None
+    assert matching(t,("Startleistung",)) is None
+    assert matching(t,("Flugdaten",)) is None
+    header=b"\x89PNG\r\n\x1a\n"+struct.pack(">I",13)+b"IHDR"+struct.pack(">II",1080,1920)
+    assert read_png_size(header)==(1080,1920)
+    try:
+        read_png_size(b"not PNG")
+    except RuntimeError:
+        pass
+    else:
+        raise AssertionError("Invalid screenshot accepted")
+    print("UI matcher and screenshot self-test passed")
+
+def main():
+    parser=argparse.ArgumentParser()
+    parser.add_argument("--self-test",action="store_true")
+    parser.add_argument("--apk",type=Path)
+    parser.add_argument("--out",type=Path)
+    args=parser.parse_args()
+    if args.self_test:
+        self_test()
+        return
+    if not args.apk or not args.apk.is_file() or not args.out:
+        parser.error("Provide --apk and --out")
+    smoke=Smoke(args.out)
+    try:
+        smoke.run(args.apk.resolve())
+        smoke.report(True)
+    except Exception as e:
+        smoke.fail_evidence()
+        smoke.report(False,str(e))
+        raise
+
+if __name__=="__main__":
+    main()
