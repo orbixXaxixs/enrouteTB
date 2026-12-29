@@ -20,6 +20,11 @@
 
 #include <QQmlEngine>
 #include <QStandardPaths>
+#include <QCryptographicHash>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSettings>
+#include <cmath>
 
 #include "GlobalObject.h"
 #include "GlobalSettings.h"
@@ -77,7 +82,10 @@ void Navigation::Navigator::deferredInitialization()
     connect(GlobalObject::positionProvider(), &Positioning::PositionProvider::positionInfoChanged, this, &Navigation::Navigator::updateRemainingRouteInfo);
     connect(this, &Navigation::Navigator::aircraftChanged, this, [this](){ updateRemainingRouteInfo(); });
     connect(this, &Navigation::Navigator::windChanged, this, [this](){ updateRemainingRouteInfo(); });
-    connect(flightRoute(), &Navigation::FlightRoute::waypointsChanged, this, [this](){ updateRemainingRouteInfo(); });
+    connect(flightRoute(), &Navigation::FlightRoute::waypointsChanged, this, [this](){ clearActiveFlightPlan(); updateRemainingRouteInfo(); });
+    connect(this, &Navigator::activeFlightPlanChanged, flightRoute(), &FlightRoute::summaryChanged);
+    connect(this, &Navigator::activeFlightPlanChanged, this, &Navigator::updateRemainingRouteInfo);
+    restoreActiveFlightPlan();
 
     connect(GlobalObject::dataManager()->aviationMaps(), &DataManagement::Downloadable_MultiFile::downloadablesChanged, this,
             [this]() { m_aviationMapsGeneration = m_aviationMapsGeneration.value() + 1; });
@@ -102,8 +110,100 @@ Navigation::FlightRoute* Navigation::Navigator::flightRoute()
 }
 
 
+// The snapshot is local to this aircraft and exact ordered route. It is not
+// exported or embedded in route-library files.
+QByteArray Navigation::Navigator::flightPlanIdentity()
+{
+    return QCryptographicHash::hash(flightRoute()->toGeoJSON() + '\0' + aircraft().toJSON(),
+                                     QCryptographicHash::Sha256).toHex();
+}
+
+bool Navigation::Navigator::validateActiveFlightPlan(const QVariantMap& plan)
+{
+    if (plan.value(u"version"_s).toInt() != 1) return false;
+    const auto rows = plan.value(u"legs"_s).toList();
+    const auto legs = flightRoute()->legs();
+    if (rows.isEmpty() || rows.size() != legs.size() || rows.size() > 200) return false;
+    auto finite = [](const QVariantMap& row, const QString& key, double lo, double hi) {
+        bool ok = false;
+        const auto v = row.value(key);
+        const double n = v.toDouble(&ok);
+        return v.isValid() && !v.isNull() && ok && std::isfinite(n) && n >= lo && n <= hi;
+    };
+    for (qsizetype i=0; i<rows.size(); ++i) {
+        const auto row = rows.at(i).toMap();
+        if (!finite(row,u"nm"_s,0.000001,10000) || !finite(row,u"minutes"_s,0.000001,100000)
+            || !finite(row,u"altitudeFt"_s,0,50000) || !finite(row,u"windFrom"_s,0,359.9999999)
+            || !finite(row,u"windKt"_s,0,500) || !finite(row,u"gs"_s,0.000001,1000)
+            || std::abs(row.value(u"nm"_s).toDouble()-legs.at(i).distance().toNM()) > 0.001)
+            return false;
+        if (row.contains(u"fuelL"_s) && !row.value(u"fuelL"_s).isNull()
+            && !finite(row,u"fuelL"_s,0,100000)) return false;
+    }
+    const auto mode=plan.value(u"windMode"_s).toString();
+    if (mode!=u"forecast"_s && mode!=u"manual"_s && mode!=u"stillAir"_s) return false;
+    if (mode==u"forecast"_s && !finite(plan,u"validUntil"_s,1,1e12)) return false;
+    return true;
+}
+
+bool Navigation::Navigator::activateFlightPlan(const QString& json)
+{
+    if (json.size()>512000) return false;
+    QJsonParseError error;
+    const auto doc=QJsonDocument::fromJson(json.toUtf8(),&error);
+    if (error.error!=QJsonParseError::NoError || !doc.isObject()) return false;
+    auto plan=doc.object().toVariantMap();
+    if (!validateActiveFlightPlan(plan)) return false;
+    if (plan.value(u"windMode"_s).toString()==u"forecast"_s &&
+        plan.value(u"validUntil"_s).toDouble()<=QDateTime::currentSecsSinceEpoch()) return false;
+    QSettings settings;
+    settings.setValue(u"ActiveFlightPlan/identity"_s, flightPlanIdentity());
+    settings.setValue(u"ActiveFlightPlan/snapshot"_s, json);
+    settings.sync();
+    if (settings.status()!=QSettings::NoError) return false;
+    m_activeFlightPlan=plan;
+    emit activeFlightPlanChanged();
+    return true;
+}
+
+void Navigation::Navigator::restoreActiveFlightPlan()
+{
+    QSettings settings;
+    if (settings.value(u"ActiveFlightPlan/identity"_s).toByteArray()!=flightPlanIdentity()) {
+        settings.remove(u"ActiveFlightPlan"_s);
+        return;
+    }
+    const auto doc=QJsonDocument::fromJson(settings.value(u"ActiveFlightPlan/snapshot"_s).toString().toUtf8());
+    const auto plan=doc.object().toVariantMap();
+    if (validateActiveFlightPlan(plan)) {
+        m_activeFlightPlan=plan;
+        emit activeFlightPlanChanged();
+    } else settings.remove(u"ActiveFlightPlan"_s);
+}
+
+void Navigation::Navigator::clearActiveFlightPlan()
+{
+    if (m_activeFlightPlan.isEmpty()) return;
+    m_activeFlightPlan.clear();
+    QSettings settings;
+    settings.remove(u"ActiveFlightPlan"_s);
+    settings.sync();
+    emit activeFlightPlanChanged();
+}
+
+QString Navigation::Navigator::activeFlightPlanWarning() const
+{
+    if (m_activeFlightPlan.isEmpty()) return {};
+    if (m_activeFlightPlan.value(u"windMode"_s).toString()==u"forecast"_s &&
+        m_activeFlightPlan.value(u"validUntil"_s).toDouble()<=QDateTime::currentSecsSinceEpoch())
+        return tr("Flight plan: forecast outdated. Saved estimate only.");
+    if (m_activeFlightPlan.value(u"durationKind"_s).toString()==u"cruise-estimate"_s)
+        return tr("Flight plan active — cruise-only experimental estimate; climb/descent not included.");
+    return tr("Flight plan active — experimental estimate; not validated for flight.");
+}
+
 //
-// Setter Methods
+ // Setter Methods
 //
 
 void Navigation::Navigator::setAircraft(const Navigation::Aircraft& newAircraft)
@@ -118,6 +218,7 @@ void Navigation::Navigator::setAircraft(const Navigation::Aircraft& newAircraft)
 
     // Set new aircraft
     m_aircraft = newAircraft;
+    clearActiveFlightPlan();
     emit aircraftChanged();
 }
 
@@ -140,6 +241,7 @@ void Navigation::Navigator::setWind(Weather::Wind newWind)
     {
         return;
     }
+    clearActiveFlightPlan();
 
     // Save wind
     QSettings settings;
@@ -310,7 +412,13 @@ void Navigation::Navigator::updateRemainingRouteInfo()
     rri.status = RemainingRouteInfo::OnRoute;
     Leg const legToNextWP(info.coordinate(), legs[currentLeg].endPoint());
     auto dist = legToNextWP.distance();
-    auto ETE = legToNextWP.ETE(m_wind, m_aircraft);
+    const auto planRows=activeFlightPlanLegs();
+    const bool planned=planRows.size()==legs.size() && !planRows.isEmpty();
+    const auto plannedRow=planned?planRows.at(currentLeg).toMap():QVariantMap{};
+    auto ETE = planned
+        ? Units::Timespan::fromS(60*plannedRow.value(u"minutes"_s).toDouble()
+                   * dist.toNM()/plannedRow.value(u"nm"_s).toDouble())
+        : legToNextWP.ETE(m_wind, m_aircraft);
 
     // If bearing is less than +/- 30°, then use current ground speed to
     // estimate ETE for leg to next waypoint
@@ -342,7 +450,8 @@ void Navigation::Navigator::updateRemainingRouteInfo()
         for(auto i=currentLeg+1; i<legs.size(); i++)
         {
             dist += legs[i].distance();
-            ETE += legs[i].ETE(m_wind, m_aircraft);
+            ETE += planned ? Units::Timespan::fromS(60*planRows.at(i).toMap().value(u"minutes"_s).toDouble())
+                           : legs[i].ETE(m_wind, m_aircraft);
         }
 
         rri.finalWP = legs.last().endPoint();
@@ -354,6 +463,14 @@ void Navigation::Navigator::updateRemainingRouteInfo()
         }
     }
 
+    if (planned) {
+        rri.note=activeFlightPlanWarning()+tr(" • %1 ft MSL • %2°/%3 kt (planned)")
+            .arg(qRound(plannedRow.value(u"altitudeFt"_s).toDouble()))
+            .arg(qRound(plannedRow.value(u"windFrom"_s).toDouble())%360)
+            .arg(qRound(plannedRow.value(u"windKt"_s).toDouble()));
+        m_remainingRouteInfo = rri;
+        return;
+    }
     QStringList complaints;
     if (!m_aircraft.value().cruiseSpeed().isFinite())
     {

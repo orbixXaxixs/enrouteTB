@@ -831,7 +831,9 @@ Page {
                                         let leg = Navigator.flightRoute.legs[dragItem.index]
                                         if (leg === undefined)
                                             return ""
-                                        return leg.description(Navigator.wind, Navigator.aircraft)
+                                        const p=Navigator.activeFlightPlanLegs[dragItem.index]
+                                         if(p)return qsTr("%1 NM · %2 ft MSL · Wind %3°/%4 kt · %5 min").arg(p.nm.toFixed(1)).arg(p.altitudeFt).arg(Math.round(p.windFrom)%360).arg(Math.round(p.windKt)).arg(p.minutes.toFixed(1))
+                                         return leg.description(Navigator.wind, Navigator.aircraft)
                                     }
                                 }
                             }
@@ -871,6 +873,7 @@ Page {
                 applyForecast()
             }
             function applyForecast() {
+                if(Navigator.activeFlightPlanLegs.length>0)return
                 if(ForecastWindProvider.planningWindMode!=="forecast"||ForecastWindProvider.planningRouteKey!==routeKey||!forecastPlan.ok||!WindMath.usable(forecast,Date.now()/1000,3))return
                 // The original navigation display uses one representative wind.
                 // The full planner uses the time-dependent per-leg data directly.
@@ -906,9 +909,21 @@ Page {
                 columns: 3
 
                 Label { Layout.columnSpan:3; Layout.fillWidth:true; font.bold:true; text:qsTr("Winddaten") }
+                Label { Layout.columnSpan:3; Layout.fillWidth:true; wrapMode:Text.Wrap; visible:Navigator.activeFlightPlanLegs.length>0; text:qsTr("Übernommene Flugplanung · experimentelle Schätzung. Wetterdaten vor dem Flug prüfen.") }
+                Repeater {
+                    model:Navigator.activeFlightPlanLegs
+                    delegate:Label {
+                        required property var modelData
+                        required property int index
+                        Layout.columnSpan:3; Layout.fillWidth:true; wrapMode:Text.Wrap
+                        text:qsTr("Abschnitt %1 · %2 ft MSL · Wind %3°/%4 kt · GS %5 kt · %6 min").arg(index+1).arg(modelData.altitudeFt).arg(Math.round(modelData.windFrom)%360).arg(Math.round(modelData.windKt)).arg(modelData.gs.toFixed(1)).arg(modelData.minutes.toFixed(1))
+                    }
+                }
+                Button { Layout.columnSpan:3; Layout.fillWidth:true; visible:Navigator.activeFlightPlanLegs.length>0; text:qsTr("Quick Start – Flugplanung deaktivieren"); onClicked:Navigator.clearActiveFlightPlan() }
                 ComboBox {
                     Layout.columnSpan:3; Layout.fillWidth:true
                     model:[qsTr("Automatische Windvorhersage"),qsTr("Wind manuell eingeben")]
+                    enabled:Navigator.activeFlightPlanLegs.length===0
                     currentIndex:windTab.automatic?0:1
                     onActivated:index=>{
                         if(index===0)windTab.selectAutomatic()
@@ -917,7 +932,7 @@ Page {
                 }
                 ColumnLayout {
                     Layout.columnSpan:3; Layout.fillWidth:true
-                    visible:windTab.automatic
+                    visible:windTab.automatic&&Navigator.activeFlightPlanLegs.length===0
                     Label { text:qsTr("Geplanter Abflug (Ortszeit)"); Layout.fillWidth:true; wrapMode:Text.Wrap }
                     RowLayout {
                         Layout.fillWidth:true
@@ -1058,12 +1073,13 @@ Page {
                     Layout.columnSpan: 3
                     Layout.fillWidth: true
                     wrapMode: Text.WordWrap
+                    visible:Navigator.activeFlightPlanLegs.length===0
                     text: qsTr("Reiseflug-Schätzung ohne Steigen, Sinken und Reserven. Kartenübersicht verwendet den mittleren Routenwind; Flugplanung verwendet Abschnittswinde. Wetterbriefing separat prüfen.")
                 }
 
                 GridLayout {
                     Layout.columnSpan:3; Layout.fillWidth:true
-                    columns:3; visible:!windTab.automatic
+                    columns:3; visible:!windTab.automatic&&Navigator.activeFlightPlanLegs.length===0
                 Label {
                     id: colorGlean
 
@@ -1229,7 +1245,7 @@ Page {
                 id: summary
 
                 Layout.fillWidth: true
-                text: sv.currentIndex===1&&windTab.automatic ?
+                text: sv.currentIndex===1&&windTab.automatic&&Navigator.activeFlightPlanLegs.length===0 ?
                     (windTab.forecastPlan.ok?qsTr("Insgesamt: %1 nm · Reise %2 min · %3 l").arg(windTab.forecastPlan.rows.reduce((sum,row)=>sum+row.distanceNM,0).toLocaleString(Qt.locale(),"f",1)).arg(windTab.forecastPlan.minutes.toLocaleString(Qt.locale(),"f",1)).arg(windTab.forecastPlan.fuelL===null?"—":windTab.forecastPlan.fuelL.toLocaleString(Qt.locale(),"f",1)):qsTr("Reiseflug-Schätzung nicht verfügbar")) : Navigator.flightRoute.summary
                 horizontalAlignment: Text.AlignHCenter
                 wrapMode: Text.WordWrap

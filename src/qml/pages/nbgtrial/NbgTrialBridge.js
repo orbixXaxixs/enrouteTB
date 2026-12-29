@@ -487,3 +487,28 @@ function legTemperatures(legs,epoch,tas,windForLeg,sample,manual,metar){
     return {byLeg:byLeg,fallbackC:fallbackC,complete:legs.length>0&&legs.every(l=>byLeg[l.id].c!==null)}
 }
 if(typeof module!=="undefined"&&module.exports)module.exports.legTemperatures=legTemperatures
+
+ // Explicit transfer only. Use engine navlog, not recalculated average wind.
+ function navigationSnapshot(result,input,now) {
+     const finite=v=>typeof v==="number"&&Number.isFinite(v)
+     const rows=result&&result.navlog, route=input&&input.route, wind=input&&input.wind
+     if(!Array.isArray(rows)||!route||!Array.isArray(route.legs)||!rows.length||rows.length!==route.legs.length||!wind)return null
+     if(!["forecast","manual","stillAir"].includes(wind.mode))return null
+     if(wind.mode==="forecast"&&(!wind.validated||!finite(now)||!finite(wind.validUntilEpochSec)||wind.validUntilEpochSec<=now))return null
+     const legs=[]
+     for(let i=0;i<rows.length;i++){
+         const l=rows[i],r=route.legs[i],w=l&&l.wind
+         if(!l||!r||l.id!==r.id||!w||![l.nm,l.min,l.gs,l.plannedAltitudeFtMSL,w.fromDeg,w.speedKt].every(finite)||
+             l.nm<=0||Math.abs(l.nm-r.distanceNM)>0.001||l.min<=0||l.gs<=0||l.plannedAltitudeFtMSL<0||w.fromDeg<0||w.fromDeg>=360||w.speedKt<0)return null
+         const o=route.performanceOatByLeg&&route.performanceOatByLeg[l.id]
+         const perf=l.cruisePerf, speed=perf&&perf.speed
+         const tas=speed&&speed.basis==="TAS"?speed.kt:speed&&speed.basis==="IAS"&&l.air&&l.air.valid&&l.air.densityRatio>0?speed.kt/Math.sqrt(l.air.densityRatio):null
+         legs.push({nm:l.nm,minutes:l.min,gs:l.gs,altitudeFt:l.plannedAltitudeFtMSL,
+             windFrom:w.fromDeg,windKt:w.speedKt,windSource:w.source||"",heading:finite(l.heading)?l.heading:null,
+             tas:finite(tas)?tas:null,fuelL:finite(l.fuelL)?l.fuelL:!Object.prototype.hasOwnProperty.call(l,"fuelL")&&finite(l.cruiseFuelL)?l.cruiseFuelL:null,
+             oat: o&&finite(o.c)?o.c:null,headingKind:l.headingKind||""})
+     }
+     return {version:1,windMode:wind.mode,validUntil:wind.mode==="forecast"?wind.validUntilEpochSec:null,
+         departure:input.plan?input.plan.departureUtcSec:null,durationKind:result.route?result.route.durationKind:"unavailable",legs}
+ }
+ if(typeof module!=="undefined"&&module.exports)module.exports.navigationSnapshot=navigationSnapshot

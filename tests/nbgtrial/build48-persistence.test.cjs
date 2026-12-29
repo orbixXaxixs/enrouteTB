@@ -226,3 +226,20 @@ test("experimental tailwind uses adverse gust and only explicitly supported valu
  assert.equal(R.experimentalWindTakeoff(cross,{...p,runwayDefaults:{...p.runwayDefaults,crosswindKt:11}},true).status,"unavailable");
  assert.equal(R.experimentalWindTakeoff(cross,{...p,runwayDefaults:{...p.runwayDefaults,crosswindKt:15}},true).status,"calculated");
 });
+
+test("explicit navigation transfer keeps per-leg values and refuses stale or mismatched data",()=>{
+ const route={legs:[{id:"synthetic-0",distanceNM:20},{id:"synthetic-1",distanceNM:30}],performanceOatByLeg:{"synthetic-0":{c:5}}};
+ const row=(id,nm,min,altitude,windFrom,windKt,fuel)=>({id,nm,min,gs:nm*60/min,plannedAltitudeFtMSL:altitude,wind:{fromDeg:windFrom,speedKt:windKt,source:"synthetic"},heading:90,fuelL:fuel,cruiseFuelL:99,cruisePerf:{speed:{basis:"TAS",kt:100}}});
+ const result={route:{durationKind:"phased-estimate"},navlog:[row("synthetic-0",20,15,3000,70,10,3),row("synthetic-1",30,21,4500,280,25,null)]};
+ const input={route,wind:{mode:"forecast",validated:true,validUntilEpochSec:2000},plan:{departureUtcSec:1000}};
+ const transfer=B.navigationSnapshot(result,input,1000);
+ assert.deepEqual(transfer.legs.map(l=>[l.altitudeFt,l.windFrom,l.windKt,l.minutes,l.fuelL]),[[3000,70,10,15,3],[4500,280,25,21,null]]);
+ assert.equal(transfer.legs[0].oat,5);
+ assert.equal(transfer.legs[1].oat,null);
+ assert.equal(B.navigationSnapshot(result,input,2001),null);
+ assert.equal(B.navigationSnapshot({...result,navlog:result.navlog.slice().reverse()},input,1000),null);
+ assert.equal(B.navigationSnapshot(result,{...input,wind:{mode:"none"}},1000),null);
+ const invalid=JSON.parse(JSON.stringify(result));invalid.navlog[0].wind=null;
+ assert.equal(B.navigationSnapshot(invalid,input,1000),null);
+ invalid.navlog[0]=null;assert.equal(B.navigationSnapshot(invalid,input,1000),null);
+});

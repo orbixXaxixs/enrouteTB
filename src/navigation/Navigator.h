@@ -22,6 +22,8 @@
 
 #include <QQmlEngine>
 #include <QStandardPaths>
+#include <QVariantList>
+#include <QVariantMap>
 
 #include "FlightRoute.h"
 #include "GlobalObject.h"
@@ -133,7 +135,14 @@ public:
     [[nodiscard]] Weather::Wind wind() const { return m_wind; }
     void setWind(Weather::Wind newWind);
 
+    // Immutable local snapshot from the experimental planner. Empty means Quick Start.
+    Q_PROPERTY(QVariantList activeFlightPlanLegs READ activeFlightPlanLegs NOTIFY activeFlightPlanChanged)
+    [[nodiscard]] QVariantList activeFlightPlanLegs() const { return m_activeFlightPlan.value(u"legs"_s).toList(); }
+    Q_INVOKABLE bool activateFlightPlan(const QString& json);
+    Q_INVOKABLE void clearActiveFlightPlan();
+    [[nodiscard]] QString activeFlightPlanWarning() const;
 signals:
+    void activeFlightPlanChanged();
     /*! \brief Notifier signal */
     void aircraftChanged();
 
@@ -193,6 +202,11 @@ private:
     const QString m_flightRouteFileName {QStandardPaths::writableLocation(QStandardPaths::AppDataLocation) + u"/flight route.geojson"_s};
 
     Weather::Wind m_wind {};
+    QVariantMap m_activeFlightPlan;
+    QByteArray flightPlanIdentity();
+    void restoreActiveFlightPlan();
+    bool validateActiveFlightPlan(const QVariantMap& plan);
+
 
     QString m_aircraftFileName;
 

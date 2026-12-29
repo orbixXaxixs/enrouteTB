@@ -116,6 +116,24 @@ auto Navigation::FlightRoute::summary() const -> QString
 
     const auto aircraft = GlobalObject::navigator()->aircraft();
     const auto wind = GlobalObject::navigator()->wind();
+    auto* nav=GlobalObject::navigator();
+    const auto planned=(this==nav->flightRoute())?nav->activeFlightPlanLegs():QVariantList{};
+    if (!planned.isEmpty() && planned.size()==m_legs.value().size()) {
+        double nm=0, minutes=0, litres=0;
+        bool fuelKnown=true;
+        for (const auto& value: planned) {
+            const auto leg=value.toMap();
+            nm+=leg.value(u"nm"_s).toDouble();
+            minutes+=leg.value(u"minutes"_s).toDouble();
+            const auto fuel=leg.value(u"fuelL"_s);
+            if (!fuel.isValid() || fuel.isNull()) fuelKnown=false;
+            else litres+=fuel.toDouble();
+        }
+        QString result=tr("Total: %1").arg(aircraft.horizontalDistanceToString(Units::Distance::fromNM(nm)));
+        result+=QStringLiteral(" • ETE %1 h").arg(Units::Timespan::fromS(minutes*60).toHoursAndMinutes());
+        if (fuelKnown) result+=QStringLiteral(" • %1").arg(aircraft.volumeToString(Units::Volume::fromL(litres)));
+        return result + QStringLiteral("<p>") + nav->activeFlightPlanWarning() + QStringLiteral("</p>");
+    }
     auto dist = Units::Distance::fromM(0.0);
     auto time = Units::Timespan::fromS(0.0);
     auto fuel = Units::Volume::fromL(0.0);

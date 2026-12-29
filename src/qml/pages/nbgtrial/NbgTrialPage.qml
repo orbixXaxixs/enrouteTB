@@ -381,6 +381,12 @@ Page {
         rememberActive()
         notice="Lokaler Entwurf geladen; Anwendbarkeit und aktuelle Wetter-/Pistenbedingungen prüfen."
     }
+    function startPlannedFlight(){
+        const transfer=Bridge.navigationSnapshot(calculation,calculationInput,Date.now()/1000)
+        if(!transfer){notice="Flugplanung nicht übernommen: vollständige Abschnittshöhen, Wind und Reisezeiten prüfen.";return}
+        if(!Navigator.activateFlightPlan(JSON.stringify(transfer))){notice="Flugplanung konnte nicht sicher übernommen werden.";return}
+        Global.stackView.pop(null)
+    }
     function savePdf(){
         if(viewSnapshot.presentationError){notice="PDF nicht verfügbar: Planungsberechnung fehlgeschlagen.";return}
         const t=Trial.reportText(viewSnapshot,new Date().toISOString())
@@ -670,6 +676,8 @@ Page {
                 text:"⋮";Accessible.name:"Planungsmenü";onClicked:planMenu.open()
                 Menu {
                     id:planMenu
+                    MenuItem{text:"Flug starten";enabled:page.nativeRows.length>0;onTriggered:page.startPlannedFlight()}
+                    MenuSeparator{}
                     MenuItem{text:"Entwurf speichern";onTriggered:page.saveDraft()}
                     MenuItem{text:"Entwurf laden";enabled:page.viewSnapshot.hasSavedDraft;onTriggered:loadDraftDialog.open()}
                     MenuItem{text:"Entwurf löschen";onTriggered:deleteDraftDialog.open()}
