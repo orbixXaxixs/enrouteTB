@@ -1,5 +1,5 @@
-// Preparation against FlightPlanning.js::fromAircraft at nbg bcd12731.
-// Accept normalized legacy data read locally, not imported raw documents.
+// Native aircraft fields supplied by AircraftProfileData.fromAircraft.
+// Accept normalized current library data read locally, not imported raw documents.
 // Never writes/migrates profiles; no registry, serial, profile fixture or model
 // data distributed. Unverified values remain draft; no automatic confirmation.
 function number(v){

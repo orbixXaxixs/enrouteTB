@@ -136,3 +136,53 @@ function runwayWaypointIndex(stage,count){
     return stage==="takeoff"?0:stage==="landing"?count-1:-1
 }
 if(typeof module!=="undefined"&&module.exports)module.exports.runwayWaypointIndex=runwayWaypointIndex
+
+// Read ONLY the input fields used by the new plan. All are drafts, not stored
+// weather, corrections, approval, runway outputs or calculated results.
+function initialLoadPreferences(profile,key,rememberedJson,legacyJson,legacyKey,initial){
+    const general=["front","reserveMin","extraPct"],specific=["rear","bag","fuel1","fuel2"],out={}
+    function parse(raw){
+        if(typeof raw!=="string"||!raw||raw.length>262144)return null
+        try{const x=JSON.parse(raw);return x&&typeof x==="object"&&!Array.isArray(x)?x:null}catch(e){return null}
+    }
+    function assign(keys,source){
+        if(!source||typeof source!=="object"||Array.isArray(source))return
+        for(const k of keys)if(Object.prototype.hasOwnProperty.call(source,k)){
+            const v=p(source[k]);out[k]=v!==null&&v>=0?v:null
+        }
+    }
+    const saved=parse(rememberedJson)
+    if(saved&&saved.version===1&&saved.general&&Array.isArray(saved.aircraft)){
+        assign(general,saved.general)
+        const record=saved.aircraft.slice(0,20).find(a=>a&&a.key===key&&typeof key==="string"&&key.length>0&&key.length<=8192)
+        if(record)assign(specific,record.load)
+    }else if(!rememberedJson){
+        const legacy=parse(legacyJson)
+        assign(general,legacy)
+        if(typeof key==="string"&&key&&key===legacyKey)assign(specific,legacy)
+    }
+    assign(general.concat(specific),initial)
+    if((out.reserveMin===null||out.reserveMin===undefined)&&profile&&typeof profile.planSource==="string"&&profile.planSource.trim()){
+        const reserve=p(profile.planReserveMin)
+        if(reserve!==null&&reserve>0)out.reserveMin=reserve
+    }
+    return out
+}
+// Installed chart description is used for runway identifiers alone.
+// Neither orientation nor physical strip length is a declared distance.
+function runwayOptions(description){
+    const ids=[]
+    function add(id){id=id.toUpperCase();if(!ids.includes(id))ids.push(id)}
+    for(const raw of description||[]){
+        if(typeof raw!=="string"||!/^RWY\s/i.test(raw))continue
+        for(const line of raw.replace(/^RWY\s+/i,"").split(/<br\s*\/?\s*>|\n|;/i)){
+            const m=line.match(/^\s*(?:RWY\s*)?(0[1-9]|[12][0-9]|3[0-6])([LCR]?)\b/i)
+            if(!m)continue
+            add(m[1]+m[2])
+            const pair=line.slice(m[0].length).match(/^\s*[/–-]\s*(0[1-9]|[12][0-9]|3[0-6])([LCR]?)\b/i)
+            if(pair)add(pair[1]+pair[2])
+        }
+    }
+    return ids.map(id=>({id:id}))
+}
+if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{initialLoadPreferences,runwayOptions})

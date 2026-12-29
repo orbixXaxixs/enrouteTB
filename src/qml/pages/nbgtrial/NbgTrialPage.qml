@@ -14,7 +14,7 @@ import "../../items"
 import "../../dialogs"
 import "../RouteProfile.js" as RP
 import "../../items/WindForecastMath.js" as WindMath
-import "../FlightPlanning.js" as OldPlanning
+import "../AircraftProfileData.js" as AircraftData
 import "SimpleFlightPlan.js" as Engine
 import "NbgProfileAdapter.js" as Profile
 import "NbgRouteAdapter.js" as Route
@@ -64,12 +64,12 @@ Page {
     property double nowEpoch: Date.now()/1000
     property var session: Bridge.sessionForRoute(State.demo(),[],null,{},"",0)
     property var template: Bridge.blankTemplate(Profile.adapt({},{}),{},null,null,null)
-    readonly property var legacyProfile: OldPlanning.fromAircraft(Navigator.aircraft)
-    readonly property string aircraftSnapshot: JSON.stringify(legacyProfile)
+    readonly property var nativeProfile: AircraftData.fromAircraft(Navigator.aircraft)
+    readonly property string aircraftSnapshot: JSON.stringify(nativeProfile)
     readonly property var nativePath: Navigator.flightRoute.geoPath
     readonly property string routeIdentity: WindMath.routeKey(nativePath)
     readonly property string nativeWaypointKey: waypointToken()
-    readonly property string aircraftKey: OldPlanning.aircraftPreferenceKey(legacyProfile)
+    readonly property string aircraftKey: AircraftData.aircraftPreferenceKey(nativeProfile)
     readonly property var routeBriefingLocations: briefingLocations()
     readonly property bool hasDraft: !!Bridge.matchingDraft(draftSettings.draftJson,nativeWaypointKey,aircraftSnapshot)
     function airfieldForStage(stage){
@@ -80,7 +80,7 @@ Page {
     function runwayOptionsForStage(stage){
         const wp=airfieldForStage(stage)
         if(!wp||!wp.isValid)return []
-        return OldPlanning.runwayChoices(wp.tabularDescription,wp.mapRunwayOrientation).filter(r=>!!r.id)
+        return Bridge.runwayOptions(wp.tabularDescription)
     }
     function openRunwayReference(stage){
         if(stage!=="takeoff"&&stage!=="landing")return
@@ -122,7 +122,7 @@ Page {
         view.briefing.airfields="Lokale Kartendaten · Originalunterlagen prüfen"
         view.issues=view.issues.concat(profileSummary.issues)
         view.briefingLocations=routeBriefingLocations
-        view.aircraft=legacyProfile.name||view.aircraft
+        view.aircraft=nativeProfile.name||view.aircraft
         view.notice=notice
         view.hasSavedDraft=hasDraft
         return view
@@ -198,13 +198,12 @@ Page {
         }
         return out
     }
-    function oldDefaults(){
-        let remembered=OldPlanning.parseRemembered(previousSettings.rememberedJson)
-        if(!remembered)remembered=OldPlanning.blankRemembered()
-        if(!previousSettings.rememberedJson&&previousSettings.planJson)
-            remembered=OldPlanning.migrateRemembered(previousSettings.planJson,previousSettings.planAircraftSignature,aircraftKey)
-        const restored=OldPlanning.restorePlan(remembered,aircraftKey)
-        return OldPlanning.planningDefaults(legacyProfile,Object.assign({},restored.plan,initialPlan))
+    function localInputDefaults(){
+        // Read old local preferences as unconfirmed inputs only. No old
+        // planner module, computation, settings migration or file write.
+        return Bridge.initialLoadPreferences(nativeProfile,aircraftKey,
+            previousSettings.rememberedJson,previousSettings.planJson,
+            previousSettings.planAircraftSignature,initialPlan)
     }
     function invalidateConditions(){
         const t=JSON.parse(JSON.stringify(template))
@@ -317,7 +316,7 @@ Page {
         const wind=Bridge.nativeWind(routeIdentity,ForecastWindProvider.planningRouteKey,
             ForecastWindProvider.planningWindMode,Navigator.wind.directionFrom.toDEG(),Navigator.wind.speed.toKN(),
             routeChanged?null:template.wind)
-        let t=resetProfile?Bridge.blankTemplate(Profile.adapt(legacyProfile,{}),oldDefaults(),epoch,dep,dest):JSON.parse(JSON.stringify(template))
+        let t=resetProfile?Bridge.blankTemplate(Profile.adapt(nativeProfile,{}),localInputDefaults(),epoch,dep,dest):JSON.parse(JSON.stringify(template))
         // Preserve the fields required by the input dialog even in forecast mode.
         t.wind=Object.assign({},t.wind,wind)
         if(!t.wind.manual)t.wind.manual={fromDeg:null,speedKt:null,source:"Manuelle Eingabe"}
@@ -791,7 +790,12 @@ Page {
             Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:"Wegpunkt ans Routenende anhängen. Zwischenpunkte direkt auf der Karte im Bearbeitungsmodus ziehen."}
             DecoratedListView{
                 id:resultList;Layout.fillWidth:true;Layout.fillHeight:true;clip:true
-                model:NameFilterProxyModel{sourceModel:WaypointSearchModel{};filterRoleName:"searchKey";filterRoleIsSimplified:true;filter:searchInput.filter}
+                model: NameFilterProxyModel {
+                    sourceModel: WaypointSearchModel {}
+                    filterRoleName: "searchKey"
+                    filterRoleIsSimplified: true
+                    filter: searchInput.filter
+                }
                 delegate:WordWrappingItemDelegate{
                     required property waypoint waypoint
                     width:resultList.width;text:waypoint.twoLineTitle;icon.source:waypoint.icon

@@ -109,7 +109,7 @@ jobs:
         restore-keys: |
           gradle-deps-${{ env.QT_VERSION }}-
           gradle-deps-
-    - name: Compile Enroute
+    - name: Configure Enroute
       run: |
         export QT_HOST_PATH="$(readlink -f "$QT_ROOT_DIR/../gcc_64")"
         $QT_ROOT_DIR/bin/qt-cmake \
@@ -121,6 +121,25 @@ jobs:
           -DENROUTE_DIRECT_OPERA=ON \
           -DCMAKE_C_COMPILER_LAUNCHER="ccache" \
           -DCMAKE_CXX_COMPILER_LAUNCHER="ccache"
+    # Compile the actual generated Qt QML/JS cache targets first. Ninja -k 0
+    # collects all independent syntax errors in the new planner in one pass.
+    # No separate parser or guessed Qt command-line flags.
+    - name: Validate planning QML with Qt
+      shell: bash
+      run: |
+        set -euo pipefail
+        export QT_HOST_PATH="$(readlink -f "$QT_ROOT_DIR/../gcc_64")"
+        mapfile -t targets < <(ninja -C build-enroute -t targets all | awk -F ': ' '$1 ~ /^src\/\.rcc\/qmlcache\/enroute_qml_pages_(nbgtrial_.*|FlightPlanningPage_qml|FlightRouteEditor_qml|AircraftPage_qml|AircraftProfileData_js)\.cpp$/ {print $1}' | sort -u)
+        if [ "${#targets[@]}" -lt 5 ]; then
+          echo "Expected planning QML targets were not found in the generated build"
+          exit 1
+        fi
+        printf 'Validating %s\n' "${targets[@]}"
+        ninja -C build-enroute -k 0 "${targets[@]}"
+
+    - name: Compile Enroute
+      run: |
+        export QT_HOST_PATH="$(readlink -f "$QT_ROOT_DIR/../gcc_64")"
         cmake --build build-enroute
 
     - name: Verify isolated test APK

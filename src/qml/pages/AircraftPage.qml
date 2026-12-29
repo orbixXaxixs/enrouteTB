@@ -27,7 +27,7 @@ import QtQuick.Layouts
 import akaflieg_freiburg.enroute
 import "../dialogs"
 import "../items"
-import "FlightPlanning.js" as Planning
+import "AircraftProfileData.js" as Planning
 
 Page {
     id: aircraftPage

@@ -777,10 +777,7 @@ qt_add_qml_module(${PROJECT_NAME}
     qml/pages/nbgtrial/DemoProfile.qml
     qml/pages/nbgtrial/TrialInputDialog.qml
     qml/pages/nbgtrial/TrialRunwayDialog.qml
-    qml/pages/FlightPlanning.js
-    qml/pages/RunwayPerformance.js
-    qml/pages/AltitudePerformance.js
-    qml/pages/VerticalRoute.js
+    qml/pages/AircraftProfileData.js
     qml/pages/RouteProfile.js
     qml/pages/RouteProfileView.qml
     qml/pages/RouteConflicts.js
