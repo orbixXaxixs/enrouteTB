@@ -14,7 +14,7 @@ EMU="$SDK/emulator/emulator"
 
 test -c /dev/kvm
 sudo chmod 666 /dev/kvm
-"$SDKMANAGER" "platform-tools" "emulator" "system-images;android-36;google_apis;x86_64"
+"$SDKMANAGER" "platform-tools" "emulator" "platforms;android-36" "build-tools;36.0.0" "system-images;android-36;google_apis;x86_64"
 export PATH="$SDK/platform-tools:$SDK/emulator:$PATH"
 echo "$SDK/platform-tools" >> "$GITHUB_PATH"
 echo "$SDK/emulator" >> "$GITHUB_PATH"
@@ -68,7 +68,7 @@ grep -Fx "path=$AVD_PATH" "$ANDROID_AVD_HOME/$AVD_NAME.ini"
 
 # Keep the emulator alive for the next Actions step; use one known device.
 nohup "$EMU" -avd "$AVD_NAME" -port 5554 -no-window -no-audio -no-snapshot -wipe-data \
-  -gpu swiftshader -no-boot-anim -camera-back none -camera-front none -accel on \
+  -gpu swangle -feature -Vulkan -no-boot-anim -camera-back none -camera-front none -accel on \
   -memory 3072 -cores 2 > "$RESULTS/emulator-startup.log" 2>&1 </dev/null &
 EMU_PID=$!
 echo "$EMU_PID" > "$RESULTS/emulator.pid"
@@ -104,3 +104,62 @@ adb shell settings put global animator_duration_scale 0
 adb devices -l
 adb shell wm size
 echo "Android AVD booted successfully"
+
+# UIAutomator alone does not keep Android accessibility enabled while Qt starts.
+# Install an isolated, no-network test service BEFORE the application launches.
+# Its signing key is disposable and never included in the artifacts.
+helper=$(mktemp -d "$RUNNER_TEMP/nbg-a11y.XXXXXX")
+trap 'rm -rf "$helper"' EXIT
+tools="$SDK/build-tools/36.0.0"
+jar="$SDK/platforms/android-36/android.jar"
+mkdir -p "$helper/src/qa/nbg/accessibility" "$helper/res/xml" "$helper/classes" "$helper/dex"
+cat > "$helper/AndroidManifest.xml" <<'XML'
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="qa.nbg.accessibility">
+  <uses-sdk android:minSdkVersion="23" android:targetSdkVersion="36"/>
+  <application android:label="NBG CI accessibility probe" android:allowBackup="false">
+    <service android:name=".Probe" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
+      <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>
+      <meta-data android:name="android.accessibilityservice" android:resource="@xml/probe"/>
+    </service>
+  </application>
+</manifest>
+XML
+cat > "$helper/res/xml/probe.xml" <<'XML'
+<accessibility-service xmlns:android="http://schemas.android.com/apk/res/android"
+  android:accessibilityEventTypes="typeWindowStateChanged|typeWindowContentChanged"
+  android:accessibilityFeedbackType="feedbackGeneric"
+  android:canRetrieveWindowContent="true"
+  android:notificationTimeout="100"/>
+XML
+cat > "$helper/src/qa/nbg/accessibility/Probe.java" <<'JAVA'
+package qa.nbg.accessibility;
+public final class Probe extends android.accessibilityservice.AccessibilityService {
+  @Override public void onAccessibilityEvent(android.view.accessibility.AccessibilityEvent event) {}
+  @Override public void onInterrupt() {}
+  @Override protected void onServiceConnected() {
+    super.onServiceConnected();
+    android.util.Log.i("NBG-CI-A11Y", "Probe connected");
+  }
+}
+JAVA
+javac -source 8 -target 8 -classpath "$jar" -d "$helper/classes" "$helper/src/qa/nbg/accessibility/Probe.java"
+"$tools/d8" --min-api 23 --lib "$jar" --output "$helper/dex" "$helper/classes/qa/nbg/accessibility/Probe.class"
+"$tools/aapt" package -f -M "$helper/AndroidManifest.xml" -S "$helper/res" -I "$jar" -F "$helper/unsigned.apk"
+(cd "$helper/dex" && "$tools/aapt" add "$helper/unsigned.apk" classes.dex)
+"$tools/zipalign" -f 4 "$helper/unsigned.apk" "$helper/aligned.apk"
+keytool -genkeypair -keystore "$helper/key.jks" -storepass android -keypass android -alias ci -keyalg RSA -keysize 2048 -validity 2 -dname CN=NBG-CI >/dev/null 2>&1
+"$tools/apksigner" sign --ks "$helper/key.jks" --ks-pass pass:android --key-pass pass:android --out "$helper/probe.apk" "$helper/aligned.apk"
+adb install -r "$helper/probe.apk"
+adb shell settings put secure enabled_accessibility_services qa.nbg.accessibility/.Probe
+adb shell settings put secure accessibility_enabled 1
+connected=false
+for attempt in $(seq 1 30); do
+  if adb logcat -d -s NBG-CI-A11Y:I '*:S' | grep -q 'Probe connected'; then connected=true; break; fi
+  sleep 1
+done
+if [[ "$connected" != true ]]; then
+  adb shell dumpsys accessibility > "$RESULTS/accessibility-state.log"
+  echo "::error::CI accessibility service failed to connect"
+  exit 1
+fi
+echo "CI accessibility service connected"
