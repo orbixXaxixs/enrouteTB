@@ -63,3 +63,68 @@ function flightInput(session,template,route,routeIdentity,wind,weatherKey,now){
     return t
 }
 if(typeof module!=="undefined"&&module.exports)module.exports={blankTemplate,sessionForRoute,flightInput,nativeHeights,sameHeights,nativeWind}
+
+// Pure presentation-only analysis of installed map samples. A hit is never
+// an activation, legal clearance, continuous obstacle survey, or flight release.
+function lineHeightAt(sample,legs,phases){
+    if(phases&&phases.length){
+        const p=phases.find(x=>sample.distance>=x.startNM-1e-8&&sample.distance<=x.endNM+1e-8)
+        return p&&p.endNM>p.startNM?p.fromFtMSL+(p.toFtMSL-p.fromFtMSL)*Math.max(0,Math.min(1,(sample.distance-p.startNM)/(p.endNM-p.startNM))):null
+    }
+    const l=legs[sample.leg]
+    return l?n(l.altitudeFtMSL):null
+}
+function profileSummary(samples,legs,phases,pressure,bandFor){
+    const hits={},points=samples||[],unknownBands={},airspaces={}
+    let gaps=0,unknown=0
+    for(const s of points){
+        const level=lineHeightAt(s,legs,phases)
+        if(n(s.terrain)===null)gaps++
+        else if(n(level)!==null&&level<=s.terrain){
+            let id="terrain-"+s.leg
+            if(!hits[id])hits[id]={id:id,category:"Gelände",severity:"attention",leg:s.leg,
+                text:"Geplante Linie an/unter Gelände-Stichprobe",detail:"Höhe und Route prüfen. Keine durchgehende Geländefreiheitsprüfung."}
+        }
+        if(!s.known)unknown++
+        for(const a of s.spaces||[]){
+            const id=JSON.stringify([a.name,a.category,a.lower,a.upper]), b=bandFor(a,n(s.terrain)===null?NaN:s.terrain,pressure)
+            airspaces[id]=true
+            if(!b){unknownBands[id]=true;continue}
+            // Informational FIR/FIS and class G are not useful conflict items.
+            if(/^(FIR|FIS|G|E)$/i.test(String(a.category)))continue
+            if(n(level)!==null&&level>=b.lo&&level<=b.hi){
+                const k="air-"+s.leg+"-"+id
+                if(!hits[k])hits[k]={id:k,category:"Luftraum",severity:"attention",leg:s.leg,
+                    text:String(a.name||a.category)+" · "+(phases&&phases.length?"Fluglinie":"Sollhöhe")+" in Stichprobe",
+                    detail:String(a.lower)+" – "+String(a.upper)+" · Aktivierung, Abstände und Freigabe ungeprüft."}
+            }
+        }
+    }
+    return {count:points.length,gaps:gaps,unknown:unknown,unknownBands:Object.keys(unknownBands).length,
+        airspaces:Object.keys(airspaces).length,issues:Object.values(hits)}
+}
+// Validated draft persistence is local only. Never restore reviewed conditions,
+// prior operational calculations or revision-bound runway references.
+function savedDraft(routeKey,aircraftKey,session,template,qnh){
+    const t=copy(template)
+    t.profile.phaseConditionsReviewed=false
+    t.runways={takeoff:{},landing:{},alternate:{}}
+    return {version:1,routeKey:routeKey,aircraftKey:aircraftKey,
+        heights:{commonFt:session.altitudeFt,legAltitudes:copy(session.legAltitudes)},template:t,qnh:n(qnh)}
+}
+function matchingDraft(text,routeKey,aircraftKey){
+    try{
+        if(typeof text!=="string"||text.length>262144||!routeKey||!aircraftKey)return null
+        const d=JSON.parse(text)
+        if(d.version!==1||d.routeKey!==routeKey||d.aircraftKey!==aircraftKey||!d.template||!d.template.plan||!d.template.profile||
+            !d.template.route||!d.template.wind||!d.template.wind.manual||!d.heights||!Array.isArray(d.template.profile.cruiseProfiles)||
+            !Array.isArray(d.template.profile.tanks)||!d.template.profile.weight||!d.template.plan.loadsKg||!d.template.plan.fuelUsableL||
+            !d.template.plan.fuel||!Array.isArray(d.template.plan.burnOrder)||!d.template.profile.climb||!d.template.profile.descent||
+            !d.heights.legAltitudes)return null
+        // Explicitly remove any remembered confirmations even if older draft was edited.
+        d.template.profile.phaseConditionsReviewed=false
+        d.template.runways={takeoff:{},landing:{},alternate:{}}
+        return d
+    }catch(e){return null}
+}
+if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{lineHeightAt,profileSummary,savedDraft,matchingDraft})

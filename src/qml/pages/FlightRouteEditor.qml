@@ -37,6 +37,8 @@ import "../items/WindForecastMath.js" as WindMath
 Page {
     id: flightRoutePage
     property bool initialWindTab: false
+    // When opened by the sole NBG planner, return instead of stacking a second plan.
+    property bool planningAccessory: false
 
     title: qsTr("Route and Wind")
 
@@ -105,10 +107,11 @@ Page {
                 Component.onCompleted: if (!Global.isAndroid) headerMenuX.removeMenu(saveMenu)
 
                 MenuItem {
-                    text: qsTr("Flugplanung")
+                    text: flightRoutePage.planningAccessory ? qsTr("Zurück zur Flugplanung") : qsTr("Flugplanung")
                     onTriggered: {
                         PlatformAdaptor.vibrateBrief()
-                        Global.stackView.push("FlightPlanningPage.qml")
+                        if (flightRoutePage.planningAccessory) Global.stackView.pop()
+                        else Global.stackView.push("FlightPlanningPage.qml")
                     }
                 }
 
@@ -1461,4 +1464,5 @@ Page {
         }
     }
 } // Page
+
 

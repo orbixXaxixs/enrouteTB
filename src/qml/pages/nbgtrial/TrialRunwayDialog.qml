@@ -8,6 +8,7 @@ Dialog {
     required property var calculation
     property string stage: "takeoff"
     property bool synthetic: true
+    property var runwayOptions: []
     property var draft: ({})
     property var errors: []
     signal applyReference(string stage,var draft)
@@ -42,6 +43,12 @@ Dialog {
                 text:"Nur bereits mit Flughandbuch für diese Masse, Piste, Wetter und Oberfläche korrigierte Werte eingeben. Keine automatische Handbuchinterpolation."}
             Button{visible:root.synthetic;Layout.fillWidth:true;Layout.minimumWidth:0;text:"Synthetische Beispielwerte laden (nicht bestätigt)"
                 onClicked:{root.draft=Reference.syntheticDraft(root.stage,root.input.context.planKey,Reference.stageMass(root.calculation,root.stage));root.errors=[]}}
+            Label{visible:root.runwayOptions.length>0;Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:"Pisten aus installierter Karte · keine erklärten Distanzen automatisch übernehmen"}
+            ComboBox{
+                visible:root.runwayOptions.length>0;Layout.fillWidth:true;Layout.minimumWidth:0
+                model:root.runwayOptions;textRole:"id";currentIndex:model.findIndex(r=>r.id===root.draft.runwayId)
+                onActivated:root.edit("runwayId",model[index].id)
+            }
             Repeater{
                 model:[["Piste / Richtung","runwayId"],["Handbuchquelle / Ausgabe","source"],
                     ["Bedingungen (Höhe, Temperatur, Wind, Oberfläche, Neigung usw.)","conditions"],

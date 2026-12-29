@@ -5,6 +5,7 @@ import "PlanningState.js" as State
 ScrollView {
     id:root
     required property var snapshot
+    signal intent(var action)
     clip:true;contentWidth:availableWidth
     Theme{id:theme}
     function utc(t){return State.finite(t)?new Date(t*1000).toISOString().slice(11,16):"—"}
@@ -12,8 +13,37 @@ ScrollView {
         width:root.availableWidth;spacing:6
         Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:"Navigationslog · wahre Kurse";font.bold:true;font.pixelSize:18;color:theme.ink}
         Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:"TH = wahrer Steuerkurs (Reise-/Einzelphase). ETA in UTC. Testrechnung.";color:theme.amber;font.pixelSize:12}
+        RowLayout{
+            visible:root.width>=900;Layout.fillWidth:true;Layout.minimumWidth:0;spacing:4
+            Repeater{
+                model:["Abschnitt","NM","ft MSL","Wind","TC °T","TH °T","GS kt","min","ETA UTC","Rest l"]
+                delegate:Label{
+                    required property int index;required property string modelData
+                    Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:index===0?2.3:1
+                    text:modelData;color:theme.action;font.bold:true;elide:Text.ElideRight;font.pixelSize:12
+                }
+            }
+        }
+        Repeater{
+            model:root.width>=900?root.snapshot.log:[]
+            delegate:Rectangle{
+                id:tableRow
+                required property int index;required property var modelData
+                Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:34;color:index%2===0?theme.surface:theme.soft;radius:4
+                RowLayout{
+                    anchors.fill:parent;anchors.margins:4;spacing:4
+                    Repeater{
+                        model:[tableRow.modelData.name,State.fmt(tableRow.modelData.nm,1,""),State.fmt(tableRow.modelData.altitudeFt,0,""),
+                            tableRow.modelData.wind?State.fmt(tableRow.modelData.wind.fromDeg,0,"°")+"/"+State.fmt(tableRow.modelData.wind.speedKt,0,"kt"):"—",
+                            State.fmt(tableRow.modelData.track,0,""),State.fmt(tableRow.modelData.heading,0,""),State.fmt(tableRow.modelData.gs,0,""),
+                            State.fmt(tableRow.modelData.min,0,""),root.utc(tableRow.modelData.etaUtcSec),State.fmt(tableRow.modelData.fuelRemainingL,1,"")]
+                        delegate:Label{required property int index;required property string modelData;Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:index===0?2.3:1;text:modelData;elide:Text.ElideRight;font.pixelSize:12;color:theme.ink}
+                    }
+                }
+            }
+        }
         Repeater {
-            model:root.snapshot.log
+            model:root.width<900?root.snapshot.log:[]
             delegate:Rectangle {
                 id:row
                 required property int index
@@ -50,6 +80,7 @@ ScrollView {
                 }
             }
         }
+        Button{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Planungsentwurf / PDF";onClicked:root.intent({type:"pdf.save"})}
         Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;visible:root.snapshot.log.length===0;text:"Kein aktuelles Navigationslog. Eingaben oder Route prüfen.";color:theme.amber}
     }
 }

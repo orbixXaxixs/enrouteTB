@@ -13,7 +13,7 @@ ScrollView {
         width:root.availableWidth
         columns:root.compact?1:3;columnSpacing:8;rowSpacing:8
         Rectangle{
-            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;Layout.preferredHeight:fuel.implicitHeight+24
+            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignTop;Layout.preferredWidth:1;Layout.preferredHeight:fuel.implicitHeight+24
             color:theme.surface;border.color:theme.border;radius:8
             ColumnLayout{
                 id:fuel;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:12;spacing:10
@@ -55,7 +55,7 @@ ScrollView {
             }
         }
         Rectangle{
-            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;Layout.preferredHeight:mass.implicitHeight+24
+            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignTop;Layout.preferredWidth:1;Layout.preferredHeight:mass.implicitHeight+24
             color:theme.surface;border.color:theme.border;radius:8
             ColumnLayout{
                 id:mass;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:12;spacing:10
@@ -81,7 +81,10 @@ ScrollView {
                         function x(mm){return left+(right-left)*(mm-x0)/(x1-x0)}
                         function y(kg){return bottom-(bottom-10)*(kg-y0)/(y1-y0)}
                         c.font="10px sans-serif";c.textAlign="right"
+                        if(!bounds.length){c.textAlign="center";c.fillStyle=theme.muted;c.fillText("Keine aktuelle Berechnung",width/2,height/2);return}
                         for(let i=0;i<5;i++){let kg=y0+(y1-y0)*i/4;c.strokeStyle="#dce6e6";c.beginPath();c.moveTo(left,y(kg));c.lineTo(right,y(kg));c.stroke();c.fillStyle="#637878";c.fillText(String(Math.round(kg)),left-3,y(kg)+3)}
+                        c.textAlign="center";c.fillStyle="#637878"
+                        for(let i=0;i<4;i++){let mm=x0+(x1-x0)*i/3;c.fillText(String(Math.round(mm)),x(mm),height-4)}
                         if(m.shape.length>2){c.beginPath();m.shape.forEach(function(p,i){if(i===0)c.moveTo(x(p[0]),y(p[1]));else c.lineTo(x(p[0]),y(p[1]))});c.closePath();c.fillStyle="#d4eae6";c.fill();c.strokeStyle=theme.action;c.stroke()}
                         pts.forEach(function(p){if(State.finite(p[0])&&State.finite(p[1])){c.fillStyle=theme.action;c.beginPath();c.arc(x(p[0]),y(p[1]),4,0,Math.PI*2);c.fill();c.textAlign="left";c.fillText(p[2],x(p[0])+6,y(p[1])-3)}})
                         if(!State.finite(m.takeoffKg)){c.textAlign="center";c.fillStyle=theme.muted;c.fillText("Keine aktuelle Berechnung",width/2,height/2)}
@@ -89,13 +92,14 @@ ScrollView {
                 }
                 RowLayout{Layout.fillWidth:true;Layout.minimumWidth:0;Label{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Landemasse";color:theme.muted}
                     Label{text:State.fmt(root.snapshot.mass.landingKg,0,"kg");font.bold:true}}
+                Button{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Masse / Beladung bearbeiten";onClicked:root.intent({type:"input.open"})}
                 Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.amber;text:(root.snapshot.isSynthetic?"Synthetische Profilgrenzen. ":"Eingegebene Profilgrenzen. ")+"Kein Handbuchnachweis. "+(root.snapshot.mass.status||"")}
                 Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.amber;text:(root.snapshot.mass.issues||[]).join("\n")}
             }
         }
         Rectangle{
             id:runwayCard
-            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;Layout.preferredHeight:runway.implicitHeight+24
+            Layout.fillWidth:true;Layout.minimumWidth:0;Layout.alignment:Qt.AlignTop;Layout.preferredWidth:1;Layout.preferredHeight:runway.implicitHeight+24
             color:theme.surface;border.color:theme.border;radius:8
             readonly property var result:root.snapshot.runway[root.snapshot.runway.stage]
             ColumnLayout{
@@ -138,6 +142,11 @@ ScrollView {
                 Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.muted;visible:!!runwayCard.result.conditions;text:runwayCard.result.conditions||""}
                 Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.muted;visible:!!runwayCard.result.distanceBasis;text:runwayCard.result.distanceBasis||""}
             }
+        }
+        RowLayout{
+            Layout.columnSpan:root.compact?1:3;Layout.fillWidth:true;Layout.minimumWidth:0
+            Button{Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;text:"Entwurf speichern";onClicked:root.intent({type:"draft.save"})}
+            Button{Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredWidth:1;text:"Planungsentwurf / PDF";onClicked:root.intent({type:"pdf.save"})}
         }
     }
 }
