@@ -49,6 +49,29 @@ Page {
     signal focusLegRequested(int index)
     property real profileQnh: NaN
     property var profileSamples: []
+    property bool cloudsEnabled: false
+    property var frozenCloudStations: []
+    property real cloudSnapshotEpoch: 0
+    property real cloudClock: Date.now()/1000
+    Timer{interval:60000;repeat:true;running:page.visible&&page.cloudsEnabled;onTriggered:page.cloudClock=Date.now()/1000}
+    function refreshClouds(){
+        cloudSnapshotEpoch=Date.now()/1000;cloudClock=cloudSnapshotEpoch
+        frozenCloudStations=Bridge.cloudStations(Array.from(WeatherDataProvider.planningCloudStations()),cloudSnapshotEpoch)
+    }
+    readonly property var cloudProfile: {
+        if(!cloudsEnabled||!nativeRows.length)return []
+        const stations=frozenCloudStations.filter(s=>cloudClock<s.expires&&cloudClock-s.epoch<=5400)
+        return RP.positions(nativeRows,250).map(p=>{
+            const l=nativeRows[p.index],c=l.a.atDistanceAndAzimuth(l.a.distanceTo(l.b)*p.fraction,l.a.azimuthTo(l.b))
+            return Object.assign({distance:p.distance},Bridge.cloudAt(c.isValid?{lat:c.latitude,lon:c.longitude}:null,stations))
+        })
+    }
+    readonly property string cloudStatus: {
+        const used=Array.from(new Set(cloudProfile.reduce((a,p)=>a.concat(p.sources),[])))
+        const missing=cloudProfile.filter(p=>p.status==="unknown"||p.incomplete).length
+        return !cloudsEnabled?"Wolken aus":!cloudProfile.length?"Keine Route":!used.length?"Keine aktuellen METARs im 30-NM-Umkreis":
+            "METAR, keine Prognose · "+used.join(", ")+" · "+missing+" Stichproben offen"
+    }
     property var sampleQueue: []
     property int sampleCursor: 0
     property string sampledRoute: ""
@@ -137,6 +160,7 @@ Page {
     }
     function refreshMetars(index){
         frozenMetars=Bridge.mergeMetars(frozenMetars,briefingLocations(),index)
+        if(cloudsEnabled)refreshClouds()
         rememberActive()
         if(runwayDialog.visible&&runwayDialog.fieldKey===runwayFieldKey("takeoff")){
             runwayDialog.updateWeather(departureWeather)
@@ -411,8 +435,33 @@ Page {
     }
     function savePdf(){
         if(viewSnapshot.presentationError){notice="PDF nicht verfügbar: Planungsberechnung fehlgeschlagen.";return}
-        const t=Trial.reportText(viewSnapshot,new Date().toISOString())
-        const bytes=pdfReport.render(t)
+        const snapshot=viewSnapshot,input=calculationInput
+        const extras={departure:input.plan.departureUtcSec,coords:[],samples:sampledRoute===nativeWaypointKey?profileSamples.map(s=>({distance:s.distance,terrain:s.terrain})):[],
+            loads:[],tanks:[],notams:[],clouds:[]}
+        const wp=Array.from(Navigator.flightRoute.waypoints),seen={}
+        for(const w of wp){
+            extras.coords.push([w.coordinate.latitude,w.coordinate.longitude])
+            try{
+                const list=NOTAMProvider.notams(w)
+                if(list.isValid)for(const n of Array.from(list.notams)){
+                    if(!n.isValid||seen[n.identifier])continue
+                    seen[n.identifier]=true
+                    extras.notams.push({place:w.shortName,id:n.identifier,text:n.text,
+                        start:Qt.formatDateTime(n.effectiveStart,"yyyy-MM-dd HH:mm t"),end:Qt.formatDateTime(n.effectiveEnd,"yyyy-MM-dd HH:mm t")})
+                }
+            }catch(err){}
+        }
+        for(const st of input.profile.weight.stations||[])extras.loads.push([st.label||st.name||st.id,State.fmt(input.plan.loadsKg[st.id],1,"")])
+        extras.loads.unshift(["Leermasse",State.fmt(input.profile.weight.emptyKg,1,"")])
+        for(const tank of input.profile.tanks||[])extras.tanks.push([tank.label||tank.name||tank.id,State.fmt(input.plan.fuelUsableL[tank.id],1,"")])
+        if(cloudsEnabled){
+            const used=new Set(cloudProfile.reduce((a,p)=>a.concat(p.sources),[]))
+            extras.clouds=frozenCloudStations.filter(c=>used.has(c.station)&&Date.now()/1000<c.expires&&Date.now()/1000-c.epoch<=5400)
+        }
+        const plots=Trial.reportPlots(snapshot,extras)
+        extras.plotKeys=Object.keys(plots)
+        const t=Trial.reportHtml(snapshot,new Date().toISOString(),extras)
+        const bytes=pdfReport.renderHtml(t,JSON.stringify(plots))
         if(bytes.byteLength===0||bytes.length===0){notice="PDF konnte nicht erzeugt werden.";return}
         FileExchange.saveContent(bytes,"application/pdf","pdf","Enroute-NBG-Testplanung")
     }
@@ -617,6 +666,8 @@ Page {
         if(action.type==="aircraft.select"){Global.stackView.push(Qt.resolvedUrl("../AircraftLibrary.qml"));return}
         if(action.type==="departure.open"){departureDialog.init();return}
         if(action.type==="profile.qnh"){qnhDialog.open();return}
+        if(action.type==="profile.clouds"){cloudsEnabled=!cloudsEnabled;if(cloudsEnabled)refreshClouds();return}
+        if(action.type==="profile.cloudRefresh"){refreshClouds();return}
         if(action.type==="altitude.compare"){heightCompare.open();return}
         if(action.type==="route.search"){searchDialog.open();return}
         if(action.type==="route.undo"){undoRoute();return}
@@ -972,7 +1023,7 @@ Page {
             }
         }
         profileComponent: Component {
-            DemoProfile{snapshot:page.viewSnapshot;fullScreen:page.profileFull;samples:page.sampledRoute===page.nativeWaypointKey?page.profileSamples:[];qnh:page.effectiveProfileQnh;loaded:page.profileLoaded&&page.sampledRoute===page.nativeWaypointKey;sampleStatus:page.profileStatus;onIntent:action=>page.dispatch(action)}
+            DemoProfile{snapshot:page.viewSnapshot;fullScreen:page.profileFull;cloudsEnabled:page.cloudsEnabled;cloudProfile:page.cloudProfile;cloudStatus:page.cloudStatus;samples:page.sampledRoute===page.nativeWaypointKey?page.profileSamples:[];qnh:page.effectiveProfileQnh;loaded:page.profileLoaded&&page.sampledRoute===page.nativeWaypointKey;sampleStatus:page.profileStatus;onIntent:action=>page.dispatch(action)}
         }
         onIntent:action=>page.dispatch(action)
     }

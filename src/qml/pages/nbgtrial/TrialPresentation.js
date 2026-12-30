@@ -48,14 +48,14 @@ function project(s,r,input){
         availableL:f.availableL,requiredL:f.requiredL,tripL:sum([f.taxiL,f.tripL,f.landingAllowanceL]),
         reserveL:sum([f.contingencyL,f.alternateL,f.holdingL,f.finalReserveL]),marginL:f.marginL,
         cruiseEstimateL:f.cruiseEstimateL,allowanceEstimate:f.allowanceEstimate||null,reserveBasis:f.reserveBasis||"",
-        afterLandingL:f.afterLandingL,phaseBreakdown:route.phaseBreakdown||null,
+        arrivalL:f.arrivalL,afterLandingL:f.afterLandingL,phaseBreakdown:route.phaseBreakdown||null,
         details:[{label:"Rollen/Start",value:f.taxiL},...(route.phaseBreakdown?
             [{label:"Abflugpauschale",value:route.phaseBreakdown.departureL},{label:"Reiseflug",value:route.phaseBreakdown.cruiseL},{label:"Anflugpauschale",value:route.phaseBreakdown.arrivalL}]:
             (route.phases.length?["Steigen","Reise","Sinken"].map(name=>({label:name==="Reise"?"Reiseflug":name,value:sum(route.phases.filter(p=>p.name===name).map(p=>p.fuelL))})):
                 [{label:"Flugphasen",value:f.tripL}])),
             {label:"Landepauschale (zusätzlich)",value:f.landingAllowanceL},
             {label:"Zuschlag",value:f.contingencyL},{label:"Ausweich",value:f.alternateL},{label:"Holding",value:f.holdingL},{label:"Endreserve",value:f.finalReserveL}]}
-    x.mass={takeoffKg:m.takeoff?m.takeoff.massKg:null,landingKg:m.arrival?m.arrival.massKg:null,afterLandingKg:m.afterLanding?m.afterLanding.massKg:null,
+    x.mass={rampKg:m.ramp?m.ramp.massKg:null,rampCgMm:m.ramp&&number(m.ramp.cgM)!==null?m.ramp.cgM*1000:null,takeoffKg:m.takeoff?m.takeoff.massKg:null,landingKg:m.arrival?m.arrival.massKg:null,afterLandingKg:m.afterLanding?m.afterLanding.massKg:null,
         cgMm:m.takeoff&&m.takeoff.cgM!==null?m.takeoff.cgM*1000:null,
         landingCgMm:m.arrival&&m.arrival.cgM!==null?m.arrival.cgM*1000:null,afterLandingCgMm:m.afterLanding&&m.afterLanding.cgM!==null?m.afterLanding.cgM*1000:null,
         shape:m.envelope.map(p=>[p.forwardM*1000,p.massKg]).concat(m.envelope.slice().reverse().map(p=>[p.aftM*1000,p.massKg])),
@@ -67,7 +67,8 @@ function project(s,r,input){
             reasons:a.issues.map(i=>i.text),comparisonStatus:a.comparisonStatus,estimateOnly:a.estimateOnly===true,source:a.source,runwayId:a.runwayId||"",conditions:a.conditions||"",distanceBasis:a.distanceBasis||"",referenceMassKg:a.referenceMassKg,safetyPct:a.safetyPct,piste:a.piste||null,windExperiment:a.windExperiment||null}
     }
     x.log=r.navlog.map(l=>({name:l.name,nm:l.nm,track:l.track,heading:l.heading,gs:l.gs,min:l.min,etaUtcSec:l.etaUtcSec,
-        fuelL:number(l.fuelL),fuelRemainingL:number(l.fuelRemainingL),headingKind:l.headingKind}))
+        fuelL:number(l.fuelL),fuelRemainingL:number(l.fuelRemainingL),headingKind:l.headingKind,
+        cruiseTas:l.cruisePerf&&l.cruisePerf.speed?(l.cruisePerf.speed.basis==="TAS"?number(l.cruisePerf.speed.kt):l.cruisePerf.speed.basis==="IAS"&&l.air&&l.air.valid&&l.air.densityRatio>0?number(l.cruisePerf.speed.kt/Math.sqrt(l.air.densityRatio)):null):null}))
     x.log=x.log.map((l,i)=>Object.assign(l,{altitudeFt:route.legs[i]?route.legs[i].plannedAltitudeFtMSL:null,
         oat:input.route.performanceOatByLeg&&route.legs[i]?input.route.performanceOatByLeg[route.legs[i].id]:null,
         wind:route.legs[i]?route.legs[i].wind:null}))
@@ -196,3 +197,93 @@ function reportText(v,timestamp){
     return t
 }
 if(typeof module!=="undefined"&&module.exports)module.exports={flightInput,project,applyInput,demoRunway,valueAt,reportText}
+
+// Structured export from the same immutable view as the on-screen calculations.
+function reportHtml(v,timestamp,extras){
+    extras=extras||{}
+    const esc=x=>String(x===null||x===undefined?"—":x).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/\n/g,"<br/>")
+    const fmt=(n,d=0,u="")=>number(n)!==null?n.toFixed(d).replace(".",",")+(u?" "+u:""):"—"
+    const utc=n=>number(n)!==null?new Date(n*1000).toISOString().slice(0,16).replace("T"," ")+"Z":"—"
+    const h=(title)=>'<h2 style="color:#214c51;font-size:13pt;margin-top:14px;margin-bottom:5px">'+esc(title)+'</h2>'
+    const para=t=>"<p>"+esc(t)+"</p>"
+    function table(headers,rows){
+        return '<table width="100%" border="0" cellspacing="0" cellpadding="4"><thead><tr style="background-color:#214c51;color:white">'+headers.map(a=>"<th>"+esc(a)+"</th>").join("")+'</tr></thead><tbody>'+
+            rows.map((row,i)=>'<tr style="background-color:'+(i%2?"#edf3f3":"#f8fafb")+'">'+row.map(a=>"<td>"+esc(a)+"</td>").join("")+"</tr>").join("")+"</tbody></table>"
+    }
+    const plot=(key)=>extras.plotKeys&&extras.plotKeys.includes(key)?'<p align="center"><img src="enroute:/'+key+'" width="650" /></p>':""
+    const route=v.waypoints.map(w=>w.name).join(" → ")
+    let out='<html><body style="font-family:sans-serif;font-size:9pt;color:#23393c"><h1 style="font-size:22pt;color:#214c51;margin-bottom:2px">Enroute NBG | Flugvorbereitung</h1>'+
+        para("Planungsentwurf · keine Flugfreigabe · erstellt "+timestamp)+
+        '<h2 style="font-size:16pt">'+esc(route||"Keine Route")+'</h2>'+para(v.aircraft)+
+        table(["Abflug Ortszeit","Abflug UTC","Ankunft UTC (Schätzung)"],[[v.departureLocal||"—",utc(extras.departure),utc(v.log.length?v.log[v.log.length-1].etaUtcSec:null)]])+
+        table(["Strecke","Flugzeit","Kraftstoffbedarf","Vorrat"],[[fmt(v.summary.distanceNM,1,"NM"),fmt(v.summary.minutes,1,"min"),fmt(v.fuel.requiredL,1,"l"),fmt(v.fuel.availableL,1,"l")]])+
+        para(v.phaseModelLabel+" · "+v.windSummary)+h("Route und Höhenprofil")+plot("route")+plot("profile")+
+        para("Schematische Routenübersicht, keine Navigationskarte. Höhenprofil nur aus verfügbaren Geländestichproben und geplanten Phasen; keine Freigabe.")+
+        h("1 · Navigationslog – wahre Kurse")+
+        table(["Abschnitt","NM","ft MSL","TC °T","TH °T¹","GS kt²","min","ETA UTC"],v.log.map(l=>[l.name,fmt(l.nm,1),fmt(l.altitudeFt),fmt(l.track),fmt(l.heading),fmt(l.gs),fmt(l.min,1),utc(l.etaUtcSec)]))+
+        para("¹ TH: Reiseflugsteuerkurs bzw. einzelner Phasensteuerkurs; bei mehreren Phasen ohne Reiseflug nicht angegeben. ² GS: Abschnittsmittel. Keine magnetischen Kurse berechnet.")+
+        table(["Abschnitt","Wind °T / kt","OAT °C","Reise-TAS kt","Verbrauch l","Rest am WP l"],v.log.map(l=>[l.name,l.wind?fmt(l.wind.fromDeg)+"/"+fmt(l.wind.speedKt,1):"—",l.oat?fmt(l.oat.c,1)+" ("+l.oat.source+")":"—",fmt(l.cruiseTas,1),fmt(l.fuelL,1),fmt(l.fuelRemainingL,1)]))+
+        para("Rest am letzten Wegpunkt vor zusätzlicher Landepauschale; nicht die Mindestreserve.")+
+        h("2 · Kraftstoffplanung")+table(["Position","Liter"],v.fuel.details.map(x=>[x.label,fmt(x.value,1)]))+
+        table(["Vorrat","Gesamtbedarf inkl. Reserven","Überschuss über Bedarf"],[[fmt(v.fuel.availableL,1,"l"),fmt(v.fuel.requiredL,1,"l"),fmt(v.fuel.marginL,1,"l")]])+
+        table(["Rest vor Landepauschale","Rest nach Landepauschale"],[[fmt(v.fuel.arrivalL,1,"l"),fmt(v.fuel.afterLandingL,1,"l")]])+
+        para([v.fuel.note,v.fuel.reserveBasis].filter(Boolean).join(" · "))+
+        h("3 · Masse und Schwerpunkt")+
+        table(["Flugzustand","Masse kg","Schwerpunkt mm"],[["Vor Rollen",fmt(v.mass.rampKg,1),fmt(v.mass.rampCgMm)],["Start",fmt(v.mass.takeoffKg,1),fmt(v.mass.cgMm)],["Am Ziel vor Landepauschale",fmt(v.mass.landingKg,1),fmt(v.mass.landingCgMm)],["Nach Landepauschale",fmt(v.mass.afterLandingKg,1),fmt(v.mass.afterLandingCgMm)]])+
+        table(["Beladung","kg"],extras.loads||[])+table(["Ausfliegbarer Kraftstoff","l"],extras.tanks||[])+plot("cg")+
+        para("Schwerpunktstatus: "+v.mass.status+" · "+(v.mass.issues||[]).join(" · "))+
+        h("4 · Startleistung und Piste")
+    for(const k of (v.takeoffReviewOnly?["takeoff"]:["takeoff","landing","alternate"])){
+        const q=v.runway[k],p=q.piste||{}
+        out+=para(q.name+" · RWY "+(q.runwayId||p.id||"—")+" · "+(q.source||"Quelle offen"))+
+            table(["Strecke","Benötigt m","Verfügbar m"],[["Rollstrecke / TORA",fmt(q.needRollM),fmt(q.availableRollM)],["Über Hindernis / TODA",fmt(q.needTotalM),fmt(q.availableTotalM)]])+
+            table(["Pistenlänge m","Breite m","Referenzmasse kg","Sicherheitszuschlag %"],[[fmt(p.lengthM),fmt(p.widthM),fmt(q.referenceMassKg,1),fmt(q.safetyPct,1)]])+
+            para([q.conditions,q.distanceBasis,...(q.reasons||[])].filter(Boolean).join(" · "))
+    }
+    if(v.takeoffReviewOnly)out+=para("Landestreckenberechnung noch nicht implementiert.")
+    out+=h("5 · Wetterbriefing")+para("METARs sind Beobachtungen. Keine Vorhersage für Abflug oder Strecke; aktuelle Originale, TAF und Flugwetter gesondert prüfen.")+
+        para("Wind: "+v.windSummary+" · "+(v.profileQnhSource||"QNH fehlt")+" · "+(v.oatSource||"OAT fehlt"))
+    for(const w of v.briefingLocations||[]){
+        out+=para(w.role+" · "+w.name+" | "+(w.station||"Keine Station")+" · "+(w.time||"Zeit unbekannt")+(w.exact?" (Platzstation)":number(w.distance)!==null?" ("+fmt(w.distance/1852,1,"NM")+")":""))+
+            para(w.metar||"Keine Meldung verfügbar")+
+            table(["Wetterelement","Beobachtung"],(w.decoded||[]).map(d=>[d.label,d.value]))
+    }
+    if(extras.clouds&&extras.clouds.length){
+        out+=para("Für das Wolkenoverlay genutzte Stationen (keine Wolkenobergrenzen):")
+        for(const c of extras.clouds)out+=para(c.station+" · "+utc(c.epoch)+" · "+c.raw)
+    }
+    out+=h("6 · NOTAM und Luftraumbriefing")+para((v.briefing.notam||"Stand unbekannt")+" · lokale Fundstellen an Wegpunkten, kein vollständiges Streckenbriefing")
+    for(const n of extras.notams||[])out+=para(n.place+" · "+n.id+" · "+n.start+" – "+n.end)+para(n.text)
+    if(!(extras.notams||[]).length)out+=para("Keine lokalen Fundstellen exportiert. Daraus folgt keine NOTAM-Freiheit.")
+    out+=para(v.briefing.terrain||"Gelände/Luftraum nicht geprüft")+
+        h("7 · Offene Prüfungen")+table(["Hinweis","Details"],(v.rawIssues||v.issues||[]).map(i=>[i.text,i.detail]))+
+        para("Nicht für die operative Flugfreigabe validiert. Handbuch, aktuelle Luftfahrtkarten, Original-NOTAMs und Flugwetter separat prüfen.")+"</body></html>"
+    return out
+}
+function reportPlots(v,extras){
+    const out={},finite=n=>number(n)!==null
+    function add(key,series,xlabel,ylabel){
+        series=series.filter(s=>s.points.length>0&&s.points.every(p=>p.length===2&&p.every(finite)))
+        if(series.length)out[key]={series:series,xlabel:xlabel,ylabel:ylabel}
+    }
+    const coords=extras.coords||[]
+    if(coords.length>=2&&coords.every(p=>p.every(finite))){
+        const ref=coords[0],lat=ref[0]*Math.PI/180
+        add("route",[{points:coords.map(c=>[((c[1]-ref[1]+540)%360-180)*60*Math.cos(lat),(c[0]-ref[0])*60]),color:"#b12c96",markers:true}],"Ost / NM (schematisch)","Nord / NM")
+    }
+    const samples=extras.samples||[],terrain=[]
+    let segment=[]
+    for(const s of samples){
+        if(finite(s.terrain)&&finite(s.distance))segment.push([s.distance,s.terrain])
+        else if(segment.length){terrain.push({points:segment,color:"#829958"});segment=[]}
+    }
+    if(segment.length)terrain.push({points:segment,color:"#829958"})
+    const phases=v.phaseTrajectory||[],height=[]
+    if(phases.length)for(const p of phases)height.push({points:[[p.startNM,p.fromFtMSL],[p.endNM,p.toFtMSL]],color:"#b12c96",dashed:v.phaseTrajectoryKind!=="calculated"})
+    else{let d=0;for(const l of v.log){if(finite(l.nm)&&finite(l.altitudeFt))height.push({points:[[d,l.altitudeFt],[d+l.nm,l.altitudeFt]],color:"#b12c96",dashed:true});d+=l.nm||0}}
+    add("profile",terrain.concat(height),"Strecke NM","Höhe ft MSL")
+    const shape=v.mass.shape||[],trajectory=v.mass.trajectory||[]
+    if(shape.length>=3)add("cg",[{points:shape.concat([shape[0]]),color:"#398779"},{points:trajectory,color:"#b12c96",markers:true}],"Schwerpunkt mm","Masse kg")
+    return out
+}
+if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{reportHtml,reportPlots})

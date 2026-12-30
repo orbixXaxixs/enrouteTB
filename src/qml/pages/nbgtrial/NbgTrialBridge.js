@@ -528,3 +528,48 @@ if(typeof module!=="undefined"&&module.exports)module.exports.legTemperatures=le
  if(typeof module!=="undefined"&&module.exports)module.exports.navigationSnapshot=navigationSnapshot
 
 if(typeof module!=="undefined"&&module.exports)module.exports.nativeHeightPayload=nativeHeightPayload
+
+// METAR reports bases and sky coverage, not cloud tops or layer thickness.
+function cloudObservation(raw){
+    const tokens=String(raw||"").toUpperCase().split(/\s+(?:RMK|TEMPO|BECMG|NOSIG)\b/)[0].replace(/=$/,"").split(/\s+/)
+    const layers=[];let unknown=false
+    for(const token of tokens){
+        const m=/^(FEW|SCT|BKN|OVC|VV)(\d{3}|\/\/\/)(CB|TCU|\/\/\/)?$/.exec(token)
+        if(!m)continue
+        if(m[2]==="///"){unknown=true;continue}
+        layers.push({amount:m[1],baseAglFt:Number(m[2])*100,type:m[3]==="///"?"":m[3]||""})
+    }
+    return {layers:layers.sort((a,b)=>a.baseAglFt-b.baseAglFt),unknown:unknown,
+        limited:tokens.some(t=>["CAVOK","NSC","NCD","SKC","CLR"].includes(t))}
+}
+function cloudDistance(a,b){
+    const rad=Math.PI/180,dy=(b.lat-a.lat)*rad,dx=(b.lon-a.lon)*rad
+    const v=Math.sin(dy/2)**2+Math.cos(a.lat*rad)*Math.cos(b.lat*rad)*Math.sin(dx/2)**2
+    return 3440.065*2*Math.asin(Math.sqrt(Math.max(0,Math.min(1,v))))
+}
+function cloudStations(rows,now){
+    return (rows||[]).filter(s=>[s.lat,s.lon,s.elevationFt,s.epoch,s.expires].every(Number.isFinite)&&
+        s.epoch<=now&&now<s.expires&&now-s.epoch<=5400).map(s=>Object.assign({},s,cloudObservation(s.raw)))
+}
+// Interpolate only compatible observations bracketing the route sample, never
+// over clear/unknown reports, differing layer types or distant stations.
+function cloudAt(point,stations){
+    if(!point||![point.lat,point.lon].every(Number.isFinite))return {status:"unknown",layers:[],sources:[]}
+    const near=stations.map(s=>({s:s,d:cloudDistance(point,s)})).filter(a=>a.d<=30).sort((a,b)=>a.d-b.d)
+    if(!near.length)return {status:"unknown",layers:[],sources:[]}
+    const a=near[0],b=near[1],one=a.s
+    if(!one.layers.length)return {status:one.limited?"limited":"unknown",layers:[],sources:[one.station]}
+    const compatible=b&&b.d<=30&&a.d>0.1&&b.d>0.1&&!one.unknown&&!b.s.unknown&&
+        one.layers.length===b.s.layers.length&&one.layers.every((l,i)=>l.amount!=="VV"&&!l.type&&
+            l.amount===b.s.layers[i].amount&&!b.s.layers[i].type&&
+            Math.abs(l.baseAglFt+one.elevationFt-b.s.layers[i].baseAglFt-b.s.elevationFt)<=1500)&&
+        Math.abs(one.epoch-b.s.epoch)<=3600&&
+        (one.lat-point.lat)*(b.s.lat-point.lat)+(one.lon-point.lon)*(b.s.lon-point.lon)*Math.cos(point.lat*Math.PI/180)**2<0
+    const layers=one.layers.map((l,i)=>{
+        const h=l.baseAglFt+one.elevationFt
+        return {amount:l.amount,type:l.type,baseFt:compatible?(h*b.d+(b.s.layers[i].baseAglFt+b.s.elevationFt)*a.d)/(a.d+b.d):h}
+    })
+    return {status:compatible?"interpolated":"nearest",layers:layers,sources:compatible?[one.station,b.s.station]:[one.station],
+        incomplete:one.unknown}
+}
+if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{cloudObservation,cloudStations,cloudAt})

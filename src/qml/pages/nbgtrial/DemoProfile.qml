@@ -8,6 +8,11 @@ Rectangle {
     id: root
     required property var snapshot
     property var samples: []
+    property bool cloudsEnabled: false
+    property var cloudProfile: []
+    property string cloudStatus: ""
+    onCloudProfileChanged:if(graph)graph.requestPaint()
+    onCloudsEnabledChanged:if(graph)graph.requestPaint()
     property real qnh: NaN
     property string sampleStatus: ""
     property bool loaded: false
@@ -45,6 +50,13 @@ Rectangle {
         ToolButton{Layout.preferredHeight:30;Layout.preferredWidth:36;text:"+";Accessible.name:"Profil hineinzoomen";enabled:graph.total>0&&root.zoomFactor<8;onClicked:root.zoomBy(2)}
         ToolButton{Layout.preferredHeight:30;Layout.preferredWidth:36;text:root.fullScreen?"↙":"⛶";Accessible.name:root.fullScreen?"Profil-Vollbild beenden":"Profil im Querformat";onClicked:root.intent({type:"profile.full"})}
     }
+    RowLayout{
+        id:cloudRow
+        anchors.left:parent.left;anchors.right:parent.right;anchors.top:heading.bottom;anchors.leftMargin:6;anchors.rightMargin:6
+        ToolButton{text:"Wolken";checkable:true;checked:root.cloudsEnabled;onClicked:root.intent({type:"profile.clouds"})}
+        Label{Layout.fillWidth:true;Layout.minimumWidth:0;font.pixelSize:10;elide:Text.ElideRight;text:root.cloudsEnabled?root.cloudStatus:"METAR-Overlay"}
+        ToolButton{visible:root.cloudsEnabled;text:"↻";Accessible.name:"Lokale METAR-Wolken aktualisieren";onClicked:root.intent({type:"profile.cloudRefresh"})}
+    }
     Label {
         id:windLine
         anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom;anchors.margins:5
@@ -65,11 +77,11 @@ Rectangle {
         id:airspaceLegend
         anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:phaseLine.top;anchors.leftMargin:6;anchors.rightMargin:6
         font.pixelSize:10;color:theme.muted;wrapMode:Text.Wrap
-        text:"Violett: D/CTR · Grau: E/G u. a. · AGL-Grenzen folgen dem Gelände"
+        text:"Violett: D/CTR · Grau: E/G u. a. · AGL folgt Gelände"+(root.cloudsEnabled?" · Wolkensymbole: Basis / Bedeckung, keine Tops":"")
     }
     Canvas {
         id:graph;objectName:"plannerProfileGraph"
-        anchors.left:parent.left;anchors.right:parent.right;anchors.top:heading.bottom;anchors.bottom:airspaceLegend.top;anchors.margins:5
+        anchors.left:parent.left;anchors.right:parent.right;anchors.top:cloudRow.bottom;anchors.bottom:airspaceLegend.top;anchors.margins:5
         readonly property real leftMargin:40
         readonly property real rightMargin:20
         readonly property real plotHeight:Math.max(1,height-38)
@@ -170,6 +182,37 @@ Rectangle {
                 c.fillStyle=region.style.line;c.font="bold 10px sans-serif";c.fillText(title,x,y)
                 if(showBounds){c.font="9px sans-serif";c.fillText(bounds,x,y+11)}
                 occupied.push({x:x,w:Math.max(w,showBounds?bw:0),top:y-10,bottom:y+(showBounds?13:2)})
+            }
+            // Fixed pixel-height symbols: no implied cloud top. Unknown and
+            // vertical visibility are not presented as an ordinary cloud layer.
+            if(root.cloudsEnabled){
+                const cloud=root.cloudProfile
+                let last=-100
+                for(let i=0;i<cloud.length;i++){
+                    const sample=cloud[i],x=byNm(sample.distance)
+                    if(x<leftMargin||x>width-rightMargin||x-last<22)continue
+                    last=x
+                    if(sample.status==="unknown"){
+                        c.fillStyle="#a67431";c.font="9px sans-serif";c.textAlign="center";c.fillText("?",x,14);continue
+                    }
+                    if(sample.status==="limited")continue
+                    for(const layer of sample.layers){
+                        if(layer.baseFt>limit||layer.baseFt<0)continue
+                        const y=py(layer.baseFt)
+                        c.strokeStyle=layer.type||layer.amount==="VV"?"#a15327":"#657889"
+                        c.lineWidth=1;c.beginPath();c.moveTo(x-7,y);c.lineTo(x+7,y);c.stroke()
+                        if(layer.amount==="VV"||layer.type){
+                            c.font="bold 9px sans-serif";c.textAlign="center";c.fillStyle="#a15327";c.fillText(layer.type||"VV",x,y-3);continue
+                        }
+                        c.fillStyle="#8294a5";c.globalAlpha={FEW:.27,SCT:.42,BKN:.66,OVC:.88}[layer.amount]||.3
+                        const count={FEW:1,SCT:2,BKN:3,OVC:4}[layer.amount]||1
+                        for(let j=0;j<count;j++){
+                            const cx=x+(j-(count-1)/2)*5
+                            c.beginPath();c.arc(cx,y-4,4,0,Math.PI*2);c.fill()
+                        }
+                        c.globalAlpha=1
+                    }
+                }
             }
             c.font="10px sans-serif"
             for(let i=0;i<samples.length;i++){

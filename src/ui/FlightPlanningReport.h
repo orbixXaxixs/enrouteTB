@@ -12,4 +12,5 @@ class FlightPlanningReport : public QObject
 public:
     using QObject::QObject;
     Q_INVOKABLE QByteArray render(const QString &text) const;
+    Q_INVOKABLE QByteArray renderHtml(const QString &html, const QString &plotsJson) const;
 };

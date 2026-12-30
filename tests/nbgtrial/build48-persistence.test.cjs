@@ -273,3 +273,34 @@ test("airspace AGL limits follow terrain and CTR labels take priority over Echo"
  assert.equal(rp.labelOrder(regions)[0].category,"CTR");
  assert.equal(rp.regionLabel(echo),"E TEST E");
 });
+
+test("METAR layer extraction: AGL, unknown tops, VV, no trend leakage, cache age and compatible interpolation",()=>{
+ const c=B.cloudObservation("METAR TEST 010900Z 9999 FEW010 BKN025TCU VV/// TEMPO OVC001");
+ assert.deepEqual(c.layers,[{amount:"FEW",baseAglFt:1000,type:""},{amount:"BKN",baseAglFt:2500,type:"TCU"}]);
+ assert.equal(c.unknown,true);
+ assert.equal(B.cloudObservation("TEST CAVOK").limited,true);
+ const station=(station,lon,elevationFt,raw,epoch=1000)=>({station,lat:50,lon,elevationFt,raw,epoch,expires:10000});
+ const data=B.cloudStations([station("AAA",0,200,"METAR AAA FEW010"),station("BBB",0.5,400,"METAR BBB FEW010"),station("STALE",1,100,"OVC005",-5000)],2000);
+ assert.equal(data.length,2);
+ const obs=B.cloudAt({lat:50,lon:.25},data);
+ assert.equal(obs.status,"interpolated");assert.ok(Math.abs(obs.layers[0].baseFt-1300)<1);
+ assert.equal(obs.layers[0].topFt,undefined);
+ assert.equal(B.cloudAt({lat:52,lon:2},data).status,"unknown");
+ assert.equal(B.cloudAt({lat:50,lon:0},data).layers[0].baseFt,1200);
+ const limited=B.cloudStations([station("AAA",0,200,"METAR AAA CAVOK"),station("BBB",.5,400,"OVC010")],2000);
+ assert.equal(B.cloudAt({lat:50,lon:.1},limited).status,"limited");
+});
+test("structured PDF uses one snapshot, explicitly distinguishes fuel and weight phases and escapes raw observations",()=>{
+ const t=template(),s=B.sessionForRoute(S.demo(),["A <test>","B"],2500,{},"01.01.2000 01:00",1);
+ const i=input(s,t,"route"),c=E.calculate(i),v=T.project(s,c,i);
+ v.briefingLocations=[{role:"Start",name:"TEST",station:"XXXX",metar:"METAR <test> & test",decoded:[]}];
+ const plots=T.reportPlots(v,{coords:[[50,1],[50.1,1.1]],samples:[{distance:0,terrain:100},{distance:1,terrain:null},{distance:2,terrain:200}]});
+ assert.ok(plots.route&&plots.profile);assert.equal(plots.profile.series.filter(s=>s.color==="#829958").length,2);
+ const html=T.reportHtml(v,"2000-01-01",{departure:10000,plotKeys:Object.keys(plots),notams:[{place:"TEST",id:"X",text:"<fake> & test"}]});
+ assert.match(html,/A &lt;test&gt;/);assert.match(html,/METAR &lt;test&gt; &amp; test/);
+ assert.match(html,/&lt;fake&gt; &amp; test/);
+ assert.match(html,/Rest vor Landepauschale/);assert.match(html,/Rest nach Landepauschale/);
+ assert.match(html,/Vor Rollen/);assert.match(html,/enroute:\/profile/);
+ assert.equal(v.fuel.arrivalL,c.fuel.arrivalL);
+ assert.equal(v.mass.rampKg,c.mass.ramp?c.mass.ramp.massKg:null);
+});

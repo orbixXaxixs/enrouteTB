@@ -604,6 +604,26 @@ QVariantMap Weather::WeatherDataProvider::planningMetar(const GeoMaps::Waypoint&
 }
 
 
+// Only return observations already in the local cache; no additional transmission.
+QVariantList Weather::WeatherDataProvider::planningCloudStations() const
+{
+    QVariantList result;
+    const auto now = QDateTime::currentDateTimeUtc();
+    const auto reports = m_METARs.value();
+    for (const auto& report : reports) {
+        const auto c = report.coordinate();
+        if (!report.isValid() || !c.isValid() || !qIsFinite(c.altitude()) ||
+            !report.observationTime().isValid() || report.observationTime() > now ||
+            !report.expiration().isValid() || report.expiration() <= now)
+            continue;
+        result.append(QVariantMap{{u"station"_s,report.ICAOCode()},{u"raw"_s,report.rawText()},
+            {u"lat"_s,c.latitude()},{u"lon"_s,c.longitude()},{u"elevationFt"_s,c.altitude()/0.3048},
+            {u"epoch"_s,report.observationTime().toSecsSinceEpoch()},
+            {u"expires"_s,report.expiration().toSecsSinceEpoch()}});
+    }
+    return result;
+}
+
 void Weather::WeatherDataProvider::startDownload(const QGeoRectangle& _bBox)
 {
     if (!_bBox.isValid())

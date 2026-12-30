@@ -23,6 +23,7 @@
 #include <QProperty>
 #include <QTimer>
 #include <QVariantMap>
+#include <QVariantList>
 
 #include "GlobalObject.h"
 #include "geomaps/Waypoint.h"
@@ -219,6 +220,7 @@ public:
     // Explicit planning request also supports airfields without an ICAO METAR station.
     Q_INVOKABLE void requestPlanningWeather(const GeoMaps::Waypoint& wp);
     Q_INVOKABLE QVariantMap planningMetar(const GeoMaps::Waypoint& wp) const;
+    Q_INVOKABLE QVariantList planningCloudStations() const;
 
 signals:
     /*! \brief Notifier signal */
