@@ -33,7 +33,8 @@ function trueSpeed(speed,air){
 function windFor(leg,wind,context){
     if(!wind)return null
     let w=null
-    if(wind.mode==="stillAir"&&wind.explicit===true)w={fromDeg:0,speedKt:0,source:"Bewusst gewählte Windstille-Annahme"}
+    if(wind.manualByLeg&&wind.manualByLeg[leg.id])w=wind.manualByLeg[leg.id]
+    else if(wind.mode==="stillAir"&&wind.explicit===true)w={fromDeg:0,speedKt:0,source:"Bewusst gewählte Windstille-Annahme"}
     else if(wind.mode==="manual"&&wind.explicit===true)w=wind.manual
     else if(wind.mode==="forecast"&&wind.validated===true&&context&&typeof context.weatherKey==="string"&&context.weatherKey.length>0&&
         wind.weatherKey===context.weatherKey&&num(context.nowEpochSec)!==null&&num(wind.validUntilEpochSec)!==null&&
@@ -344,7 +345,7 @@ function segmentOutside(env,a,b){
     return false
 }
 function massPlan(profile,plan,fuel,tanks){
-    const r={issues:[],ramp:null,takeoff:null,arrival:null,afterLanding:null,trajectory:[],envelope:[],cgPathStatus:"unknown",mode:"mass-only"}
+    const r={issues:[],ramp:null,takeoff:null,arrival:null,afterLanding:null,zeroFuel:null,trajectory:[],envelope:[],cgPathStatus:"unknown",mode:"mass-only"}
     const wb=profile.weight||{}, loads=plan&&plan.loadsKg
     if(pos(wb.emptyKg)===null||pos(wb.densityKgL)===null||wb.emptyIncludesUnusable!==true||!Array.isArray(wb.stations)||!wb.stations.length||!loads||!tanks){
         addIssue(r,"mass","inputs","Leermasse, Kraftstoffdichte, Definition Leermasse/Tank und Beladung prüfen.");return r
@@ -365,10 +366,15 @@ function massPlan(profile,plan,fuel,tanks){
         if(kg>0&&num(st.armM)===null)cg=false
         else if(cg&&kg>0)moment+=kg*st.armM
     }
+    // Loaded aircraft without usable fuel; independent of tank arms/order.
+    const dryCg=cg?moment/dry:null
+    r.zeroFuel={massKg:dry,cgM:dryCg,momentKgM:cg?moment:null,fuelUsableL:0,limitStatus:"unknown"}
     if(tanks.rows.some(t=>t.quantityL>0&&t.armM===null))cg=false
     if(r.mode==="standard"&&!cg)addIssue(r,"mass","cg-input","Schwerpunktarme oder Leermoment fehlen; Masse bleibt sichtbar.")
     if(validEnvelope(wb.envelope))r.envelope=wb.envelope
     else if(r.mode==="standard")addIssue(r,"mass","envelope","Gültige Schwerpunktgrenzen fehlen.")
+    r.zeroFuel.limitStatus=classifyPoint(r.envelope,r.zeroFuel)
+    if(r.zeroFuel.limitStatus==="outside")addIssue(r,"mass","cg-zero-fuel","Referenzpunkt ohne ausfliegbaren Kraftstoff außerhalb eingegebener Grenzen; keine Aussage über den geplanten Flugverlauf.","warning")
     const density=wb.densityKgL
     let active=tanks.rows.filter(t=>t.quantityL>0)
     const sameArm=active.length<=1||active.every(t=>t.armM===active[0].armM)
@@ -547,7 +553,7 @@ function calculate(input){
     for(const stage of ["takeoff","landing","alternate"])result.issues=result.issues.concat(result.runways[stage].issues.map(issue=>Object.assign({},issue,{stage:stage})))
     return result
 }
-if(typeof module!=="undefined"&&module.exports)module.exports={calculate,planningAir,bounded,selectCruiseProfile,windTriangle,trueSpeed,routePlan,runwayPlan,massPlan,segmentOutside,limitsAt}
+if(typeof module!=="undefined"&&module.exports)module.exports={calculate,windFor,planningAir,bounded,selectCruiseProfile,windTriangle,trueSpeed,routePlan,runwayPlan,massPlan,segmentOutside,limitsAt}
 
 // A profile drawing does not silently replace the FL95 fuel/time model.
 // Prefer the actual calculated flight phases; otherwise calculate a separate
@@ -586,3 +592,4 @@ function visualTrajectory(input,result,observedOat){
     return {phases:phases,kind:"schematic",label:"TOC/TOD schematisch · aus Profil-Zeitpauschalen"}
 }
 if(typeof module!=="undefined"&&module.exports)module.exports.visualTrajectory=visualTrajectory
+

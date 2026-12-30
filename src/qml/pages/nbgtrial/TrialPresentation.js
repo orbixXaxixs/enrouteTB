@@ -55,7 +55,7 @@ function project(s,r,input){
                 [{label:"Flugphasen",value:f.tripL}])),
             {label:"Landepauschale (zusätzlich)",value:f.landingAllowanceL},
             {label:"Zuschlag",value:f.contingencyL},{label:"Ausweich",value:f.alternateL},{label:"Holding",value:f.holdingL},{label:"Endreserve",value:f.finalReserveL}]}
-    x.mass={rampKg:m.ramp?m.ramp.massKg:null,rampCgMm:m.ramp&&number(m.ramp.cgM)!==null?m.ramp.cgM*1000:null,takeoffKg:m.takeoff?m.takeoff.massKg:null,landingKg:m.arrival?m.arrival.massKg:null,afterLandingKg:m.afterLanding?m.afterLanding.massKg:null,
+    x.mass={zeroFuelKg:m.zeroFuel?m.zeroFuel.massKg:null,zeroFuelCgMm:m.zeroFuel&&number(m.zeroFuel.cgM)!==null?m.zeroFuel.cgM*1000:null,zeroFuelStatus:m.zeroFuel?m.zeroFuel.limitStatus:"unknown",rampKg:m.ramp?m.ramp.massKg:null,rampCgMm:m.ramp&&number(m.ramp.cgM)!==null?m.ramp.cgM*1000:null,takeoffKg:m.takeoff?m.takeoff.massKg:null,landingKg:m.arrival?m.arrival.massKg:null,afterLandingKg:m.afterLanding?m.afterLanding.massKg:null,
         cgMm:m.takeoff&&m.takeoff.cgM!==null?m.takeoff.cgM*1000:null,
         landingCgMm:m.arrival&&m.arrival.cgM!==null?m.arrival.cgM*1000:null,afterLandingCgMm:m.afterLanding&&m.afterLanding.cgM!==null?m.afterLanding.cgM*1000:null,
         shape:m.envelope.map(p=>[p.forwardM*1000,p.massKg]).concat(m.envelope.slice().reverse().map(p=>[p.aftM*1000,p.massKg])),
@@ -73,7 +73,7 @@ function project(s,r,input){
         oat:input.route.performanceOatByLeg&&route.legs[i]?input.route.performanceOatByLeg[route.legs[i].id]:null,
         wind:route.legs[i]?route.legs[i].wind:null}))
     x.windDetail=x.log.length?x.log.map((l,i)=>"Abschnitt "+(i+1)+" · "+(number(l.altitudeFt)!==null?l.altitudeFt+" ft":"Höhe fehlt")+" · "+
-        (l.wind?Math.round(l.wind.fromDeg)+"° / "+Math.round(l.wind.speedKt)+" kt":"Wind fehlt")+(l.oat&&number(l.oat.c)!==null?" · "+Math.round(l.oat.c)+" °C"+(l.oat.source==="forecast"?"":l.oat.source==="manual"?" (manuell)":" (METAR)"):"")).join("\n"):""
+        (l.wind?Math.round(l.wind.fromDeg)+"° / "+Math.round(l.wind.speedKt)+" kt"+(l.wind.source==="Manueller Abschnittswind"?" (manuell)":""):"Wind fehlt")+(l.oat&&number(l.oat.c)!==null?" · "+Math.round(l.oat.c)+" °C"+(l.oat.source==="forecast"?"":["manual","manual-leg"].includes(l.oat.source)?" (manuell)":" (METAR)"):"")).join("\n"):""
     x.briefing.weather=x.windSummary
     x.phaseTrajectory=route.phases
     x.legDistances=route.legs.map(l=>l.nm)
@@ -225,14 +225,14 @@ function reportHtml(v,timestamp,extras){
         h("Navigationslog – wahre Kurse",true)+
         table(["Abschnitt","NM","ft MSL","TC °T","TH °T¹","GS kt²","min","ETA UTC"],v.log.map(l=>[l.name,fmt(l.nm,1),fmt(l.altitudeFt),fmt(l.track),fmt(l.heading),fmt(l.gs),fmt(l.min,1),utc(l.etaUtcSec)]))+
         para("¹ TH: Reiseflugsteuerkurs bzw. einzelner Phasensteuerkurs; bei mehreren Phasen ohne Reiseflug nicht angegeben. ² GS: Abschnittsmittel. Keine magnetischen Kurse berechnet.")+
-        table(["Abschnitt","Wind °T / kt","OAT °C","Reise-TAS kt","Verbrauch l","Rest am WP l"],v.log.map(l=>[l.name,l.wind?fmt(l.wind.fromDeg)+"/"+fmt(l.wind.speedKt,1):"—",l.oat?fmt(l.oat.c,1)+" ("+l.oat.source+")":"—",fmt(l.cruiseTas,1),fmt(l.fuelL,1),fmt(l.fuelRemainingL,1)]))+
+        table(["Abschnitt","Wind °T / kt","OAT °C","Reise-TAS kt","Verbrauch l","Rest am WP l"],v.log.map(l=>[l.name,l.wind?fmt(l.wind.fromDeg)+"/"+fmt(l.wind.speedKt,1)+(l.wind.source==="Manueller Abschnittswind"?" (manuell)":""):"—",l.oat?fmt(l.oat.c,1)+" ("+l.oat.source+")":"—",fmt(l.cruiseTas,1),fmt(l.fuelL,1),fmt(l.fuelRemainingL,1)]))+
         para("Rest am letzten Wegpunkt vor zusätzlicher Landepauschale; nicht die Mindestreserve.")+
         h("Kraftstoffplanung")+plot("fuel")+table(["Position","Liter"],v.fuel.details.map(x=>[x.label,fmt(x.value,1)]))+
         table(["Vorrat","Gesamtbedarf inkl. Reserven","Überschuss über Bedarf"],[[fmt(v.fuel.availableL,1,"l"),fmt(v.fuel.requiredL,1,"l"),fmt(v.fuel.marginL,1,"l")]])+
         table(["Rest vor Landepauschale","Rest nach Landepauschale"],[[fmt(v.fuel.arrivalL,1,"l"),fmt(v.fuel.afterLandingL,1,"l")]])+
         para([v.fuel.note,v.fuel.reserveBasis].filter(Boolean).join(" · "))+
         h("Masse und Schwerpunkt",true)+
-        table(["Flugzustand","Masse kg","Schwerpunkt mm"],[["Vor Rollen",fmt(v.mass.rampKg,1),fmt(v.mass.rampCgMm)],["Start",fmt(v.mass.takeoffKg,1),fmt(v.mass.cgMm)],["Am Ziel vor Landepauschale",fmt(v.mass.landingKg,1),fmt(v.mass.landingCgMm)],["Nach Landepauschale",fmt(v.mass.afterLandingKg,1),fmt(v.mass.afterLandingCgMm)]])+
+        table(["Flugzustand","Masse kg","Schwerpunkt mm"],[["Vor Rollen",fmt(v.mass.rampKg,1),fmt(v.mass.rampCgMm)],["Start",fmt(v.mass.takeoffKg,1),fmt(v.mass.cgMm)],["Am Ziel vor Landepauschale",fmt(v.mass.landingKg,1),fmt(v.mass.landingCgMm)],["Nach Landepauschale",fmt(v.mass.afterLandingKg,1),fmt(v.mass.afterLandingCgMm)],["Ohne ausfliegbaren Kraftstoff (Referenz)",fmt(v.mass.zeroFuelKg,1),fmt(v.mass.zeroFuelCgMm)]])+
         table(["Beladung","kg"],extras.loads||[])+table(["Ausfliegbarer Kraftstoff","l"],extras.tanks||[])+plot("cg")+
         para("Schwerpunktstatus: "+v.mass.status+" · "+(v.mass.issues||[]).join(" · "))+
         h("Startleistung und Piste")+plot("runway")
@@ -312,7 +312,7 @@ function reportPlots(v,extras){
     const runway=v.runway&&v.runway.takeoff
     if(runway&&runway.piste&&finite(runway.piste.lengthM)&&runway.piste.lengthM>0)out.runway={piste:runway.piste,roll:runway.needRollM,total:runway.needTotalM,tora:runway.availableRollM,toda:runway.availableTotalM}
     const shape=v.mass.shape||[],trajectory=v.mass.trajectory||[]
-    if(shape.length>=3){add("cg",[{points:shape.concat([shape[0]]),color:"#398779"},{points:trajectory,color:"#b12c96",markers:true}],"Schwerpunkt mm","Masse kg");if(out.cg)out.cg.cgMarkers=[{name:"Start",x:v.mass.cgMm,y:v.mass.takeoffKg},{name:"Ziel",x:v.mass.landingCgMm,y:v.mass.landingKg}].filter(p=>finite(p.x)&&finite(p.y))}
+    if(shape.length>=3){add("cg",[{points:shape.concat([shape[0]]),color:"#398779"},{points:trajectory,color:"#b12c96",markers:true},{points:finite(v.mass.zeroFuelCgMm)&&finite(v.mass.zeroFuelKg)?[[v.mass.zeroFuelCgMm,v.mass.zeroFuelKg]]:[],color:"#684da3",markers:true}],"Schwerpunkt mm","Masse kg");if(out.cg)out.cg.cgMarkers=[{name:"Start",x:v.mass.cgMm,y:v.mass.takeoffKg},{name:"Ziel",x:v.mass.landingCgMm,y:v.mass.landingKg},{name:"Ohne ausfl. Kraftstoff",x:v.mass.zeroFuelCgMm,y:v.mass.zeroFuelKg}].filter(p=>finite(p.x)&&finite(p.y))}
     return out
 }
 if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{reportHtml,reportPlots})

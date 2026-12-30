@@ -13,6 +13,7 @@ import akaflieg_freiburg.enroute
 import "../../items"
 import "../../dialogs"
 import "../RouteProfile.js" as RP
+import ".." as Native
 import "../../items/WindForecastMath.js" as WindMath
 import "../AircraftProfileData.js" as AircraftData
 import "SimpleFlightPlan.js" as Engine
@@ -103,7 +104,7 @@ Page {
     property double acknowledgementClock: Date.now()/1000
     Timer{interval:60000;repeat:true;running:page.visible;onTriggered:page.acknowledgementClock=Date.now()/1000}
     readonly property string acknowledgementScope: JSON.stringify([nativeWaypointKey,aircraftSnapshot,
-        route.legs.map(l=>l.altitudeFtMSL),template.plan,template.wind,template.route.mode,
+        route.legs.map(l=>l.altitudeFtMSL),template.plan,template.wind,template.legWeather,template.route.mode,
         cachedWeather?cachedWeather.downloaded:null,frozenMetars,effectiveProfileQnh,
         Qt.formatDateTime(NOTAMProvider.lastUpdate,"yyyy-MM-dd HH:mm:ss"),wx.reason||""])
     onAcknowledgementScopeChanged: if(initialized){
@@ -230,18 +231,23 @@ Page {
     readonly property var cachedWeather: WindMath.decode(frozenWindRaw)
     readonly property var route: Route.fromSnapshot(nativeRows,session.altitudeFt,session.legAltitudes,
         template.route.departureElevationFtMSL,template.route.arrivalElevationFtMSL,template.route.mode,routeIdentity)
-    readonly property var wx: forecastForPlan()
+    readonly property var sectionWeather: Bridge.sectionWeatherFor(template.legWeather,nativeWaypointKey,route.legs)
+    readonly property var wx: {
+        const base=forecastForPlan()
+        const wind=Bridge.overlaySectionWind(base.wind,sectionWeather,route.legs)
+        return {key:base.key,wind:wind,reason:wind.mode==="manual"&&route.legs.every(l=>wind.manualByLeg[l.id])?"":base.reason}
+    }
     readonly property var calculationInput: {
         const selected=template.profile.cruiseProfiles.find(p=>p.id===template.plan.cruiseProfileId)
         const temperatures=Bridge.legTemperatures(route.legs,template.plan.departureUtcSec,selected&&selected.speed&&selected.speed.basis==="TAS"?selected.speed.kt:null,
-            l=>wx.wind.mode==="forecast"&&wx.wind.validated?wx.wind.perLeg[l.id]:wx.wind.mode==="manual"&&wx.wind.explicit?wx.wind.manual:wx.wind.mode==="stillAir"&&wx.wind.explicit?{fromDeg:0,speedKt:0}:null,
+            l=>Engine.windFor(l,wx.wind,{weatherKey:wx.key,nowEpochSec:cachedWeather?cachedWeather.downloaded:nowEpoch}),
             (i,time,ft)=>{
                 const d=cachedWeather,row=nativeRows[i]
                 if(!d||!row||!WindMath.usable(d,d.downloaded,3))return NaN
                 const a=row.a,b=row.b
                 const mid=a.atDistanceAndAzimuth(a.distanceTo(b)/2,a.azimuthTo(b))
                 return WindMath.temperatureAt(d,time,ft,mid.latitude,mid.longitude)
-            },template.plan.performanceOatC,departureWeather.oat)
+            },template.plan.performanceOatC,departureWeather.oat,sectionWeather)
         const input=Bridge.flightInput(session,template,route,routeIdentity,wx.wind,wx.key,cachedWeather?cachedWeather.downloaded:nowEpoch,effectiveProfileQnh,temperatures)
         // Missing atmospheric data or a cruise profile without a matching
         // curve: retain the documented allowance estimate, never invent rates.
@@ -259,6 +265,8 @@ Page {
         try {
         const view=Trial.project(session,calculation,calculationInput)
         if(wx.reason){view.windSummary=wx.reason;view.briefing.weather=wx.reason}
+        const manualCount=Object.keys(sectionWeather).length
+        if(manualCount){view.windSummary+=(view.windSummary?" · ":"")+manualCount+" Abschnitt(e) manuell ergänzt";view.briefing.weather=view.windSummary}
         view.routeKey=nativeWaypointKey
         view.phaseTrajectory=displayTrajectory.phases
         view.phaseTrajectoryKind=displayTrajectory.kind
@@ -284,7 +292,7 @@ Page {
         if(AircraftData.validRunwayTable(nativeProfile.runwayTableJson)){
             const refs=JSON.parse(nativeProfile.runwayTableJson)
             for(const stage of ["takeoff","landing","alternate"])
-                view.runway[stage].profileReferenceCount=refs.filter(r=>r.stage===stage).length
+                {const rows=refs.filter(r=>r.stage===stage);view.runway[stage].profileReferenceCount=rows.length;view.runway[stage].profileReferenceRows=rows}
         }
         view.notice=notice
         view.hasSavedDraft=hasDraft
@@ -393,7 +401,7 @@ Page {
         heightRouteKey="";lastLegHeights={}
         Navigator.flightRoute.clear()
         const t=JSON.parse(JSON.stringify(template))
-        t.route.departureElevationFtMSL=null;t.route.arrivalElevationFtMSL=null
+        t.route.departureElevationFtMSL=null;t.route.arrivalElevationFtMSL=null;t.legWeather={}
         t.inputRevision=(t.inputRevision||0)+1;template=t
         session=Bridge.sessionForRoute(State.demo(),[],common,{},dateLabel(t.plan.departureUtcSec),session.revision+1)
         adoptedRoute=nativeWaypointKey;adoptedAircraft=aircraftSnapshot
@@ -583,6 +591,7 @@ Page {
                 t.plan.performanceOatC=State.finite(saved.performanceOatC)?saved.performanceOatC:t.plan.performanceOatC
             }
         }
+        t.legWeather=first&&saved&&saved.routeKey===nativeWaypointKey?saved.legWeather||{}:!routeChanged?template.legWeather||{}:{}
         t.wind=Object.assign({},t.wind,wind)
         if(!t.wind.manual)t.wind.manual={fromDeg:null,speedKt:null,source:"Manuelle Eingabe"}
         t.route.departureElevationFtMSL=dep;t.route.arrivalElevationFtMSL=dest
@@ -721,6 +730,7 @@ Page {
             draftSettings.sync()
             return
         }
+        if(action.type==="briefing.conflicts"){conflictDialog.open();return}
         if(action.type==="briefing.clear"){const next=JSON.parse(JSON.stringify(session));next.selectedIssue="";session=next;return}
         if(action.type==="briefing.select"){
             const issue=viewSnapshot.issues.find(i=>i.id===action.id)
@@ -734,6 +744,13 @@ Page {
             Global.stackView.push(Qt.resolvedUrl("../FlightRouteEditor.qml"),{initialWindTab:false,planningAccessory:true});return
         }
         if(action.type==="native.windEdit"){windDialog.open();return}
+        if(action.type==="weather.section"){sectionDialog.open();return}
+        if(action.type==="weather.section.set"){
+            const next=Bridge.sectionWeatherEdit(template.legWeather,nativeWaypointKey,route.legs.length,action.index,action.from,action.speed,action.oat)
+            if(!next){sectionDialog.error="Windrichtung und Geschwindigkeit gemeinsam eingeben; Wertebereich prüfen.";return}
+            const t=JSON.parse(JSON.stringify(template));t.legWeather=next;t.inputRevision=(t.inputRevision||0)+1
+            template=t;rememberActive();sectionDialog.error="";sectionDialog.close();return
+        }
         if(action.type==="input.open"){inputDialog.open();return}
         if(action.type==="input.set"){
             const next=Trial.applyInput(template,action.path,action.value)
@@ -794,6 +811,7 @@ Page {
                     MenuItem{text:"Routen öffnen / speichern";onTriggered:page.dispatch({type:"native.routeEdit"})}
                     Menu {
                         title:"Erweiterte Funktionen"
+                        MenuItem{text:"Abschnittswetter manuell";enabled:page.nativeRows.length>0;onTriggered:sectionDialog.open()}
                         MenuItem{text:"Höhenvergleich";enabled:page.nativeRows.length>0&&State.finite(page.session.altitudeFt);onTriggered:heightCompare.open()}
                     }
                 }
@@ -1248,6 +1266,95 @@ Page {
                 Label{id:windRows;width:windScroll.availableWidth;wrapMode:Text.Wrap;text:page.viewSnapshot.windDetail||""}
             }
             Label{visible:!!page.wx.reason;Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#91600d";text:page.wx.reason||""}
+        }
+    }
+    Dialog{
+        id:conflictDialog;modal:true;title:"Streckenprüfung (Beta)";standardButtons:Dialog.Close
+        anchors.centerIn:Overlay.overlay;width:Math.min(620,Overlay.overlay.width-24);height:Math.min(760,Overlay.overlay.height-24)
+        property var queue:[]
+        property var samples:[]
+        property int cursor:0
+        property real sampledWidth:0
+        property bool loaded:false
+        readonly property string routeKey:page.nativeWaypointKey
+        readonly property var plan:page.displayTrajectory.kind==="calculated"?page.displayTrajectory.phases.map(p=>({start:p.startNM,end:p.endNM,a:p.fromFtMSL,b:p.toFtMSL})):[]
+        function clear(){queue=[];samples=[];cursor=0;loaded=false;review.invalidate()}
+        function start(){
+            clear();sampledWidth=review.requestedWidth
+            if(sampledWidth>0&&plan.length)queue=RP.positions(page.nativeRows,500)
+        }
+        function readPoint(c){
+            let terrain=NaN,spaces=[],known=false
+            if(c.isValid){
+                try{terrain=GeoMapProvider.terrainElevationAMSL(c).toFeet()}catch(e){}
+                try{
+                    for(const a of GeoMapProvider.airspacesAtPosition(c))if(a.isValid)spaces.push({name:String(a.name),category:String(a.CAT),lower:String(a.lowerBound),upper:String(a.upperBound),min:String(a.lowerBoundMin),max:String(a.upperBoundMax)})
+                    known=true
+                }catch(e){}
+            }
+            return {terrain:terrain,spaces:spaces,known:known}
+        }
+        onRouteKeyChanged:if(opened)clear()
+        onPlanChanged:if(opened)clear()
+        onClosed:clear()
+        Connections{target:GeoMapProvider
+            function onTerrainMapTilesChanged(){if(conflictDialog.opened)conflictDialog.clear()}
+            function onGeoJSONChanged(){if(conflictDialog.opened)conflictDialog.clear()}
+        }
+        Timer{
+            interval:25;repeat:true;running:conflictDialog.opened&&conflictDialog.queue.length>0
+            onTriggered:{
+                const d=conflictDialog,p=d.queue[d.cursor],l=page.nativeRows[p.index]
+                if(!l){d.clear();return}
+                const c=l.a.atDistanceAndAzimuth(l.a.distanceTo(l.b)*p.fraction,l.a.azimuthTo(l.b))
+                const bearing=c.isValid?(p.fraction<1-1e-8?c.azimuthTo(l.b):(c.azimuthTo(l.a)+180)%360):NaN
+                const checks=[d.readPoint(c)]
+                for(const offset of [-1,-0.5,0.5,1]){
+                    const side=c.isValid&&Number.isFinite(bearing)?c.atDistanceAndAzimuth(Math.abs(offset)*d.sampledWidth*1852,(bearing+(offset<0?270:90))%360):QtPositioning.coordinate()
+                    checks.push(d.readPoint(side))
+                }
+                d.samples=d.samples.concat([{distance:p.distance,checks:checks}]);d.cursor++
+                if(d.cursor>=d.queue.length){d.queue=[];d.loaded=true}
+            }
+        }
+        ScrollView{
+            id:conflictScroll;anchors.fill:parent;clip:true;contentWidth:availableWidth;contentHeight:conflictBody.implicitHeight
+            ColumnLayout{
+                id:conflictBody;width:conflictScroll.availableWidth;spacing:8
+                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#91600d";text:conflictDialog.plan.length?"Stichprobenprüfung mit der tatsächlich berechneten Fluglinie. Keine Freigabe.":"Vollständig berechnete Flugphasen erforderlich; keine Prüfung mit gestrichelter Schätzung."}
+                Native.ConflictReview{
+                    id:review;Layout.fillWidth:true;pageActive:conflictDialog.opened
+                    profileLoaded:conflictDialog.loaded;sampledWidth:conflictDialog.sampledWidth
+                    routeData:page.nativeRows;samples:conflictDialog.samples;plan:conflictDialog.plan;manualObstacles:[]
+                    qnh:page.effectiveProfileQnh
+                    onRequestedWidthChanged:if(conflictDialog.opened)conflictDialog.clear()
+                }
+                Button{Layout.fillWidth:true;enabled:review.requested&&review.widthValid&&conflictDialog.plan.length>0&&conflictDialog.queue.length===0
+                    text:conflictDialog.queue.length?"Korridor wird geladen…":"Korridor-Stichproben laden";onClicked:conflictDialog.start()}
+            }
+        }
+    }
+    Dialog{
+        id:sectionDialog;modal:true;title:"Abschnittswetter";standardButtons:Dialog.Close
+        anchors.centerIn:Overlay.overlay;width:Math.min(420,Overlay.overlay.width-24)
+        property string error:""
+        function loadSection(){
+            const l=page.route.legs[legChoice.currentIndex],r=l?page.sectionWeather[l.id]:null
+            fromField.text=r&&State.finite(r.fromDeg)?String(r.fromDeg):""
+            speedField.text=r&&State.finite(r.speedKt)?String(r.speedKt):""
+            oatField.text=r&&State.finite(r.oat)?String(r.oat):"";error=""
+        }
+        onOpened:{legChoice.currentIndex=Math.max(0,Math.min(page.session.selectedLeg,page.nativeRows.length-1));loadSection()}
+        ColumnLayout{
+            anchors.left:parent.left;anchors.right:parent.right
+            ComboBox{id:legChoice;Layout.fillWidth:true;model:page.nativeRows.map(l=>l.name);onActivated:sectionDialog.loadSection()}
+            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:"Manuelle Werte haben Vorrang. Leere Felder verwenden wieder die Vorhersage bzw. die Rückfallebene. Nach Änderungen von Höhe und Abflugzeit prüfen."}
+            RowLayout{Layout.fillWidth:true;Label{Layout.fillWidth:true;text:"Wind aus (° wahr)"}TextField{id:fromField;Layout.preferredWidth:100;placeholderText:"Auto";inputMethodHints:Qt.ImhFormattedNumbersOnly}}
+            RowLayout{Layout.fillWidth:true;Label{Layout.fillWidth:true;text:"Wind (kt)"}TextField{id:speedField;Layout.preferredWidth:100;placeholderText:"Auto";inputMethodHints:Qt.ImhFormattedNumbersOnly}}
+            RowLayout{Layout.fillWidth:true;Label{Layout.fillWidth:true;text:"OAT (°C)"}TextField{id:oatField;Layout.preferredWidth:100;placeholderText:"Auto";inputMethodHints:Qt.ImhFormattedNumbersOnly}}
+            Label{visible:!!sectionDialog.error;Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#ad463b";text:sectionDialog.error}
+            Button{Layout.fillWidth:true;text:"Abschnitt übernehmen";enabled:legChoice.currentIndex>=0;onClicked:page.dispatch({type:"weather.section.set",index:legChoice.currentIndex,from:fromField.text,speed:speedField.text,oat:oatField.text})}
+            ToolButton{Layout.fillWidth:true;text:"Abschnitt zurück auf automatisch";onClicked:page.dispatch({type:"weather.section.set",index:legChoice.currentIndex,from:"",speed:"",oat:""})}
         }
     }
     Dialog{

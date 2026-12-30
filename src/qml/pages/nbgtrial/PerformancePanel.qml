@@ -11,6 +11,7 @@ ScrollView {
     ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
     property bool detailsExpanded:false
     property bool runwayGraphic:false
+    property bool referencesOpen:false
     function focusRunway(){Qt.callLater(function(){if(root.contentItem)root.contentItem.contentY=0})}
     Theme{id:theme}
     GridLayout {
@@ -230,6 +231,21 @@ ScrollView {
                     text:"TODA kleiner als TORA · Vergleich nicht möglich"}
                 Label{visible:!!runwayCard.result.piste&&!!runwayCard.result.piste.declaredOrigin;Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;font.pixelSize:11
                     text:runwayCard.result.piste?runwayCard.result.piste.declaredOrigin+" · Originalangaben prüfen":""}
+                ToolButton{visible:(runwayCard.result.profileReferenceRows||[]).length>0;Layout.fillWidth:true;text:root.referencesOpen?"Handbuchreferenzen ausblenden":"Handbuchreferenzen ("+(runwayCard.result.profileReferenceRows||[]).length+")";onClicked:root.referencesOpen=!root.referencesOpen}
+                ColumnLayout{
+                    visible:root.referencesOpen&&(runwayCard.result.profileReferenceRows||[]).length>0;Layout.fillWidth:true
+                    Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;font.pixelSize:11;text:"Lokal hinterlegte Referenzpunkte · keine automatisch gültige Handbuchleistung."}
+                    Repeater{
+                        model:root.referencesOpen?runwayCard.result.profileReferenceRows||[]:[]
+                        delegate:ColumnLayout{
+                            required property var modelData
+                            Layout.fillWidth:true;spacing:2
+                            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;font.bold:true;text:State.fmt(modelData.mass,0,"kg")+" · "+State.fmt(modelData.height,0,"m Druckhöhe")+" · "+State.fmt(modelData.temp,0,"°C")}
+                            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;text:"Roll "+State.fmt(modelData.roll,0,"m")+" · Gesamt "+State.fmt(modelData.total,0,"m")+" · Wind "+State.fmt(modelData.head,1,"kt")+" · "+(modelData.surface===1?"Hartbelag":"Gras")+" · Neigung "+State.fmt(modelData.slope,1,"%")}
+                            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;textFormat:Text.PlainText;font.pixelSize:11;color:theme.muted;text:modelData.source+(modelData.reference?" · Referenztabelle":"")}
+                        }
+                    }
+                }
                 Button{Layout.fillWidth:true;text:"Pistendaten ergänzen";onClicked:root.intent({type:"runway.open",stage:"takeoff"})}
                 Label{visible:!!runwayCard.result.source;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;color:theme.muted;text:runwayCard.result.source||""}
             }
@@ -297,7 +313,7 @@ ScrollView {
                         const c=getContext("2d");c.reset();c.fillStyle="#f8fbfc";c.fillRect(0,0,width,height)
                         const left=34,right=Math.max(left+1,width-18),bottom=height-32
                         const m=root.snapshot.mass
-                        const pts=[[m.cgMm,m.takeoffKg,"Start"],[m.landingCgMm,m.landingKg,"Ziel"]]
+                        const pts=[[m.cgMm,m.takeoffKg,"Start"],[m.landingCgMm,m.landingKg,"Ziel"],[m.zeroFuelCgMm,m.zeroFuelKg,"Ohne ausfl. Kraftstoff"]]
                         const bounds=(m.shape||[]).concat(m.trajectory||[]).concat(pts.filter(p=>State.finite(p[0])&&State.finite(p[1])))
                         let x0=0,x1=1,y0=0,y1=1
                         if(bounds.length){
@@ -317,7 +333,7 @@ ScrollView {
                         const track=m.trajectory||[]
                         if(track.length>1){c.beginPath();track.forEach((p,i)=>{if(!i)c.moveTo(x(p[0]),y(p[1]));else c.lineTo(x(p[0]),y(p[1]))});c.strokeStyle=theme.action;c.stroke()}
                         c.fillStyle=theme.muted;c.textAlign="left";c.fillText("kg",3,10);c.textAlign="center";c.fillText("Schwerpunkt (mm)",width/2,height-3)
-                        pts.forEach(function(p,i){if(State.finite(p[0])&&State.finite(p[1])){c.beginPath();c.arc(x(p[0]),y(p[1]),i===0?5:3,0,Math.PI*2);c.fillStyle=i===0?theme.action:"#e09b30";c.fill();c.strokeStyle="#ffffff";c.stroke()}})
+                        pts.forEach(function(p,i){if(State.finite(p[0])&&State.finite(p[1])){c.beginPath();c.arc(x(p[0]),y(p[1]),i===0?5:3,0,Math.PI*2);c.fillStyle=i===0?theme.action:i===1?"#e09b30":"#684da3";c.fill();c.strokeStyle="#ffffff";c.stroke()}})
                         if(!State.finite(m.takeoffKg)){c.textAlign="center";c.fillStyle=theme.muted;c.fillText("Keine aktuelle Berechnung",width/2,height/2)}
                     }
                 }
@@ -326,11 +342,16 @@ ScrollView {
                     Label{text:"Start";font.pixelSize:11;color:theme.muted}
                     Item{Layout.fillWidth:true}
                     Rectangle{width:9;height:9;radius:5;color:"#e09b30"}
-                    Label{text:"Ziel";font.pixelSize:11;color:theme.muted}}
+                    Label{text:"Ziel";font.pixelSize:11;color:theme.muted}
+                    Item{Layout.fillWidth:true}
+                    Rectangle{visible:State.finite(root.snapshot.mass.zeroFuelCgMm);width:9;height:9;radius:5;color:"#684da3"}
+                    Label{visible:State.finite(root.snapshot.mass.zeroFuelCgMm);text:"Ohne ausfl. KS";font.pixelSize:11;color:theme.muted}}
                 RowLayout{Layout.fillWidth:true;Label{Layout.fillWidth:true;text:"Landemasse";color:theme.muted}
                     Label{text:State.fmt(root.snapshot.mass.landingKg,1,"kg");font.bold:true;color:theme.ink}}
                 RowLayout{visible:State.finite(root.snapshot.mass.afterLandingKg)&&root.snapshot.mass.afterLandingKg!==root.snapshot.mass.landingKg;Layout.fillWidth:true;Label{Layout.fillWidth:true;text:"Nach Landepauschale";color:theme.muted}
                     Label{text:State.fmt(root.snapshot.mass.afterLandingKg,1,"kg");font.bold:true;color:theme.ink}}
+                Label{visible:State.finite(root.snapshot.mass.zeroFuelKg);Layout.fillWidth:true;wrapMode:Text.Wrap;color:root.snapshot.mass.zeroFuelStatus==="outside"?theme.amber:theme.muted
+                    text:"Ohne ausfliegbaren Kraftstoff (Referenz): "+State.fmt(root.snapshot.mass.zeroFuelKg,1,"kg")+" · "+State.fmt(root.snapshot.mass.zeroFuelCgMm,0,"mm")+(root.snapshot.mass.zeroFuelStatus==="outside"?" · außerhalb hinterlegter Grenzen":"")}
                 Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:root.snapshot.mass.status==="outside"?theme.amber:theme.muted;text:root.snapshot.mass.status==="within-input-limits"?"Innerhalb hinterlegter Grenzen":root.snapshot.mass.status==="outside"?"Außerhalb hinterlegter Grenzen":"Schwerpunktprüfung offen";font.pixelSize:12}
             }
         }

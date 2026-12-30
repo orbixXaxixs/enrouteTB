@@ -26,6 +26,7 @@ ColumnLayout {
         {title:"Offene Prüfungen",color:"#97651b",bg:"#fff6e2"},{title:"Informationen",color:"#246d75",bg:"#eef6f5"},{title:"Zur Kenntnis genommen",color:"#34834e",bg:"#e8f4eb"}]
     ColumnLayout{
         visible:root.filter===0;Layout.fillWidth:true;Layout.minimumWidth:0;spacing:6
+        Button{Layout.fillWidth:true;text:"Erweiterte Streckenprüfung (Beta)";onClicked:root.intent({type:"briefing.conflicts"})}
         Label{visible:!root.snapshot.issues.length;Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;text:"Keine Hinweise aus der aktuellen Stichprobenprüfung. Kein vollständiges Briefing."}
         Repeater{
             model:root.groups

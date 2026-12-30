@@ -13,7 +13,7 @@ ScrollView {
     ColumnLayout {
         id:logBody;width:root.availableWidth;spacing:6
         Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:"Navigationslog · wahre Kurse";font.bold:true;font.pixelSize:18;color:theme.ink}
-        Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:"TC = wahrer Kurs · TH = wahrer Steuerkurs der Reisephase · ETA UTC";color:theme.amber;font.pixelSize:12}
+        Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:"TC = wahrer Kurs · TH = wahrer Steuerkurs der Reisephase · ETA UTC · M = manuell je Abschnitt";color:theme.amber;font.pixelSize:12}
         RowLayout{
             visible:root.width>=900;Layout.fillWidth:true;Layout.minimumWidth:0;spacing:4
             Repeater{
@@ -62,7 +62,8 @@ ScrollView {
                             model:[
                                 {k:"Distanz",v:State.fmt(row.modelData.nm,1,"NM")},
                                 {k:"Höhe MSL",v:State.fmt(row.modelData.altitudeFt,0,"ft")},
-                                {k:"Wind aus",v:row.modelData.wind?State.fmt(row.modelData.wind.fromDeg,0,"°")+" / "+State.fmt(row.modelData.wind.speedKt,0,"kt"):"—"},
+                                {k:"Wind aus",v:row.modelData.wind?State.fmt(row.modelData.wind.fromDeg,0,"°")+" / "+State.fmt(row.modelData.wind.speedKt,0,"kt")+(row.modelData.wind.source==="Manueller Abschnittswind"?" (M)":""):"—"},
+                                {k:"OAT",v:row.modelData.oat?State.fmt(row.modelData.oat.c,1,"°C")+(row.modelData.oat.source==="manual-leg"?" (M)":""):"—"},
                                 {k:"TC",v:State.fmt(row.modelData.track,0,"°T")},
                                 {k:"TH",v:State.fmt(row.modelData.heading,0,"°T")},
                                 {k:"GS",v:State.fmt(row.modelData.gs,0,"kt")},

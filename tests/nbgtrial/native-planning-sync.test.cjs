@@ -161,3 +161,28 @@ test("PDF lists confirmed issues with timestamp without implying clearance",()=>
  assert.match(html,/Bestätigt bedeutet gelesen, nicht freigegeben/);
  assert.match(html,/page-break-before:always">Höhenprofil/);
 });
+
+test("section weather overrides are explicit, route-scoped and independently reset",()=>{
+ const legs=[{id:"a"},{id:"b"}];
+ const record=Bridge.sectionWeatherEdit({},"synthetic-route",2,0,"275","18,5","-3");
+ assert.ok(record);assert.equal(Bridge.sectionWeatherEdit(record,"synthetic-route",2,1,"275","","12"),null);
+ assert.deepEqual(Bridge.sectionWeatherFor(record,"changed-route",legs),{});
+ const byLeg=Bridge.sectionWeatherFor(record,"synthetic-route",legs);
+ const wind=Bridge.overlaySectionWind({mode:"stillAir",explicit:true},byLeg,legs);
+ assert.equal(Engine.windFor(legs[0],wind,{}).speedKt,18.5);
+ assert.equal(Engine.windFor(legs[1],wind,{}).speedKt,0);
+ const temps=Bridge.legTemperatures(legs,10000,90,l=>Engine.windFor(l,wind,{}),()=>10,15,12,byLeg);
+ assert.equal(temps.byLeg.a.c,-3);assert.equal(temps.byLeg.a.source,"manual-leg");
+ assert.equal(temps.byLeg.b.c,15);
+ const cleared=Bridge.sectionWeatherEdit(record,"synthetic-route",2,0,"","","");
+ assert.deepEqual(Bridge.sectionWeatherFor(cleared,"synthetic-route",legs),{});
+});
+test("zero usable fuel reference is independent of tank order and not a planned landing",()=>{
+ const profile={weight:{emptyKg:500,densityKgL:0.72,emptyIncludesUnusable:true,emptyCgM:0.4,mode:"standard",stations:[{id:"front",armM:0.8,maxKg:200}],maxTakeoffKg:1000,maxLandingKg:1000,envelope:[{massKg:500,forwardM:0.2,aftM:0.8},{massKg:1000,forwardM:0.2,aftM:0.8}]}};
+ const plan={loadsKg:{front:80},burnOrder:[]};
+ const tanks={totalL:30,rows:[{id:"a",quantityL:15,armM:0.3},{id:"b",quantityL:15,armM:0.5}]};
+ const result=Engine.massPlan(profile,plan,{taxiL:2,tripL:5,landingAllowanceL:1},tanks);
+ assert.equal(result.zeroFuel.massKg,580);assert.ok(Math.abs(result.zeroFuel.cgM-(500*0.4+80*0.8)/580)<1e-8);
+ assert.ok(result.arrival.massKg>result.zeroFuel.massKg);assert.equal(result.arrival.cgM,null);
+ assert.equal(result.cgPathStatus,"unknown");
+});

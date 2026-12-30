@@ -449,7 +449,7 @@ function activeDraft(routeKey,session,template,qnh,metars,aircraftKey){
     return JSON.stringify({version:3,routeKey:routeKey,commonFt:height(session.altitudeFt),
         legAltitudes:copy(session.legAltitudes),departureUtcSec:n(template.plan.departureUtcSec),
         wind:copy(template.wind),qnh:n(qnh),metars:copy(metars||[]),aircraftKey:aircraftKey,
-        mode:template.route.mode,performanceOatC:n(template.plan.performanceOatC)})
+        mode:template.route.mode,performanceOatC:n(template.plan.performanceOatC),legWeather:copy(template.legWeather||{})})
 }
 function readActive(raw){
     const d=readLocal(raw)
@@ -495,7 +495,7 @@ if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{exp
 // Independent per-leg representative OAT; the weather adapter supplies a bounded
 // sample at the leg midpoint. Estimated times use selected cruise TAS and the
 // actual planning wind, not weather refreshes or the moving wall clock.
-function legTemperatures(legs,epoch,tas,windForLeg,sample,manual,metar){
+function legTemperatures(legs,epoch,tas,windForLeg,sample,manual,metar,overrides){
     function temperature(v){return n(v)!==null&&v>=-80&&v<=60?v:null}
     const m=temperature(manual),obs=temperature(metar)
     const fallbackC=m!==null?m:obs,fallbackSource=m!==null?"manual":obs!==null?"metar":"missing"
@@ -508,7 +508,8 @@ function legTemperatures(legs,epoch,tas,windForLeg,sample,manual,metar){
             if(gs>0){const duration=l.distanceNM/gs*3600;mid=elapsed+duration/2;elapsed+=duration}else elapsed=null
         }else elapsed=null
         const value=mid!==null&&n(l.altitudeFtMSL)!==null?temperature(sample(i,mid,l.altitudeFtMSL)):null
-        byLeg[l.id]={c:value!==null?value:fallbackC,source:value!==null?"forecast":fallbackSource}
+        const override=temperature(overrides&&overrides[l.id]&&overrides[l.id].oat)
+        byLeg[l.id]=override!==null?{c:override,source:"manual-leg"}:{c:value!==null?value:fallbackC,source:value!==null?"forecast":fallbackSource}
     }
     return {byLeg:byLeg,fallbackC:fallbackC,complete:legs.length>0&&legs.every(l=>byLeg[l.id].c!==null)}
 }
@@ -606,3 +607,48 @@ function setAcknowledgement(raw,scope,issue,now,ack){
     return JSON.stringify({scope:scope,entries:entries.slice(-500)})
 }
 if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{issueFingerprint,acknowledgementEntry,setAcknowledgement})
+
+
+// Manual section values are scoped to one exact route and never inferred from
+// partial or invalid entries. Blank resets the corresponding weather field.
+function sectionWeatherEdit(record,routeKey,count,index,from,speed,oat){
+    if(!routeKey||!Number.isInteger(index)||index<0||index>=count)return null
+    function field(v,min,max){
+        if(typeof v==="string"){
+            v=v.trim()
+            if(!v)return null
+            if(!/^[+-]?(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(v))return undefined
+            v=Number(v.replace(",","."))
+        }
+        return v===null?null:n(v)!==null&&v>=min&&v<=max?v:undefined
+    }
+    const a=field(from,0,359.999),b=field(speed,0,200),c=field(oat,-80,60)
+    if(a===undefined||b===undefined||c===undefined||(a===null)!==(b===null))return null
+    const entries=record&&record.routeKey===routeKey?copy(record.entries||{}):{}
+    if(a===null&&c===null)delete entries[index]
+    else entries[index]={fromDeg:a,speedKt:b,oat:c}
+    return {routeKey:routeKey,entries:entries}
+}
+function sectionWeatherFor(record,routeKey,legs){
+    const out={}
+    if(!record||record.routeKey!==routeKey||!record.entries)return out
+    for(let i=0;i<legs.length;i++){
+        const r=record.entries[i]
+        if(!r)continue
+        const checked=sectionWeatherEdit({},routeKey,legs.length,i,r.fromDeg,r.speedKt,r.oat)
+        if(checked&&checked.entries[i])out[legs[i].id]=checked.entries[i]
+    }
+    return out
+}
+function overlaySectionWind(base,overrides,legs){
+    const wind=copy(base||{mode:"none"}),manualByLeg={}
+    for(const l of legs){
+        const o=overrides[l.id]
+        if(o&&n(o.fromDeg)!==null&&n(o.speedKt)!==null)
+            manualByLeg[l.id]={fromDeg:o.fromDeg,speedKt:o.speedKt,source:"Manueller Abschnittswind"}
+    }
+    wind.manualByLeg=manualByLeg
+    if(legs.length&&legs.every(l=>manualByLeg[l.id])){wind.mode="manual";wind.explicit=true}
+    return wind
+}
+if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{sectionWeatherEdit,sectionWeatherFor,overlaySectionWind})

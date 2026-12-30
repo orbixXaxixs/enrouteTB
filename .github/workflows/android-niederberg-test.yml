@@ -28,6 +28,7 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       ENROUTE_ANDROID_TEST_BUILD: '1'
+      ENROUTE_VF_MANUAL_TEST_UPLOAD: '1'
       TEST_PACKAGE: de.akaflieg_freiburg.enroute.niederberg.test.stable
       TEST_ARTIFACT: Enroute-NBG-ABB-TEST-STABLE-arm64
     steps:
