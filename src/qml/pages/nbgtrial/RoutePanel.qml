@@ -14,6 +14,7 @@ ColumnLayout {
         Label{Layout.fillWidth:true;text:"Wegpunkte";font.pixelSize:18;font.bold:true;color:theme.ink}
         ToolButton{visible:!!root.snapshot.canUndo;text:"↶";Accessible.name:"Route rückgängig";onClicked:root.intent({type:"route.undo"})}
     }
+    Button{Layout.fillWidth:true;visible:root.snapshot.waypoints.length>0;text:"Nur Route zurücksetzen";onClicked:root.intent({type:"route.reset"})}
     Label{visible:root.snapshot.waypoints.length===0;Layout.fillWidth:true;wrapMode:Text.Wrap;text:"Start und Ziel über Wegpunkt suchen hinzufügen.";color:theme.muted}
     Repeater {
         model:root.snapshot.waypoints

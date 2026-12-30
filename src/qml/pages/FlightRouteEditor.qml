@@ -861,6 +861,11 @@ Page {
             function setDeparture() {
                 ForecastWindProvider.planningDepartureEpoch=WindMath.localDeparture(departureDate.text,departureTime.text)
             }
+            function refreshDepartureFields(){
+                const epoch=ForecastWindProvider.planningDepartureEpoch
+                if(Number.isFinite(epoch)&&epoch>0){const d=new Date(epoch*1000);departureDate.text=Qt.formatDate(d,"dd.MM.yyyy");departureTime.text=Qt.formatTime(d,"HH:mm")}
+            }
+            Connections { target:ForecastWindProvider; function onPlanningSessionChanged(){windTab.refreshDepartureFields()} }
             function useNow() {
                 let d=new Date(Math.ceil(Date.now()/300000)*300000)
                 departureDate.text=Qt.formatDate(d,"dd.MM.yyyy")
@@ -909,7 +914,7 @@ Page {
                 columns: 3
 
                 Label { Layout.columnSpan:3; Layout.fillWidth:true; font.bold:true; text:qsTr("Winddaten") }
-                Label { Layout.columnSpan:3; Layout.fillWidth:true; wrapMode:Text.Wrap; visible:Navigator.activeFlightPlanLegs.length>0; text:qsTr("Übernommene Flugplanung · experimentelle Schätzung. Wetterdaten vor dem Flug prüfen.") }
+                Label { Layout.columnSpan:3; Layout.fillWidth:true; wrapMode:Text.Wrap; visible:Navigator.activeFlightPlanLegs.length>0; text:qsTr("Übernommene Flugplanung · experimentelle Schätzung. Änderungen im Entwurf mit „Flug starten“ übernehmen. Wetterdaten vor dem Flug prüfen.") }
                 Repeater {
                     model:Navigator.activeFlightPlanLegs
                     delegate:Label {
@@ -1007,7 +1012,7 @@ Page {
                     Button { Layout.fillWidth:true; text:qsTr("Abflug jetzt"); onClicked:windTab.useNow() }
                     Label { Layout.fillWidth:true; text:Number.isFinite(ForecastWindProvider.planningDepartureEpoch)&&ForecastWindProvider.planningDepartureEpoch>0?new Date(ForecastWindProvider.planningDepartureEpoch*1000).toISOString().slice(0,16).replace("T"," ")+" UTC":qsTr("Abflugzeit ungültig"); wrapMode:Text.Wrap }
                     Label { text:qsTr("Reiseflughöhe (ft MSL)") }
-                    SpinBox { Layout.fillWidth:true; from:500; to:15000; stepSize:500; editable:true; value:ForecastWindProvider.planningAltitudeFeet; onValueModified:ForecastWindProvider.setPlanningCommonAltitude(windTab.routeKey,value) }
+                    SpinBox { Layout.fillWidth:true; from:500; to:15000; stepSize:100; editable:true; value:ForecastWindProvider.planningAltitudeFeet; onValueModified:ForecastWindProvider.setPlanningCommonAltitude(windTab.routeKey,value) }
                     Button {
                         Layout.fillWidth:true
                         enabled:!ForecastWindProvider.busy
@@ -1049,7 +1054,7 @@ Page {
                             Layout.fillWidth:true
                             Label { Layout.fillWidth:true; wrapMode:Text.Wrap; text:Navigator.flightRoute.waypoints[index].shortName+" – "+Navigator.flightRoute.waypoints[index+1].shortName }
                             SpinBox {
-                                from:500;to:15000;stepSize:500;editable:true
+                                from:500;to:15000;stepSize:100;editable:true
                                 value:typeof windTab.legAltitudes[index]==="number"?windTab.legAltitudes[index]:ForecastWindProvider.planningAltitudeFeet
                                 onValueModified:{ForecastWindProvider.setPlanningLegAltitude(windTab.routeKey,index,value);windTab.selectAutomatic()}
                             }

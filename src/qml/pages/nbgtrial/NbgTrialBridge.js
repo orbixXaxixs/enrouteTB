@@ -30,6 +30,20 @@ function nativeHeights(routeKey,providerKey,common,overrides,legCount){
     }
     return {commonFt:height(common),legAltitudes:legs}
 }
+// Provider keys use geometry, not the planner's waypoint identity.
+function nativeHeightPayload(session,routeKey,legCount){
+    if(!routeKey||!Number.isInteger(legCount)||legCount<1||legCount>499)return null
+    const valid=v=>Number.isInteger(v)&&height(v)!==null
+    const overrides={}
+    let common=session.altitudeFt
+    for(let i=0;i<legCount;i++){
+        const ft=(session.legAltitudes||{})[String(i)]??common
+        if(!valid(ft))return null
+        overrides[String(i)]=ft
+    }
+    if(!valid(common))common=overrides["0"]
+    return {routeKey:routeKey,commonFt:common,overrides:overrides}
+}
 function sameHeights(a,b){
     return a.altitudeFt===b.commonFt&&JSON.stringify(a.legAltitudes)===JSON.stringify(b.legAltitudes)
 }
@@ -512,3 +526,5 @@ if(typeof module!=="undefined"&&module.exports)module.exports.legTemperatures=le
          departure:input.plan?input.plan.departureUtcSec:null,durationKind:result.route?result.route.durationKind:"unavailable",legs}
  }
  if(typeof module!=="undefined"&&module.exports)module.exports.navigationSnapshot=navigationSnapshot
+
+if(typeof module!=="undefined"&&module.exports)module.exports.nativeHeightPayload=nativeHeightPayload

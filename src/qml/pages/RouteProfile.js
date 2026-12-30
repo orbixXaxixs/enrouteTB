@@ -74,6 +74,30 @@ function displayStyle(category) {
     if(/PARA|GLID|SPORT|TRA|TSA/.test(c))return {fill:"rgba(234,88,12,0.12)",line:"#c2410c",label:c,info:false}
     return {fill:"rgba(13,148,136,0.09)",line:"#0f766e",label:c||"?",info:false}
 }
+// CTR/class D and other controlled or special-use regions must not lose
+// their labels to broad background E/G bands. Keep the source category.
+function regionPriority(region){
+    var c=String(region.category||"").toUpperCase(),name=String(region.name||"").toUpperCase()
+    if(c==="CTR"||c==="D"||/\bCTR\b/.test(name))return 4
+    if(/RESTRICT|DANGER|PROHIBIT|^R$|^P$/.test(c))return 3
+    if(/^[ABC]$|TMA/.test(c))return 2
+    if(/FIR|FIS|^G$|^E$|^F$|RMZ|TMZ|^AREA$/.test(c))return 0
+    return 1
+}
+function regionLabel(region){
+    var c=String(region.category||"").toUpperCase(),name=String(region.name||"")
+    if(c==="CTR"&&/\bCTR\b/i.test(name))return name
+    return (c?c+" ":"")+name
+}
+function regionWidth(region){
+    return region.parts[region.parts.length-1].right-region.parts[0].left
+}
+function paintOrder(regions){
+    return regions.slice().sort((a,b)=>regionPriority(a)-regionPriority(b)||regionWidth(b)-regionWidth(a))
+}
+function labelOrder(regions){
+    return regions.slice().sort((a,b)=>regionPriority(b)-regionPriority(a)||regionWidth(b)-regionWidth(a))
+}
 function waypointStations(route) {
     if(!route||!route.length)return []
     var result=[{distance:0,name:route[0].startName||"Start"}],d=0

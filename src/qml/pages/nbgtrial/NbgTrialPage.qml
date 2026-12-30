@@ -343,6 +343,25 @@ Page {
         draftSettings.sync()
         notice="Planungsentwurf lokal gespeichert; Handbuchreferenzen bleiben neu zu prüfen."
     }
+    function publishNativeHeights(){
+        const h=Bridge.nativeHeightPayload(session,routeIdentity,nativeRows.length)
+        if(h)ForecastWindProvider.setPlanningHeights(h.routeKey,h.commonFt,JSON.stringify(h.overrides))
+    }
+    function resetRouteOnly(){
+        // Keep aircraft, loading, fuel, departure, weather cache and runway inputs.
+        waitingWind=false;waitingMetar=-1;undoEdit=null
+        const common=session.altitudeFt
+        heightRouteKey="";lastLegHeights={}
+        Navigator.flightRoute.clear()
+        const t=JSON.parse(JSON.stringify(template))
+        t.route.departureElevationFtMSL=null;t.route.arrivalElevationFtMSL=null
+        t.inputRevision=(t.inputRevision||0)+1;template=t
+        session=Bridge.sessionForRoute(State.demo(),[],common,{},dateLabel(t.plan.departureUtcSec),session.revision+1)
+        adoptedRoute=nativeWaypointKey;adoptedAircraft=aircraftSnapshot
+        ForecastWindProvider.bindPlanningRoute("")
+        rememberActive();queueProfile()
+        notice="Route zurückgesetzt. Übrige Planungseingaben bleiben erhalten."
+    }
     function deleteDraft(){
         // Explicit new flight: remove only the planner's draft/flight state.
         // Saved aircraft profiles and externally saved route files are untouched.
@@ -378,12 +397,15 @@ Page {
         template=restored;rememberCurrentInputs()
         session=Bridge.sessionForRoute(State.demo(),nativeNames,h.commonFt,h.legAltitudes,dateLabel(template.plan.departureUtcSec),session.revision+1)
         profileQnh=State.finite(d.qnh)?d.qnh:NaN
+        publishNativeHeights();if(State.finite(template.plan.departureUtcSec))ForecastWindProvider.planningDepartureEpoch=template.plan.departureUtcSec
         rememberActive()
         notice="Lokaler Entwurf geladen; Anwendbarkeit und aktuelle Wetter-/Pistenbedingungen prüfen."
     }
     function startPlannedFlight(){
         const transfer=Bridge.navigationSnapshot(calculation,calculationInput,Date.now()/1000)
         if(!transfer){notice="Flugplanung nicht übernommen: vollständige Abschnittshöhen, Wind und Reisezeiten prüfen.";return}
+        publishNativeHeights()
+        if(State.finite(template.plan.departureUtcSec))ForecastWindProvider.planningDepartureEpoch=template.plan.departureUtcSec
         if(!Navigator.activateFlightPlan(JSON.stringify(transfer))){notice="Flugplanung konnte nicht sicher übernommen werden.";return}
         Global.stackView.pop(null)
     }
@@ -452,7 +474,8 @@ Page {
         return Qt.formatDateTime(d,"dd.MM.yyyy HH:mm")
     }
     // The old Enroute session supplies defaults once on migration only.
-    // No shared planningSessionChanged subscription, writes, or re-adoption.
+    // No shared planningSessionChanged subscription or automatic re-adoption.
+    // Explicit planner edits publish route-scoped heights to the legacy editor.
     function initFromNative(resetProfile){
         const pts=Navigator.flightRoute.waypoints,hasEnds=pts.length>=2
         const dep=hasEnds&&Number.isFinite(pts[0].coordinate.altitude)?pts[0].coordinate.altitude/0.3048:null
@@ -500,6 +523,7 @@ Page {
         if(nativeRows.length){heightRouteKey=nativeWaypointKey;lastLegHeights=heights}
         else if(oldKey){heightRouteKey=oldKey;lastLegHeights=overrides}
         if(pts.length)frozenMetars=Bridge.mergeMetars(frozenMetars,briefingLocations(),-1)
+        if(!first||saved)publishNativeHeights()
         rememberActive()
     }
     function rememberActive(){
@@ -596,6 +620,7 @@ Page {
         if(action.type==="altitude.compare"){heightCompare.open();return}
         if(action.type==="route.search"){searchDialog.open();return}
         if(action.type==="route.undo"){undoRoute();return}
+        if(action.type==="route.reset"){resetRouteDialog.open();return}
         if(["route.append","route.insert","route.movePoint","route.reorder","route.remove","route.destination"].includes(action.type)){commitRouteEdit(action);return}
         if(action.type==="map.full"){mapFull=!mapFull;workspace.fullMap=mapFull;return}
         if(action.type==="profile.full"){profileFull=!profileFull;workspace.fullProfile=profileFull;return}
@@ -658,7 +683,7 @@ Page {
                 // default for newly introduced legs.
                 let next=JSON.parse(JSON.stringify(session))
                 next.legAltitudes=Bridge.explicitHeights(nativeWaypointKey,nativeWaypointKey,next.altitudeFt,next.legAltitudes)
-                session=next;rememberActive()
+                session=next;publishNativeHeights();rememberActive()
             }
         }
         // No profile persistence or mutation of native aircraft data.
@@ -971,25 +996,55 @@ Page {
         onAccepted:page.deleteDraft()
     }
     Dialog{
+        id:resetRouteDialog;modal:true;title:"Nur Route zurücksetzen?"
+        anchors.centerIn:Overlay.overlay;standardButtons:Dialog.Ok|Dialog.Cancel
+        width:Math.min(420,Overlay.overlay.width-24)
+        Label{width:parent.width;wrapMode:Text.Wrap;text:"Wegpunkte und zugehörige Abschnittshöhen entfernen? Flugzeug, Beladung, Kraftstoff, Abflugzeit und übrige Eingaben bleiben erhalten."}
+        onAccepted:page.resetRouteOnly()
+    }
+    Dialog{
         id:departureDialog;modal:true;title:"Abflug (Ortszeit)";standardButtons:Dialog.Ok|Dialog.Cancel
         anchors.centerIn:Overlay.overlay;width:Math.min(360,Overlay.overlay.width-24)
+        function setDate(d){
+            dateInput.text=Qt.formatDate(d,"dd.MM.yyyy")
+        }
         function init(){
             const d=State.finite(page.template.plan.departureUtcSec)?new Date(page.template.plan.departureUtcSec*1000):new Date()
-            dateInput.text=Qt.formatDate(d,"dd.MM.yyyy");timeInput.text=Qt.formatTime(d,"HH:mm");open()
+            setDate(d);hourInput.value=d.getHours();minuteInput.value=d.getMinutes();open()
         }
-        ColumnLayout{
-            anchors.left:parent.left;anchors.right:parent.right
-            TextField{id:dateInput;Layout.fillWidth:true;placeholderText:"TT.MM.JJJJ"}
-            TextField{id:timeInput;Layout.fillWidth:true;placeholderText:"HH:mm"}
-            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#91600d";text:"Lokalzeit des Geräts. Windvorhersage wird für die gewählte UTC-Zeit ausgewertet."}
-        }
-        onAccepted:{
-            const epoch=WindMath.localDeparture(dateInput.text,timeInput.text)
+        function applyEpoch(epoch){
             if(!State.finite(epoch)){page.notice="Datum oder Uhrzeit ungültig.";return}
             page.dispatch({type:"input.set",path:"plan.departureUtcSec",value:epoch})
             let next=JSON.parse(JSON.stringify(page.session));next.departureLocal=page.dateLabel(epoch);page.session=next
+            ForecastWindProvider.planningDepartureEpoch=epoch
             page.rememberActive()
         }
+        ColumnLayout{
+            anchors.left:parent.left;anchors.right:parent.right
+            Button{Layout.fillWidth:true;text:"Jetzt";onClicked:{departureDialog.applyEpoch(Math.floor(Date.now()/60000)*60);departureDialog.close()}}
+            Label{text:"Datum"}
+            TextField{id:dateInput;Layout.fillWidth:true;placeholderText:"TT.MM.JJJJ";inputMethodHints:Qt.ImhFormattedNumbersOnly}
+            RowLayout{
+                Layout.fillWidth:true
+                Button{Layout.fillWidth:true;text:"Heute";onClicked:departureDialog.setDate(new Date())}
+                Button{Layout.fillWidth:true;text:"Morgen";onClicked:{const d=new Date();d.setDate(d.getDate()+1);departureDialog.setDate(d)}}
+            }
+            RowLayout{
+                Layout.fillWidth:true
+                ColumnLayout{
+                    Layout.fillWidth:true
+                    Label{text:"Stunden"}
+                    SpinBox{id:hourInput;Layout.fillWidth:true;from:0;to:23;editable:true}
+                }
+                ColumnLayout{
+                    Layout.fillWidth:true
+                    Label{text:"Minuten"}
+                    SpinBox{id:minuteInput;Layout.fillWidth:true;from:0;to:59;editable:true}
+                }
+            }
+            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:"#91600d";text:"Lokalzeit des Geräts. Windvorhersage wird für die gewählte UTC-Zeit ausgewertet."}
+        }
+        onAccepted:applyEpoch(WindMath.localDeparture(dateInput.text,("0"+hourInput.value).slice(-2)+":"+("0"+minuteInput.value).slice(-2)))
     }
     Dialog{
         id:windDialog;modal:true;title:"Wind";standardButtons:Dialog.Close

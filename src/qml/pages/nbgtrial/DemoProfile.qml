@@ -61,9 +61,15 @@ Rectangle {
         font.pixelSize:10;color:theme.muted;elide:Text.ElideRight
         text:(root.snapshot.phaseTrajectoryLabel||"Sollhöhen · zum Ändern ziehen")
     }
+    Label{
+        id:airspaceLegend
+        anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:phaseLine.top;anchors.leftMargin:6;anchors.rightMargin:6
+        font.pixelSize:10;color:theme.muted;wrapMode:Text.Wrap
+        text:"Violett: D/CTR · Grau: E/G u. a. · AGL-Grenzen folgen dem Gelände"
+    }
     Canvas {
         id:graph;objectName:"plannerProfileGraph"
-        anchors.left:parent.left;anchors.right:parent.right;anchors.top:heading.bottom;anchors.bottom:phaseLine.top;anchors.margins:5
+        anchors.left:parent.left;anchors.right:parent.right;anchors.top:heading.bottom;anchors.bottom:airspaceLegend.top;anchors.margins:5
         readonly property real leftMargin:40
         readonly property real rightMargin:20
         readonly property real plotHeight:Math.max(1,height-38)
@@ -106,7 +112,7 @@ Rectangle {
             const regions=RP.airspaceRegions(samples,root.qnh)
             // Plot a continuous outline rather than a stack of faint stripes.
             // Large controlled regions are painted before smaller overlays.
-            const sorted=regions.slice().sort((a,b)=>(b.parts[b.parts.length-1].right-b.parts[0].left)-(a.parts[a.parts.length-1].right-a.parts[0].left))
+            const sorted=RP.paintOrder(regions)
             const occupied=[]
             for(const region of sorted){
                 const parts=region.parts
@@ -116,7 +122,8 @@ Rectangle {
                     c.fillStyle=region.style.fill
                     c.fillRect(byNm(p.left),py(Math.min(limit,p.hi)),byNm(p.right)-byNm(p.left),py(Math.max(0,p.lo))-py(Math.min(limit,p.hi)))
                 }
-                c.strokeStyle=region.style.line;c.lineWidth=1.5
+                c.strokeStyle=region.style.line;c.lineWidth=RP.regionPriority(region)===0?1:1.5
+                if(typeof c.setLineDash==="function")c.setLineDash(RP.regionPriority(region)===0?[4,3]:[])
                 c.beginPath()
                 for(let j=0;j<visible.length;j++){
                     const p=visible[j],lo=Math.max(0,p.lo)
@@ -134,22 +141,35 @@ Rectangle {
                     c.lineTo(byNm(p.right),py(p.hi))
                 }
                 c.stroke()
-                for(const p of [visible[0],visible[visible.length-1]]){
-                    const x=byNm(p===visible[0]?p.left:p.right)
+                for(const edge of [{p:visible[0],x:visible[0].left},{p:visible[visible.length-1],x:visible[visible.length-1].right}]){
+                    const p=edge.p,x=byNm(edge.x)
                     c.beginPath();c.moveTo(x,py(Math.max(0,p.lo)));c.lineTo(x,py(Math.min(limit,p.hi)));c.stroke()
                 }
-                const first=visible[0],last=visible[visible.length-1],x=byNm(first.left)+4,
-                    maxW=byNm(last.right)-x-3, y=Math.max(11,Math.min(plotHeight-12,py(Math.min(limit,first.hi))+12))
+                if(typeof c.setLineDash==="function")c.setLineDash([])
+            }
+            // Label after all region fills; high-priority D/CTR labels reserve
+            // both text rows before broad background regions are considered.
+            for(const region of RP.labelOrder(regions)){
+                const visible=region.parts.filter(p=>p.right>profileRange.start&&p.left<profileRange.start+profileRange.span&&Math.min(limit,p.hi)>Math.max(0,p.lo))
+                if(!visible.length)continue
+                const first=visible[0],last=visible[visible.length-1]
+                const x=Math.max(leftMargin,byNm(first.left))+4, maxW=Math.min(width-rightMargin,byNm(last.right))-x-3
+                if(maxW<=0)continue
+                const top=Math.max(0,py(Math.min(limit,first.hi))),bottom=Math.min(plotHeight,py(Math.max(0,first.lo)))
                 c.font="bold 10px sans-serif";c.textAlign="left"
-                let title=(region.category?region.category+" ":"")+region.name
+                let title=RP.regionLabel(region)
                 if(c.measureText(title).width>maxW)title=region.category||region.name
                 const w=c.measureText(title).width
-                if(w<maxW&&!occupied.some(o=>x<o.x+o.w&&o.x<x+w&&Math.abs(o.y-y)<13)){
-                    c.fillStyle=region.style.line;c.fillText(title,x,y);occupied.push({x:x,y:y,w:w})
-                    c.font="9px sans-serif"
-                    const bounds=region.lower+"–"+region.upper
-                    if(c.measureText(bounds).width<maxW&&py(first.lo)-y>13){c.fillText(bounds,x,y+11);occupied.push({x:x,y:y+11,w:c.measureText(bounds).width})}
-                }
+                c.font="9px sans-serif"
+                const bounds=region.lower+"–"+region.upper,bw=c.measureText(bounds).width
+                let y=top+12
+                const fits=(yy,showBounds)=>!occupied.some(o=>x<o.x+o.w&&o.x<x+Math.max(w,showBounds?bw:0)&&yy-10<o.bottom&&yy+(showBounds?13:2)>o.top)
+                let showBounds=bw<=maxW&&bottom-y>=13
+                while(y<=bottom-2&&!fits(y,showBounds)){y+=13;showBounds=bw<=maxW&&bottom-y>=13}
+                if(w>maxW||y>bottom-2)continue
+                c.fillStyle=region.style.line;c.font="bold 10px sans-serif";c.fillText(title,x,y)
+                if(showBounds){c.font="9px sans-serif";c.fillText(bounds,x,y+11)}
+                occupied.push({x:x,w:Math.max(w,showBounds?bw:0),top:y-10,bottom:y+(showBounds?13:2)})
             }
             c.font="10px sans-serif"
             for(let i=0;i<samples.length;i++){

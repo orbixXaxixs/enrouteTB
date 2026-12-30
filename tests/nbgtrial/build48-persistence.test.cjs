@@ -82,7 +82,9 @@ test("profile curves are preferred over additive allowances when present",()=>{
 test("native UI owns persisted settings, no periodic wind invalidation, no legacy altitude signal or full map exit",()=>{
  const page=fs.readFileSync(require.resolve(dir+"NbgTrialPage.qml"),"utf8");
  const workspace=fs.readFileSync(require.resolve(dir+"PlanningWorkspace.qml"),"utf8");
- assert.doesNotMatch(page,/function onPlanningSessionChanged\(|interval:30000|ForecastWindProvider\.setPlanningHeights\(/);
+ assert.doesNotMatch(page,/function onPlanningSessionChanged\(|interval:30000/);
+ assert.match(page,/ForecastWindProvider\.setPlanningHeights\(h.routeKey,h.commonFt/);
+ assert.match(page,/session=next;publishNativeHeights\(\);rememberActive\(\)/);
  assert.match(page,/draftSettings\.activeJson=Bridge\.activeDraft/);
  assert.match(page,/heightRouteKey\|\|nativeWaypointKey,persistedSession/);
  assert.match(page,/if\(pts.length\)frozenMetars=Bridge.mergeMetars/);
@@ -242,4 +244,32 @@ test("explicit navigation transfer keeps per-leg values and refuses stale or mis
  const invalid=JSON.parse(JSON.stringify(result));invalid.navlog[0].wind=null;
  assert.equal(B.navigationSnapshot(invalid,input,1000),null);
  invalid.navlog[0]=null;assert.equal(B.navigationSnapshot(invalid,input,1000),null);
+});
+
+test("planner height bridge preserves individual integer levels, rejects incomplete data",()=>{
+ const s={altitudeFt:3000,legAltitudes:{"0":1700,"1":2300,"3":1300}};
+ assert.deepEqual(B.nativeHeightPayload(s,"geometry",2),{routeKey:"geometry",commonFt:3000,overrides:{"0":1700,"1":2300}});
+ assert.equal(B.nativeHeightPayload({altitudeFt:null,legAltitudes:{"0":1700}},"geometry",2),null);
+ assert.equal(B.nativeHeightPayload(s,"",2),null);
+ assert.equal(B.nativeHeightPayload({altitudeFt:1700.5},"geometry",1),null);
+});
+test("route-only reset removes route geometry and leg state without deleting saved inputs",()=>{
+ const page=fs.readFileSync(require.resolve(dir+"NbgTrialPage.qml"),"utf8");
+ const reset=page.slice(page.indexOf("function resetRouteOnly()"),page.indexOf("function deleteDraft()"));
+ assert.match(reset,/Navigator.flightRoute.clear\(\)/);
+ assert.match(reset,/heightRouteKey="";lastLegHeights=\{\}/);
+ assert.match(reset,/sessionForRoute\(State.demo\(\),\[\],common,\{\}/);
+ assert.doesNotMatch(reset,/draftSettings\.|localInputDefaults|blankTemplate/);
+});
+test("airspace AGL limits follow terrain and CTR labels take priority over Echo",()=>{
+ const rp=vm.createContext({});
+ vm.runInContext(fs.readFileSync(require.resolve(dir+"../RouteProfile.js"),"utf8").replace(/^\.pragma library\s*/,""),rp);
+ const spaces=[{name:"TEST E",category:"E",lower:"1000 AGL",upper:"2500 AGL"},{name:"TEST CTR",category:"CTR",lower:"GND",upper:"2500 MSL"}];
+ const regions=rp.airspaceRegions([{distance:0,terrain:100,spaces},{distance:1,terrain:200,spaces}],1013.25);
+ const echo=regions.find(r=>r.category==="E");
+ assert.deepEqual(Array.from(echo.parts,p=>p.lo),[1100,1200]);
+ assert.deepEqual(Array.from(echo.parts,p=>p.hi),[2600,2700]);
+ assert.equal(rp.paintOrder(regions)[0].category,"E");
+ assert.equal(rp.labelOrder(regions)[0].category,"CTR");
+ assert.equal(rp.regionLabel(echo),"E TEST E");
 });
