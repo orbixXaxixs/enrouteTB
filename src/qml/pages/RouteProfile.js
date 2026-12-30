@@ -128,3 +128,48 @@ function airspaceRegions(samples,qnh){
     }
     return result
 }
+
+// Display-only class hierarchy. Preserve original samples for the alert
+// engine; do not hide RMZ/TMZ, danger areas or other independent overlays.
+function controlledClass(region){
+    return /^(A|B|C|D|CTR)$/.test(String(region.category||"").toUpperCase())||
+        /\bCTR\b/i.test(String(region.name||""))&&String(region.category||"").toUpperCase()!=="E"
+}
+function visualRegions(samples,qnh){
+    var raw=airspaceRegions(samples,qnh),controls={}
+    for(var r of raw)if(controlledClass(r))for(var p of r.parts){
+        var key=p.left+"|"+p.right
+        if(!controls[key])controls[key]=[]
+        controls[key].push(p)
+    }
+    var out=[]
+    for(var r of raw){
+        if(String(r.category||"").toUpperCase()!=="E"){out.push(r);continue}
+        // Partition each E sample by all higher airspace intervals.
+        var active={}
+        for(var p of r.parts){
+            var fragments=[{lo:p.lo,hi:p.hi,drawLo:true,drawHi:true}]
+            for(var c of controls[p.left+"|"+p.right]||[]){
+                var rest=[]
+                for(var f of fragments){
+                    if(c.hi<=f.lo||c.lo>=f.hi){rest.push(f);continue}
+                    if(c.lo>f.lo)rest.push({lo:f.lo,hi:c.lo,drawLo:f.drawLo,drawHi:false})
+                    if(c.hi<f.hi)rest.push({lo:c.hi,hi:f.hi,drawLo:false,drawHi:f.drawHi})
+                }
+                fragments=rest
+            }
+            var next={}
+            for(var j=0;j<fragments.length;j++){
+                var f=fragments[j],k=String(f.drawLo)+":"+String(f.drawHi)+":"+j
+                var old=active[k],last=old&&old.parts[old.parts.length-1]
+                var region=last&&last.right===p.left&&last.hi>f.lo&&last.lo<f.hi?old:
+                    Object.assign({},r,{parts:[],clippedEcho:true})
+                if(region!==old)out.push(region)
+                region.parts.push(Object.assign({left:p.left,right:p.right},f))
+                next[k]=region
+            }
+            active=next
+        }
+    }
+    return out
+}

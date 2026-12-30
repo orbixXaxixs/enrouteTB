@@ -40,6 +40,7 @@ Page {
     property bool waitingWind: false
     property int waitingMetar: -1
     property bool mapFull: false
+    property bool mapHintsVisible: true
     property bool profileFull: false
     property var initialPlan: ({})
     property int initialTab: 0
@@ -436,7 +437,11 @@ Page {
     function savePdf(){
         if(viewSnapshot.presentationError){notice="PDF nicht verfügbar: Planungsberechnung fehlgeschlagen.";return}
         const snapshot=viewSnapshot,input=calculationInput
-        const extras={departure:input.plan.departureUtcSec,coords:[],samples:sampledRoute===nativeWaypointKey?profileSamples.map(s=>({distance:s.distance,terrain:s.terrain})):[],
+        const samples=sampledRoute===nativeWaypointKey?profileSamples:[]
+        const extras={departure:input.plan.departureUtcSec,coords:[],samples:samples.map(s=>({distance:s.distance,terrain:s.terrain})),
+            legDistances:nativeRows.map(r=>r.distance),profileRegions:RP.paintOrder(RP.visualRegions(samples,effectiveProfileQnh)).map(r=>({name:RP.regionLabel(r),category:r.category,lower:r.lower,upper:r.upper,color:r.style.line,echo:!!r.clippedEcho,priority:RP.regionPriority(r),
+                parts:r.parts.map(p=>({left:p.left,right:p.right,lo:p.lo,hi:Number.isFinite(p.hi)?p.hi:60000,drawLo:p.drawLo!==false,drawHi:p.drawHi!==false}))})),
+            cloudProfile:cloudsEnabled?cloudProfile:[],
             loads:[],tanks:[],notams:[],clouds:[]}
         const wp=Array.from(Navigator.flightRoute.waypoints),seen={}
         for(const w of wp){
@@ -458,10 +463,13 @@ Page {
             const used=new Set(cloudProfile.reduce((a,p)=>a.concat(p.sources),[]))
             extras.clouds=frozenCloudStations.filter(c=>used.has(c.station)&&Date.now()/1000<c.expires&&Date.now()/1000-c.epoch<=5400)
         }
+        const raster=GeoMapProvider.planningRasterMap(wp.map(w=>({name:w.shortName,lat:w.coordinate.latitude,lon:w.coordinate.longitude})))
+        extras.mapSource=raster.source||"";extras.mapAttribution=raster.attribution||""
         const plots=Trial.reportPlots(snapshot,extras)
         extras.plotKeys=Object.keys(plots)
+        if(extras.mapSource&&!extras.plotKeys.includes("route"))extras.plotKeys.push("route")
         const t=Trial.reportHtml(snapshot,new Date().toISOString(),extras)
-        const bytes=pdfReport.renderHtml(t,JSON.stringify(plots))
+        const bytes=pdfReport.renderHtml(t,JSON.stringify(plots),raster.image||null)
         if(bytes.byteLength===0||bytes.length===0){notice="PDF konnte nicht erzeugt werden.";return}
         FileExchange.saveContent(bytes,"application/pdf","pdf","Enroute-NBG-Testplanung")
     }
@@ -690,11 +698,13 @@ Page {
             }
             return
         }
+        if(action.type==="briefing.clear"){const next=JSON.parse(JSON.stringify(session));next.selectedIssue="";session=next;return}
         if(action.type==="briefing.select"){
             const issue=viewSnapshot.issues.find(i=>i.id===action.id)
             if(!issue)return
             let next=JSON.parse(JSON.stringify(session));next.selectedIssue=issue.id
             if(Number.isInteger(issue.leg)&&issue.leg>=0&&issue.leg<nativeRows.length){next.selectedLeg=issue.leg;focusLegRequested(issue.leg)}
+            if(action.target==="map")mapHintsVisible=true
             session=next;return
         }
         if(action.type==="native.routeEdit"){
@@ -892,7 +902,7 @@ Page {
                         }
                     }
                     MapItemView{
-                        model:page.phaseMarkers
+                        model:page.mapHintsVisible?page.phaseMarkers:[]
                         delegate:MapQuickItem{
                             id:phaseMarker
                             required property var modelData
@@ -901,6 +911,28 @@ Page {
                                 spacing:3
                                 Rectangle{width:10;height:10;radius:5;color:"#23686b";border.color:"white"}
                                 Label{text:phaseMarker.modelData.name+(page.displayTrajectory.kind==="calculated"?" · Plan":" · Schätzung");font.pixelSize:10;color:"#203638";padding:2;background:Rectangle{color:"white";radius:3}}
+                            }
+                        }
+                    }
+                    MapItemView{
+                        model:page.mapHintsVisible?page.nativeRows.map((l,i)=>{
+                            const issues=page.viewSnapshot.issues.filter(a=>a.leg===i)
+                            return {index:i,count:issues.length,selected:issues.some(a=>a.id===page.session.selectedIssue),
+                                coordinate:l.a.atDistanceAndAzimuth(l.a.distanceTo(l.b)/2,l.a.azimuthTo(l.b))}
+                        }).filter(r=>r.count>0):[]
+                        delegate:MapQuickItem{
+                            id:hintMarker
+                            required property var modelData
+                            coordinate:modelData.coordinate;anchorPoint.x:0;anchorPoint.y:25
+                            sourceItem:Button{
+                                text:"! "+(hintMarker.modelData.index+1)+" · "+hintMarker.modelData.count
+                                font.pixelSize:10
+                                padding:5
+                                background:Rectangle{color:hintMarker.modelData.selected?"#ffe4a8":"#effff4dc";border.color:"#a8782d";radius:5}
+                                onClicked:{
+                                    page.dispatch({type:"route.selectLeg",index:hintMarker.modelData.index})
+                                    workspace.selectSection(1)
+                                }
                             }
                         }
                     }
@@ -1001,12 +1033,19 @@ Page {
                         }
                     }
                 }
-                Column{
-                    anchors.right:parent.right;anchors.top:parent.top;anchors.margins:4;spacing:3
+                Rectangle{
+                    anchors.right:parent.right;anchors.top:parent.top;anchors.margins:6
+                    width:mapTools.implicitWidth+8;height:mapTools.implicitHeight+8
+                    color:"#dffafafa";border.color:"#60809393";radius:8
+                    Rectangle{anchors.fill:parent;anchors.topMargin:3;anchors.leftMargin:2;z:-1;radius:8;color:"#30000000"}
+                    Column{
+                    id:mapTools;anchors.centerIn:parent;spacing:1
                     ToolButton{text:"+";Accessible.name:"Vergrößern";onClicked:flightMap.zoomLevel=Math.min(flightMap.maximumZoomLevel,flightMap.zoomLevel+1)}
                     ToolButton{text:"−";Accessible.name:"Verkleinern";onClicked:flightMap.zoomLevel=Math.max(flightMap.minimumZoomLevel,flightMap.zoomLevel-1)}
                     ToolButton{text:"N";Accessible.name:"Nord / Route zentrieren";onClicked:{flightMap.bearing=0;mapPane.fitRoute()}}
                     ToolButton{text:page.mapFull?"↙":"⛶";Accessible.name:page.mapFull?"Karten-Vollbild beenden":"Karte im Vollbild";onClicked:page.dispatch({type:"map.full"})}
+                    ToolButton{text:page.mapHintsVisible?"!":"!̸";checkable:true;checked:page.mapHintsVisible;Accessible.name:page.mapHintsVisible?"Planungshinweise ausblenden":"Planungshinweise einblenden";onClicked:page.mapHintsVisible=!page.mapHintsVisible}
+                    }
                 }
                 Row{
                     anchors.left:parent.left;anchors.bottom:parent.bottom;anchors.margins:4;spacing:3

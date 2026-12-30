@@ -24,6 +24,7 @@
 #include <QFuture>
 #include <QGeoRectangle>
 #include <QImage>
+#include <QVariantMap>
 #include <QProperty>
 #include <QQmlEngine>
 #include <QStandardPaths>
@@ -338,6 +339,8 @@ public:
      * and not Airspace*.
      */
     [[nodiscard]] Q_INVOKABLE QVariantList airspacesAtPosition(const QGeoCoordinate &position);
+    // Local raster chart export. No changes to the current map or network requests.
+    Q_INVOKABLE QVariantMap planningRasterMap(const QVariantList& waypoints);
 
     /*! \brief Find closest waypoint to a given position
      *

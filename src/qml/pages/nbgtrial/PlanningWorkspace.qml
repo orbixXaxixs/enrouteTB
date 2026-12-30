@@ -127,6 +127,24 @@ Item {
                         Button{Layout.fillWidth:true;text:"Wegpunkt suchen";onClicked:root.intent({type:"route.search"})}
                         Button{Layout.fillWidth:true;text:root.profileOpen?"Karte anzeigen":"Streckenprofil";onClicked:root.profileOpen=!root.profileOpen}
                     }
+                    Rectangle{
+                        Layout.fillWidth:true;Layout.leftMargin:8;Layout.rightMargin:8
+                        id:activeHint
+                        readonly property var issue:root.snapshot.issues.find(i=>i.id===root.snapshot.selectedIssue)
+                        visible:!!issue
+                        implicitHeight:visible?selectedBody.implicitHeight+14:0
+                        radius:5;color:theme.amberBackground;border.color:theme.border
+                        ColumnLayout{
+                            id:selectedBody;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:7
+                            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;font.bold:true;color:theme.ink;text:activeHint.issue?activeHint.issue.text:""}
+                            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;color:theme.muted;text:activeHint.issue?activeHint.issue.detail:""}
+                            RowLayout{
+                                Button{text:"Zum Briefing";onClicked:root.selectSection(1)}
+                                Item{Layout.fillWidth:true}
+                                ToolButton{text:"×";Accessible.name:"Ausgewählten Hinweis schließen";onClicked:root.intent({type:"briefing.clear"})}
+                            }
+                        }
+                    }
                     Item {
                         id:mapViewport
                         property bool gestureActive: root.profileOpen?!!(profileLoader.item&&profileLoader.item.gestureActive===true):!!(mapLoader.item&&mapLoader.item.gestureActive===true)
@@ -160,7 +178,7 @@ Item {
                 ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
                 BriefingPanel {
                     id:briefBody;x:8;y:8;width:Math.max(0,briefScroll.availableWidth-16);snapshot:root.snapshot
-                    onIntent:function(action){if(action.type==="briefing.select"){root.profileOpen=true;root.selectSection(0)}root.intent(action)}
+                    onIntent:function(action){if(action.type==="briefing.select"){root.profileOpen=action.target!=="map";root.selectSection(0);routeScroll.contentItem.contentY=0}root.intent(action)}
                 }
             }
             PerformancePanel {id:performanceBody;snapshot:root.snapshot;compact:root.compact;onIntent:action=>root.intent(action)}

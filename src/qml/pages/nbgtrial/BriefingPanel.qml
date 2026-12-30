@@ -16,24 +16,60 @@ ColumnLayout {
         currentIndex:root.filter;onCurrentIndexChanged:root.filter=currentIndex
         Repeater{model:["Hinweise","Wetter","NOTAM","Plätze"];TabButton{required property string modelData;width:briefTabs.width/4;leftPadding:0;rightPadding:0;text:modelData;font.pixelSize:11}}
     }
+    function group(issue){
+        return issue.severity==="warning"||issue.severity==="attention"?0:
+            issue.severity==="unknown"||issue.severity==="error"||issue.severity==="blocking"?1:2
+    }
+    readonly property var groups:[{title:"Warnungen",color:"#a33d32",bg:"#fff1eb"},
+        {title:"Offene Prüfungen",color:"#97651b",bg:"#fff6e2"},{title:"Informationen",color:"#246d75",bg:"#eef6f5"}]
     ColumnLayout{
         visible:root.filter===0;Layout.fillWidth:true;Layout.minimumWidth:0;spacing:6
+        Label{visible:!root.snapshot.issues.length;Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;text:"Keine Hinweise aus der aktuellen Stichprobenprüfung. Kein vollständiges Briefing."}
         Repeater{
-            model:root.snapshot.issues
-            delegate:Rectangle{
-                id:card
+            model:root.groups
+            delegate:ColumnLayout{
+                id:groupBox
                 required property var modelData
-                property bool expanded:false
-                Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:issueBody.implicitHeight+12
-                radius:6;color:root.snapshot.selectedIssue===modelData.id?theme.amberBackground:theme.background
-                border.color:root.snapshot.selectedIssue===modelData.id?"#d3a24b":theme.border
-                ColumnLayout{
-                    id:issueBody;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:6;spacing:3
-                    Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:card.modelData.severity==="warning"||card.modelData.severity==="attention"?"Warnung":"Offen";color:theme.amber;font.bold:true;font.pixelSize:11}
-                    Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:card.modelData.text;font.bold:true;color:theme.ink}
-                    Label{Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;text:card.expanded?card.modelData.detail:card.modelData.detail.split("\n")[0];color:theme.muted;font.pixelSize:12}
-                    ToolButton{visible:card.modelData.detail.indexOf("\n")>=0;text:card.expanded?"Details ausblenden":"Weitere Details";font.pixelSize:11;onClicked:card.expanded=!card.expanded}
-                    Button{visible:card.modelData.leg!==null;Layout.fillWidth:true;Layout.minimumWidth:0;text:"Auf Karte / Profil zeigen";font.pixelSize:11;onClicked:root.intent({type:"briefing.select",id:card.modelData.id})}
+                required property int index
+                readonly property var entries:root.snapshot.issues.filter(i=>root.group(i)===groupBox.index)
+                visible:entries.length>0;Layout.fillWidth:true;spacing:4
+                RowLayout{
+                    Layout.fillWidth:true
+                    Label{Layout.fillWidth:true;text:groupBox.modelData.title;font.bold:true;color:groupBox.modelData.color}
+                    Label{text:groupBox.entries.length;color:groupBox.modelData.color;font.bold:true}
+                }
+                Repeater{
+                    model:groupBox.entries
+                    delegate:Rectangle{
+                        id:card
+                        required property var modelData
+                        property bool expanded:root.snapshot.selectedIssue===modelData.id
+                        Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:issueBody.implicitHeight+12
+                        radius:6;color:groupBox.modelData.bg;border.color:theme.border
+                        Rectangle{width:3;anchors.left:parent.left;anchors.top:parent.top;anchors.bottom:parent.bottom;color:groupBox.modelData.color;radius:2}
+                        ColumnLayout{
+                            id:issueBody;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:8;spacing:4
+                            AbstractButton{
+                                Layout.fillWidth:true;implicitHeight:head.implicitHeight;onClicked:card.expanded=!card.expanded
+                                contentItem:RowLayout{
+                                    id:head
+                                    ColumnLayout{
+                                        Layout.fillWidth:true;spacing:2
+                                        Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:card.modelData.text;font.bold:true;color:theme.ink}
+                                        Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:groupBox.modelData.color;font.pixelSize:11
+                                            text:(Number.isInteger(card.modelData.leg)?"Abschnitt "+(card.modelData.leg+1)+" · ":"")+(card.modelData.category||"Hinweis")}
+                                    }
+                                    Label{text:card.expanded?"▴":"▾";color:groupBox.modelData.color;font.pixelSize:16}
+                                }
+                            }
+                            Label{visible:card.expanded;Layout.fillWidth:true;wrapMode:Text.Wrap;textFormat:Text.PlainText;text:card.modelData.detail||"";color:theme.muted;font.pixelSize:12}
+                            RowLayout{
+                                visible:card.expanded&&Number.isInteger(card.modelData.leg);Layout.fillWidth:true
+                                Button{Layout.fillWidth:true;text:"Karte";font.pixelSize:11;onClicked:root.intent({type:"briefing.select",id:card.modelData.id,target:"map"})}
+                                Button{Layout.fillWidth:true;text:"Profil";font.pixelSize:11;onClicked:root.intent({type:"briefing.select",id:card.modelData.id,target:"profile"})}
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -304,3 +304,35 @@ test("structured PDF uses one snapshot, explicitly distinguishes fuel and weight
  assert.equal(v.fuel.arrivalL,c.fuel.arrivalL);
  assert.equal(v.mass.rampKg,c.mass.ramp?c.mass.ramp.massKg:null);
 });
+
+test("display-only hierarchy clips Echo against C/D/CTR without hiding special-use areas or changing alerts",()=>{
+ const rp=vm.createContext({});
+ vm.runInContext(fs.readFileSync(require.resolve(dir+"../RouteProfile.js"),"utf8").replace(/^\.pragma library\s*/,""),rp);
+ const echo={name:"E TEST",category:"E",lower:"1000 AGL",upper:"6000 MSL"};
+ const ctr={name:"CTR TEST",category:"CTR",lower:"GND",upper:"2500 MSL"};
+ const c={name:"C TEST",category:"C",lower:"3500 MSL",upper:"4500 MSL"};
+ const rmz={name:"RMZ TEST",category:"RMZ",lower:"GND",upper:"4000 MSL"};
+ const sample=[{distance:0,terrain:100,spaces:[echo,ctr,c,rmz]},{distance:1,terrain:200,spaces:[echo,ctr,c,rmz]},{distance:2,terrain:100,spaces:[echo]}];
+ const raw=rp.airspaceRegions(sample,1013.25),visual=rp.visualRegions(sample,1013.25);
+ const rawEcho=raw.find(r=>r.category==="E");assert.equal(rawEcho.parts[0].lo,1100);
+ const parts=visual.filter(r=>r.category==="E").flatMap(r=>r.parts);
+ const atStart=parts.filter(p=>p.left===0);
+ assert.deepEqual(Array.from(atStart,p=>[p.lo,p.hi,p.drawLo,p.drawHi]),[[2500,3500,false,false],[4500,6000,false,true]]);
+ assert.ok(parts.some(p=>p.left===1.5&&p.lo===1100&&p.hi===6000&&p.drawLo&&p.drawHi));
+ assert.equal(visual.filter(r=>r.category==="RMZ").length,1);
+ assert.equal(rawEcho.parts[0].hi,6000);
+});
+test("PDF plot uses route waypoints, same clipped bands, flight phases and fuel values",()=>{
+ const t=template(),s=B.sessionForRoute(S.demo(),["A","B","C"],2500,{"0":1700,"1":2300},"",1);
+ const i=input(s,t,"route"),c=E.calculate(i),v=T.project(s,c,i);
+ const profileRegions=[{name:"CTR SYNTHETIC",category:"CTR",parts:[{left:0,right:10,lo:0,hi:2500}]}];
+ const plots=T.reportPlots(v,{coords:[[50,1],[50.1,1.1],[50.2,1.2]],samples:[{distance:0,terrain:100},{distance:1,terrain:200}],profileRegions});
+ assert.equal(plots.profile.stations[0].name,"Start · A");
+ assert.equal(plots.profile.stations[2].name,"Ziel · C");
+ assert.deepEqual(plots.profile.bands,profileRegions);
+ assert.equal(plots.profile.targets[0].ft,1700);
+ assert.equal(plots.profile.targets[1].ft,2300);
+ assert.equal(plots.route.routeMarkers[2].name,"Ziel · C");
+ assert.match(T.reportHtml(v,"2000-01-01",{mapSource:"Synthetic ICAO",mapAttribution:"Synthetic source",plotKeys:Object.keys(plots)}),/Lokale Rasterkarte: Synthetic ICAO · Synthetic source/);
+ assert.match(T.reportHtml(v,"2000-01-01",{plotKeys:Object.keys(plots)}),/Keine passende lokale Rasterkarte/);
+});

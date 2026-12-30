@@ -121,7 +121,7 @@ Rectangle {
             }
             c.save();c.beginPath();c.rect(leftMargin,0,plotWidth,plotHeight);c.clip()
             const samples=root.samples
-            const regions=RP.airspaceRegions(samples,root.qnh)
+            const regions=RP.visualRegions(samples,root.qnh)
             // Plot a continuous outline rather than a stack of faint stripes.
             // Large controlled regions are painted before smaller overlays.
             const sorted=RP.paintOrder(regions)
@@ -136,6 +136,16 @@ Rectangle {
                 }
                 c.strokeStyle=region.style.line;c.lineWidth=RP.regionPriority(region)===0?1:1.5
                 if(typeof c.setLineDash==="function")c.setLineDash(RP.regionPriority(region)===0?[4,3]:[])
+                if(region.clippedEcho){
+                    // Do not outline artificial subtraction edges. Both original
+                    // AGL boundaries stop wherever a higher class masks them.
+                    for(const p of visible){
+                        if(p.drawLo&&p.lo>=0&&p.lo<=limit){c.beginPath();c.moveTo(byNm(p.left),py(p.lo));c.lineTo(byNm(p.right),py(p.lo));c.stroke()}
+                        if(p.drawHi&&p.hi>=0&&p.hi<=limit){c.beginPath();c.moveTo(byNm(p.left),py(p.hi));c.lineTo(byNm(p.right),py(p.hi));c.stroke()}
+                    }
+                    if(typeof c.setLineDash==="function")c.setLineDash([])
+                    continue
+                }
                 c.beginPath()
                 for(let j=0;j<visible.length;j++){
                     const p=visible[j],lo=Math.max(0,p.lo)

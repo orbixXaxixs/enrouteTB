@@ -22,6 +22,11 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QImage>
+#include <QPainter>
+#include <QPainterPath>
+#include <QTextDocument>
+#include <QFontMetricsF>
+#include <limits>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -951,4 +956,104 @@ GeoMaps::GeoMapProvider::aviationDataCacheResult GeoMaps::GeoMapProvider::fillAv
     std::sort(newWaypoints.begin(), newWaypoints.end(), [](const Waypoint& first, const Waypoint& second) {return first.name() < second.name(); });
 
     return {newWaypoints, buildWaypointIndex(newWaypoints), newAirspaces, newGeoJSON};
+}
+
+// Local-only chart rendering. Use an installed ICAO raster by name when it
+// covers the route; otherwise try the selected raster. Never call a remote map
+// service and never export an incomplete mosaic as a complete chart.
+QVariantMap GeoMaps::GeoMapProvider::planningRasterMap(const QVariantList& waypoints)
+{
+    if (waypoints.size()<2 || waypoints.size()>100) return {};
+    constexpr int width=1200,height=560;
+    constexpr double pi=3.14159265358979323846;
+    QList<QPointF> points;
+    QStringList names;
+    double refLon=0, xmin=1e9,ymin=1e9,xmax=-1e9,ymax=-1e9;
+    for (const auto& value:waypoints) {
+        const auto row=value.toMap();
+        bool latOk=false,lonOk=false;
+        const double lat=row.value(u"lat"_s).toDouble(&latOk),lon=row.value(u"lon"_s).toDouble(&lonOk);
+        if (!latOk||!lonOk||!std::isfinite(lat)||!std::isfinite(lon)||std::abs(lat)>85.0||std::abs(lon)>180.0) return {};
+        if (points.isEmpty()) refLon=lon;
+        const double unwrapped=refLon+std::remainder(lon-refLon,360.0);
+        const double x=(unwrapped+180.0)/360.0;
+        const double y=(1.0-std::asinh(std::tan(lat*pi/180.0))/pi)/2.0;
+        points.append(QPointF(x,y));names.append(row.value(u"name"_s).toString().left(60));
+        xmin=std::min(xmin,x);xmax=std::max(xmax,x);ymin=std::min(ymin,y);ymax=std::max(ymax,y);
+    }
+    const double centerX=(xmin+xmax)/2,centerY=(ymin+ymax)/2;
+    const double ratio=double(width)/height;
+    // Leave room for place names. Maintain Mercator aspect ratio.
+    const double spanX=std::max({(xmax-xmin)*1.32,(ymax-ymin)*1.32*ratio,0.00012});
+    const double spanY=spanX/ratio;
+    xmin=centerX-spanX/2;xmax=centerX+spanX/2;
+    ymin=centerY-spanY/2;ymax=centerY+spanY/2;
+    if (ymin<0||ymax>1||spanX>=1) return {};
+    const auto pixel=[&](const QPointF& p){return QPointF((p.x()-xmin)*width/spanX,(p.y()-ymin)*height/spanY);};
+    const auto all=m_baseMapRasterTiles.value();
+    QList<QSharedPointer<FileFormats::MBTILES>> candidates;
+    for (const auto& mbt:all) {
+        const QString name=QFileInfo(mbt->fileName()).baseName();
+        if (name.contains(u"ICAO"_s,Qt::CaseInsensitive)) candidates.append(mbt);
+    }
+    if (!currentRasterMap().isEmpty()) for(const auto& mbt:all)
+        if (QFileInfo(mbt->fileName()).baseName()==currentRasterMap()&&!candidates.contains(mbt)) candidates.append(mbt);
+    for(const auto& mbt:candidates) {
+        if (mbt->format()!=FileFormats::MBTILES::Raster) continue;
+        const auto meta=mbt->metaData();
+        bool minOk=false,maxOk=false;
+        const int low=meta.value(u"minzoom"_s).toInt(&minOk),high=meta.value(u"maxzoom"_s).toInt(&maxOk);
+        const int tileSize=mbt->tileSize();
+        if(!minOk||!maxOk||low<0||high<low||high>22||tileSize<128||tileSize>2048) continue;
+        const int ideal=int(std::ceil(std::log2(width/(spanX*tileSize))));
+        for(int z=std::clamp(ideal,low,high);z>=low;--z){
+            const int n=1<<z;
+            const int x0=int(std::floor(xmin*n)),x1=int(std::ceil(xmax*n))-1,
+                      y0=int(std::floor(ymin*n)),y1=int(std::ceil(ymax*n))-1;
+            if(y0<0||y1>=n||x1<x0||y1<y0||(qint64(x1)-x0+1)*(qint64(y1)-y0+1)>36)continue;
+            QImage mosaic(width,height,QImage::Format_ARGB32_Premultiplied);
+            mosaic.fill(Qt::white);
+            QPainter painter(&mosaic);painter.setRenderHint(QPainter::SmoothPixmapTransform);
+            bool complete=true;
+            for(int y=y0;y<=y1&&complete;++y)for(int x=x0;x<=x1;++x){
+                const int wrapped=(x%n+n)%n;
+                const QImage tile=QImage::fromData(mbt->tile(z,wrapped,y));
+                if(tile.isNull()){complete=false;break;}
+                const QPointF topLeft=pixel(QPointF(double(x)/n,double(y)/n));
+                const QPointF bottomRight=pixel(QPointF(double(x+1)/n,double(y+1)/n));
+                painter.drawImage(QRectF(topLeft,bottomRight),tile);
+            }
+            if(!complete){painter.end();continue;}
+            painter.setRenderHint(QPainter::Antialiasing);
+            QPainterPath route;route.moveTo(pixel(points.first()));
+            for(qsizetype i=1;i<points.size();++i)route.lineTo(pixel(points[i]));
+            painter.strokePath(route,QPen(Qt::white,8,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+            const QColor magenta("#b12c96");
+            painter.strokePath(route,QPen(magenta,4,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+            QFont f=painter.font();f.setPixelSize(18);f.setBold(true);painter.setFont(f);
+            const QFontMetricsF fm(f);
+            QList<QRectF> occupied;
+            for(qsizetype i=0;i<points.size();++i){
+                const QPointF pt=pixel(points[i]);
+                painter.setPen(QPen(magenta,3));painter.setBrush(Qt::white);painter.drawEllipse(pt,6,6);
+                QString label=(i==0?u"Start · "_s:i==points.size()-1?u"Ziel · "_s:QString::number(i)+u" · "_s)+names[i];
+                label=fm.elidedText(label,Qt::ElideRight,260);
+                const double w=fm.horizontalAdvance(label)+12,h=26;
+                QRectF box(std::clamp(pt.x()+9,3.0,double(width)-w-3),std::clamp(pt.y()-h-4,3.0,double(height)-h-3),w,h);
+                for(int attempt=0;attempt<5;++attempt){
+                    bool overlap=false;for(const auto& used:occupied)if(used.intersects(box)){overlap=true;break;}
+                    if(!overlap)break;
+                    box.moveTop(std::clamp(box.top()+h+3,3.0,double(height)-h-3));
+                }
+                occupied.append(box);
+                painter.setPen(Qt::NoPen);painter.setBrush(QColor(255,255,255,225));painter.drawRoundedRect(box,4,4);
+                painter.setPen(magenta);painter.drawText(box.adjusted(6,0,-6,0),Qt::AlignVCenter|Qt::AlignLeft,label);
+            }
+            painter.end();
+            QTextDocument doc;doc.setHtml(mbt->attribution());
+            return {{u"image"_s,QVariant::fromValue(mosaic)},{u"source"_s,QFileInfo(mbt->fileName()).baseName()},
+                {u"attribution"_s,doc.toPlainText().left(2000)}};
+        }
+    }
+    return {};
 }
