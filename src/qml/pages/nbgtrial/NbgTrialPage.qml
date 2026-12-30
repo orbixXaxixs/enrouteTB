@@ -94,11 +94,23 @@ Page {
         property string activeJson:""
         property string runwayInputsJson:""
         property string windSnapshotJson:""
+        property string acknowledgementsJson:""
     }
     FlightPlanningReport{id:pdfReport}
     property bool initialized: false
     property int revision: 0
     property double nowEpoch: Date.now()/1000
+    property double acknowledgementClock: Date.now()/1000
+    Timer{interval:60000;repeat:true;running:page.visible;onTriggered:page.acknowledgementClock=Date.now()/1000}
+    readonly property string acknowledgementScope: JSON.stringify([nativeWaypointKey,aircraftSnapshot,
+        route.legs.map(l=>l.altitudeFtMSL),template.plan,template.wind,template.route.mode,
+        cachedWeather?cachedWeather.downloaded:null,frozenMetars,effectiveProfileQnh,
+        Qt.formatDateTime(NOTAMProvider.lastUpdate,"yyyy-MM-dd HH:mm:ss"),wx.reason||""])
+    onAcknowledgementScopeChanged: if(initialized){
+        // No old confirmations revive after editing and then undoing the plan.
+        clearAcknowledgements()
+    }
+    function clearAcknowledgements(){draftSettings.acknowledgementsJson=""}
     property var session: Bridge.sessionForRoute(State.demo(),[],null,{},"",0)
     property var template: Bridge.blankTemplate(Profile.adapt({},{}),{},null,null,null)
     readonly property var nativeProfile: AircraftData.fromAircraft(Navigator.aircraft)
@@ -265,6 +277,8 @@ Page {
             view.issues=view.issues.concat([{id:"map-coverage",category:"Datenqualität",severity:"unknown",leg:null,text:"Kartengrundlage teilweise ungeprüft",
                 detail:profileSummary.gaps+" Geländelücken · "+profileSummary.unknown+" Abtastungen ohne Luftraumdaten · "+profileSummary.unknownBands+" nicht aufgelöste Höhenbegrenzungen"}])
         view.rawIssues=(view.rawIssues||[]).concat(profileSummary.issues)
+        view.issues=view.issues.map(i=>Object.assign({},i,{acknowledgedAt:Bridge.acknowledgementEntry(
+            draftSettings.acknowledgementsJson,acknowledgementScope,i,acknowledgementClock)}))
         view.briefingLocations=routeBriefingLocations
         view.aircraft=nativeProfile.name||view.aircraft
         if(AircraftData.validRunwayTable(nativeProfile.runwayTableJson)){
@@ -287,8 +301,8 @@ Page {
     }
     Connections {
         target:GeoMapProvider
-        function onTerrainMapTilesChanged(){if(page.initialized)page.queueProfile()}
-        function onGeoJSONChanged(){if(page.initialized){page.queueProfile();workspace.reloadMap()}}
+        function onTerrainMapTilesChanged(){if(page.initialized){page.clearAcknowledgements();page.queueProfile()}}
+        function onGeoJSONChanged(){if(page.initialized){page.clearAcknowledgements();page.queueProfile();workspace.reloadMap()}}
         function onStyleFileURLChanged(){if(page.initialized)workspace.reloadMap()}
     }
     function queueProfile(){
@@ -374,7 +388,7 @@ Page {
     }
     function resetRouteOnly(){
         // Keep aircraft, loading, fuel, departure, weather cache and runway inputs.
-        waitingWind=false;waitingMetar=-1;undoEdit=null
+        waitingWind=false;waitingMetar=-1;undoEdit=null;clearAcknowledgements()
         const common=session.altitudeFt
         heightRouteKey="";lastLegHeights={}
         Navigator.flightRoute.clear()
@@ -390,7 +404,7 @@ Page {
     function deleteDraft(){
         // Explicit new flight: remove only the planner's draft/flight state.
         // Saved aircraft profiles and externally saved route files are untouched.
-        waitingWind=false;waitingMetar=-1;undoEdit=null;profileQnh=NaN
+        waitingWind=false;waitingMetar=-1;undoEdit=null;profileQnh=NaN;draftSettings.acknowledgementsJson=""
         frozenWindRaw="";frozenMetars=[];heightRouteKey="";lastLegHeights={}
         draftSettings.draftJson="";draftSettings.windSnapshotJson="";draftSettings.runwayInputsJson=""
         Navigator.flightRoute.clear()
@@ -698,14 +712,23 @@ Page {
             }
             return
         }
+        if(action.type==="briefing.acknowledge"||action.type==="briefing.reopen"){
+            const issue=viewSnapshot.issues.find(i=>i.id===action.id)
+            if(!issue)return
+            acknowledgementClock=Date.now()/1000
+            draftSettings.acknowledgementsJson=Bridge.setAcknowledgement(draftSettings.acknowledgementsJson,
+                acknowledgementScope,issue,acknowledgementClock,action.type==="briefing.acknowledge")
+            draftSettings.sync()
+            return
+        }
         if(action.type==="briefing.clear"){const next=JSON.parse(JSON.stringify(session));next.selectedIssue="";session=next;return}
         if(action.type==="briefing.select"){
             const issue=viewSnapshot.issues.find(i=>i.id===action.id)
             if(!issue)return
             let next=JSON.parse(JSON.stringify(session));next.selectedIssue=issue.id
-            if(Number.isInteger(issue.leg)&&issue.leg>=0&&issue.leg<nativeRows.length){next.selectedLeg=issue.leg;focusLegRequested(issue.leg)}
+            if(Number.isInteger(issue.leg)&&issue.leg>=0&&issue.leg<nativeRows.length){next.selectedLeg=issue.leg}
             if(action.target==="map")mapHintsVisible=true
-            session=next;return
+            session=next;if(Number.isInteger(issue.leg))focusLegRequested(issue.leg);return
         }
         if(action.type==="native.routeEdit"){
             Global.stackView.push(Qt.resolvedUrl("../FlightRouteEditor.qml"),{initialWindTab:false,planningAccessory:true});return
@@ -785,6 +808,7 @@ Page {
             Item {
                 id: mapPane
                 property bool editMode:false
+                readonly property var activeIssue:page.viewSnapshot.issues.find(i=>i.id===page.session.selectedIssue)
                 property var hit:null
                 property point dragStart:Qt.point(0,0)
                 property point dragEnd:Qt.point(0,0)
@@ -914,24 +938,49 @@ Page {
                             }
                         }
                     }
+                    // Highlight sampled flight-line encounters, not an invented airspace boundary.
+                    MapPolyline{
+                        line.width:11;line.color:"#80d29a37"
+                        path:{
+                            const i=mapPane.activeIssue
+                            if(!i||!page.mapHintsVisible||!State.finite(i.firstNM)||!State.finite(i.lastNM)||i.firstNM===i.lastNM)return []
+                            const a=page.coordinateAtDistance(i.firstNM),b=page.coordinateAtDistance(i.lastNM)
+                            return a.isValid&&b.isValid?[a,b]:[]
+                        }
+                    }
                     MapItemView{
-                        model:page.mapHintsVisible?page.nativeRows.map((l,i)=>{
-                            const issues=page.viewSnapshot.issues.filter(a=>a.leg===i)
-                            return {index:i,count:issues.length,selected:issues.some(a=>a.id===page.session.selectedIssue),
-                                coordinate:l.a.atDistanceAndAzimuth(l.a.distanceTo(l.b)/2,l.a.azimuthTo(l.b))}
-                        }).filter(r=>r.count>0):[]
+                        model:page.mapHintsVisible?page.viewSnapshot.issues.filter(i=>Number.isInteger(i.leg)&&i.leg>=0&&i.leg<page.nativeRows.length).map((i,index,all)=>{
+                            const l=page.nativeRows[i.leg]
+                            const coordinate=State.finite(i.firstNM)?page.coordinateAtDistance(i.firstNM):l.a.atDistanceAndAzimuth(l.a.distanceTo(l.b)/2,l.a.azimuthTo(l.b))
+                            const offset=all.slice(0,index).filter(j=>j.leg===i.leg&&j.firstNM===i.firstNM).length
+                            return {issue:i,coordinate:coordinate,offset:offset}
+                        }).filter(i=>i.coordinate.isValid):[]
                         delegate:MapQuickItem{
                             id:hintMarker
                             required property var modelData
-                            coordinate:modelData.coordinate;anchorPoint.x:0;anchorPoint.y:25
-                            sourceItem:Button{
-                                text:"! "+(hintMarker.modelData.index+1)+" · "+hintMarker.modelData.count
-                                font.pixelSize:10
-                                padding:5
-                                background:Rectangle{color:hintMarker.modelData.selected?"#ffe4a8":"#effff4dc";border.color:"#a8782d";radius:5}
+                            coordinate:modelData.coordinate;anchorPoint.x:14;anchorPoint.y:32+modelData.offset*28
+                            z:20
+                            sourceItem:AbstractButton{
+                                width:28;height:28
+                                Accessible.name:hintMarker.modelData.issue.text
+                                background:Rectangle{
+                                    radius:14;color:hintMarker.modelData.issue.id===page.session.selectedIssue?"#ffe4a8":"#fffaf0"
+                                    border.color:"#a8782d";border.width:hintMarker.modelData.issue.id===page.session.selectedIssue?2:1
+                                }
+                                contentItem:Label{
+                                    text:"⚠";font.pixelSize:17;font.bold:true;color:"#a8782d"
+                                    horizontalAlignment:Text.AlignHCenter;verticalAlignment:Text.AlignVCenter
+                                }
+                                Rectangle{
+                                    visible:!!hintMarker.modelData.issue.acknowledgedAt
+                                    anchors.right:parent.right;anchors.bottom:parent.bottom;width:12;height:12;radius:6;color:"#34834e"
+                                    Label{anchors.centerIn:parent;text:"✓";font.pixelSize:9;color:"white"}
+                                }
                                 onClicked:{
-                                    page.dispatch({type:"route.selectLeg",index:hintMarker.modelData.index})
-                                    workspace.selectSection(1)
+                                    const next=JSON.parse(JSON.stringify(page.session))
+                                    next.selectedIssue=hintMarker.modelData.issue.id
+                                    next.selectedLeg=hintMarker.modelData.issue.leg
+                                    page.session=next
                                 }
                             }
                         }
@@ -959,7 +1008,12 @@ Page {
                         if(mapPane.lastPointCount<2&&page.nativePath.length>=2)Qt.callLater(mapPane.fitRoute)
                         mapPane.lastPointCount=page.nativePath.length;mapPane.hit=null;dragCanvas.requestPaint()
                     }
-                    function onFocusLegRequested(index){mapPane.focusLeg(index)}
+                    function onFocusLegRequested(index){
+                        const issue=page.viewSnapshot.issues.find(i=>i.id===page.session.selectedIssue)
+                        const c=issue&&State.finite(issue.firstNM)?page.coordinateAtDistance(issue.firstNM):QtPositioning.coordinate()
+                        if(c.isValid&&flightMap.mapReady)flightMap.center=c
+                        else mapPane.focusLeg(index)
+                    }
                 }
                 Canvas{
                     id:dragCanvas;anchors.fill:parent
@@ -1034,6 +1088,33 @@ Page {
                     }
                 }
                 Rectangle{
+                    visible:page.mapHintsVisible&&!mapPane.editMode
+                    anchors.left:parent.left;anchors.leftMargin:56;anchors.top:parent.top;anchors.topMargin:8
+                    height:30;width:Math.min(countLabel.implicitWidth+16,Math.max(0,mapPane.width-114))
+                    radius:7;color:"#efffffff";border.color:"#9aa9a5"
+                    Label{id:countLabel;anchors.centerIn:parent;width:parent.width-12;elide:Text.ElideRight;horizontalAlignment:Text.AlignHCenter
+                        text:page.viewSnapshot.issues.filter(i=>!i.acknowledgedAt).length+" offene Hinweise";font.pixelSize:12;color:"#344b48"}
+                    TapHandler{onTapped:{if(page.mapFull)page.dispatch({type:"map.full"});workspace.selectSection(1)}}
+                }
+                Rectangle{
+                    id:mapIssueCard
+                    visible:page.mapHintsVisible&&!mapPane.editMode&&!!mapPane.activeIssue
+                    anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:parent.bottom
+                    anchors.leftMargin:6;anchors.rightMargin:6;anchors.bottomMargin:6
+                    height:hintBody.implicitHeight+12;radius:8;color:"#fafffdf8";border.color:"#cdb986";z:30
+                    Rectangle{width:3;anchors.left:parent.left;anchors.top:parent.top;anchors.bottom:parent.bottom;color:"#c18a2b";radius:2}
+                    ColumnLayout{
+                        id:hintBody;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:6;spacing:2
+                        RowLayout{
+                            Layout.fillWidth:true
+                            Label{Layout.fillWidth:true;text:mapPane.activeIssue?mapPane.activeIssue.text:"";font.bold:true;font.pixelSize:12;wrapMode:Text.Wrap;maximumLineCount:2;elide:Text.ElideRight}
+                            ToolButton{text:"×";implicitHeight:30;Accessible.name:"Hinweis schließen";onClicked:page.dispatch({type:"briefing.clear"})}
+                        }
+                        Label{Layout.fillWidth:true;text:mapPane.activeIssue?(mapPane.activeIssue.acknowledgedAt?"Gelesen · weiterhin prüfen · ":"")+mapPane.activeIssue.detail:"";font.pixelSize:11;wrapMode:Text.Wrap;maximumLineCount:2;elide:Text.ElideRight}
+                        ToolButton{text:"Details im Briefing →";font.pixelSize:11;implicitHeight:30;onClicked:{if(page.mapFull)page.dispatch({type:"map.full"});workspace.selectSection(1)}}
+                    }
+                }
+                Rectangle{
                     anchors.right:parent.right;anchors.top:parent.top;anchors.margins:6
                     width:mapTools.implicitWidth+8;height:mapTools.implicitHeight+8
                     color:"#dffafafa";border.color:"#60809393";radius:8
@@ -1044,11 +1125,12 @@ Page {
                     ToolButton{text:"−";Accessible.name:"Verkleinern";onClicked:flightMap.zoomLevel=Math.max(flightMap.minimumZoomLevel,flightMap.zoomLevel-1)}
                     ToolButton{text:"N";Accessible.name:"Nord / Route zentrieren";onClicked:{flightMap.bearing=0;mapPane.fitRoute()}}
                     ToolButton{text:page.mapFull?"↙":"⛶";Accessible.name:page.mapFull?"Karten-Vollbild beenden":"Karte im Vollbild";onClicked:page.dispatch({type:"map.full"})}
-                    ToolButton{text:page.mapHintsVisible?"!":"!̸";checkable:true;checked:page.mapHintsVisible;Accessible.name:page.mapHintsVisible?"Planungshinweise ausblenden":"Planungshinweise einblenden";onClicked:page.mapHintsVisible=!page.mapHintsVisible}
+                    ToolButton{text:page.mapHintsVisible?"!":"!̸";checkable:true;checked:page.mapHintsVisible;Accessible.name:page.mapHintsVisible?"Planungshinweise ausblenden":"Planungshinweise einblenden";onClicked:{page.mapHintsVisible=!page.mapHintsVisible;if(!page.mapHintsVisible)page.dispatch({type:"briefing.clear"})}}
                     }
                 }
                 Row{
                     anchors.left:parent.left;anchors.bottom:parent.bottom;anchors.margins:4;spacing:3
+                    visible:!mapIssueCard.visible
                     Button{
                         text:mapPane.editMode?"Ziehen beenden":"Route ziehen";font.pixelSize:11;checkable:true;checked:mapPane.editMode
                         onClicked:mapPane.editMode=!mapPane.editMode
@@ -1258,3 +1340,4 @@ Page {
         loadRunway:function(key,id){return Bridge.runwayDraft(draftSettings.runwayInputsJson,key,id)}
     }
 }
+

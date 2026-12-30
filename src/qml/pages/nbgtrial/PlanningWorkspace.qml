@@ -131,7 +131,7 @@ Item {
                         Layout.fillWidth:true;Layout.leftMargin:8;Layout.rightMargin:8
                         id:activeHint
                         readonly property var issue:root.snapshot.issues.find(i=>i.id===root.snapshot.selectedIssue)
-                        visible:!!issue
+                        visible:root.profileOpen&&!!issue
                         implicitHeight:visible?selectedBody.implicitHeight+14:0
                         radius:5;color:theme.amberBackground;border.color:theme.border
                         ColumnLayout{
@@ -223,3 +223,4 @@ Item {
         // Same Loader/map instance and camera in both views.
     }
 }
+

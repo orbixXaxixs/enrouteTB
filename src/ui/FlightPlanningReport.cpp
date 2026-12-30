@@ -15,6 +15,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QImage>
+#include <QHash>
 #include <QUrl>
 #include <algorithm>
 #include <limits>
@@ -320,15 +321,34 @@ QByteArray FlightPlanningReport::renderHtml(const QString& html, const QString& 
         writer.setTitle(QStringLiteral("Enroute NBG Flugvorbereitung"));
         QTextDocument doc;
         QFont font; font.setPointSize(9);doc.setDefaultFont(font);
-        doc.setHtml(html);
+        // Fit images to the actual printable A4 area at the writer DPI,
+        // keeping a fixed aspect ratio and reserving room for headings.
+        const QRect printable=writer.pageLayout().paintRectPixels(writer.resolution());
+        const int contentWidth=std::max(1,printable.width()-24);
+        QString fittedHtml=html;
+        QHash<QString,QImage> resources;
         for (const QString& name : {QStringLiteral("route"),QStringLiteral("profile"),QStringLiteral("cg"),QStringLiteral("fuel"),QStringLiteral("runway")}) {
             const QImage raster=name==QStringLiteral("route")?qvariant_cast<QImage>(rasterImage):QImage{};
             if (!plots.contains(name)&&raster.isNull()) continue;
             const auto image=!raster.isNull()?raster:name==QStringLiteral("fuel")?renderFuel(plots.value(name).toObject()):name==QStringLiteral("runway")?renderRunway(plots.value(name).toObject()):renderPlot(plots.value(name).toObject());
-            if (!image.isNull()) doc.addResource(QTextDocument::ImageResource,QUrl(QStringLiteral("enroute:/")+name),image);
+            if (image.isNull()) continue;
+            const double heightFraction=name==QStringLiteral("route")?0.36:name==QStringLiteral("profile")?0.48:
+                name==QStringLiteral("cg")?0.32:name==QStringLiteral("runway")?0.20:0.14;
+            const int maxWidth=name==QStringLiteral("fuel")||name==QStringLiteral("runway")?int(contentWidth*0.90):contentWidth;
+            const QSize fitted=image.size().scaled(QSize(maxWidth,std::max(1,int(printable.height()*heightFraction))),Qt::KeepAspectRatio);
+            const QString src=QStringLiteral("src=\"enroute:/")+name+QStringLiteral("\" width=\"650\"");
+            const QString replacement=QStringLiteral("src=\"enroute:/%1\" width=\"%2\" height=\"%3\"").arg(name).arg(fitted.width()).arg(fitted.height());
+            fittedHtml.replace(src,replacement);
+            resources.insert(name,image);
         }
+        doc.setHtml(fittedHtml);
+        for(auto it=resources.cbegin();it!=resources.cend();++it)
+            doc.addResource(QTextDocument::ImageResource,QUrl(QStringLiteral("enroute:/")+it.key()),it.value());
+        doc.setDocumentMargin(8);
+        doc.setPageSize(QSizeF(printable.size()));
         doc.markContentsDirty(0,doc.characterCount());
         doc.print(&writer);
     }
     return bytes.startsWith("%PDF-") ? bytes : QByteArray{};
 }
+

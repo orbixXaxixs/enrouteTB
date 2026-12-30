@@ -6,10 +6,12 @@ ColumnLayout {
     required property var snapshot
     signal intent(var action)
     property int filter:0
+    property bool reviewedOpen:false
     Theme{id:theme}
     RowLayout{
         Layout.fillWidth:true;Layout.minimumWidth:0
         Label{Layout.fillWidth:true;Layout.minimumWidth:0;text:"Streckenbriefing";font.bold:true;font.pixelSize:18;color:theme.ink;elide:Text.ElideRight}
+        Label{text:root.snapshot.issues.filter(i=>!i.acknowledgedAt).length+" offen";color:"#97651b";font.bold:true}
     }
     TabBar{
         id:briefTabs;Layout.fillWidth:true;Layout.minimumWidth:0;spacing:0
@@ -21,7 +23,7 @@ ColumnLayout {
             issue.severity==="unknown"||issue.severity==="error"||issue.severity==="blocking"?1:2
     }
     readonly property var groups:[{title:"Warnungen",color:"#a33d32",bg:"#fff1eb"},
-        {title:"Offene Prüfungen",color:"#97651b",bg:"#fff6e2"},{title:"Informationen",color:"#246d75",bg:"#eef6f5"}]
+        {title:"Offene Prüfungen",color:"#97651b",bg:"#fff6e2"},{title:"Informationen",color:"#246d75",bg:"#eef6f5"},{title:"Zur Kenntnis genommen",color:"#34834e",bg:"#e8f4eb"}]
     ColumnLayout{
         visible:root.filter===0;Layout.fillWidth:true;Layout.minimumWidth:0;spacing:6
         Label{visible:!root.snapshot.issues.length;Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;text:"Keine Hinweise aus der aktuellen Stichprobenprüfung. Kein vollständiges Briefing."}
@@ -31,19 +33,20 @@ ColumnLayout {
                 id:groupBox
                 required property var modelData
                 required property int index
-                readonly property var entries:root.snapshot.issues.filter(i=>root.group(i)===groupBox.index)
+                readonly property var entries:root.snapshot.issues.filter(i=>groupBox.index===3?!!i.acknowledgedAt:!i.acknowledgedAt&&root.group(i)===groupBox.index)
                 visible:entries.length>0;Layout.fillWidth:true;spacing:4
                 RowLayout{
                     Layout.fillWidth:true
                     Label{Layout.fillWidth:true;text:groupBox.modelData.title;font.bold:true;color:groupBox.modelData.color}
                     Label{text:groupBox.entries.length;color:groupBox.modelData.color;font.bold:true}
+                    ToolButton{visible:groupBox.index===3;text:root.reviewedOpen?"▴":"▾";Accessible.name:"Bestätigte Hinweise ein- oder ausklappen";onClicked:root.reviewedOpen=!root.reviewedOpen}
                 }
                 Repeater{
-                    model:groupBox.entries
+                    model:groupBox.index===3&&!root.reviewedOpen&&!groupBox.entries.some(i=>i.id===root.snapshot.selectedIssue)?[]:groupBox.entries
                     delegate:Rectangle{
                         id:card
                         required property var modelData
-                        property bool expanded:root.snapshot.selectedIssue===modelData.id
+                        property bool expanded:root.snapshot.selectedIssue===modelData.id||!modelData.acknowledgedAt
                         Layout.fillWidth:true;Layout.minimumWidth:0;Layout.preferredHeight:issueBody.implicitHeight+12
                         radius:6;color:groupBox.modelData.bg;border.color:theme.border
                         Rectangle{width:3;anchors.left:parent.left;anchors.top:parent.top;anchors.bottom:parent.bottom;color:groupBox.modelData.color;radius:2}
@@ -57,7 +60,7 @@ ColumnLayout {
                                         Layout.fillWidth:true;spacing:2
                                         Label{Layout.fillWidth:true;wrapMode:Text.Wrap;text:card.modelData.text;font.bold:true;color:theme.ink}
                                         Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:groupBox.modelData.color;font.pixelSize:11
-                                            text:(Number.isInteger(card.modelData.leg)?"Abschnitt "+(card.modelData.leg+1)+" · ":"")+(card.modelData.category||"Hinweis")}
+                                            text:(card.modelData.acknowledgedAt?"✓ Gelesen · weiterhin prüfen · ":"")+(Number.isInteger(card.modelData.leg)?"Abschnitt "+(card.modelData.leg+1)+" · ":"")+(card.modelData.category||"Hinweis")}
                                     }
                                     Label{text:card.expanded?"▴":"▾";color:groupBox.modelData.color;font.pixelSize:16}
                                 }
@@ -68,11 +71,20 @@ ColumnLayout {
                                 Button{Layout.fillWidth:true;text:"Karte";font.pixelSize:11;onClicked:root.intent({type:"briefing.select",id:card.modelData.id,target:"map"})}
                                 Button{Layout.fillWidth:true;text:"Profil";font.pixelSize:11;onClicked:root.intent({type:"briefing.select",id:card.modelData.id,target:"profile"})}
                             }
+                            Button{
+                                Layout.fillWidth:true;font.pixelSize:11
+                                text:card.modelData.acknowledgedAt?"Bestätigung zurücknehmen":"Zur Kenntnis genommen"
+                                onClicked:{
+                                    if(!card.modelData.acknowledgedAt)root.reviewedOpen=true
+                                    root.intent({type:card.modelData.acknowledgedAt?"briefing.reopen":"briefing.acknowledge",id:card.modelData.id})
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+        Label{visible:root.snapshot.issues.some(i=>!!i.acknowledgedAt);Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;font.pixelSize:11;text:"Bestätigt bedeutet gelesen, nicht freigegeben. Prüfungen bleiben erforderlich."}
     }
     Label{
         visible:root.filter!==0;Layout.fillWidth:true;Layout.minimumWidth:0;wrapMode:Text.Wrap;color:theme.amber;font.pixelSize:11
@@ -131,3 +143,4 @@ ColumnLayout {
         }
     }
 }
+

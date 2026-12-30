@@ -125,3 +125,39 @@ test("Planner publishes explicit route-scoped heights; still no bidirectional ca
  const open=page.slice(page.indexOf('if(action.type==="native.routeEdit"'),page.indexOf('if(action.type==="input.open"'));
  assert.doesNotMatch(open,/writeNativeHeights/);
 });
+
+
+test("briefing confirmations persist by scope and exact issue and expire or reopen safely",()=>{
+ const issue={id:"synthetic-1",category:"Luftraum",severity:"attention",text:"Synthetic area",detail:"Unverified",leg:0,firstNM:2,lastNM:4};
+ const now=10000;
+ const saved=Bridge.setAcknowledgement("","route-A",issue,now,true);
+ assert.equal(Bridge.acknowledgementEntry(saved,"route-A",issue,now+1),now);
+ assert.equal(Bridge.acknowledgementEntry(saved,"route-B",issue,now+1),null);
+ assert.equal(Bridge.acknowledgementEntry(saved,"route-A",{...issue,detail:"Changed"},now+1),null);
+ assert.equal(Bridge.acknowledgementEntry(saved,"route-A",issue,now+10800),null);
+ const undone=Bridge.setAcknowledgement(saved,"route-A",issue,now+2,false);
+ assert.equal(Bridge.acknowledgementEntry(undone,"route-A",issue,now+3),null);
+ assert.equal(Bridge.acknowledgementEntry("bad","route-A",issue,now),null);
+});
+test("sample warning positions do not highlight across a gap in sampled encounters",()=>{
+ const area={name:"SYNTHETIC AREA",category:"D",lower:"0",upper:"3000"};
+ const samples=[0,1,2,3].map(distance=>({leg:0,distance,terrain:0,known:true,spaces:distance===2?[]:[area]}));
+ const summary=Bridge.profileSummary(samples,[{altitudeFtMSL:2000}],[],1013,()=>({lo:0,hi:3000}));
+ assert.equal(summary.issues.length,1);
+ assert.equal(summary.issues[0].firstNM,0);
+ assert.equal(summary.issues[0].lastNM,1);
+ assert.equal(summary.issues[0].hitCount,3);
+});
+test("PDF lists confirmed issues with timestamp without implying clearance",()=>{
+ const t=Fixture.demoInput(), rows=[{name:"DEMO-A → DEMO-B",distance:12,track:90}];
+ const s=Bridge.sessionForRoute(State.demo(),["DEMO-A","DEMO-B"],2500,{},"01.01.2000 01:00",1);
+ const r=Route.fromSnapshot(rows,2500,{},500,500,"cruiseOnly","synthetic");
+ const i=Bridge.flightInput(s,t,r,"synthetic",null,"",5000);
+ const v=Trial.project(s,Engine.calculate(i),i);
+ v.issues=[{id:"synthetic",text:"SYNTHETIC WARNING",detail:"Check source",acknowledgedAt:10000}];
+ const html=Trial.reportHtml(v,"2000-01-01",{plotKeys:["route","profile"]});
+ assert.match(html,/SYNTHETIC WARNING/);
+ assert.match(html,/Zur Kenntnis genommen.*weiterhin prüfen/);
+ assert.match(html,/Bestätigt bedeutet gelesen, nicht freigegeben/);
+ assert.match(html,/page-break-before:always">Höhenprofil/);
+});

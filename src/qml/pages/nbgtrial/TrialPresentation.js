@@ -218,8 +218,9 @@ function reportHtml(v,timestamp,extras){
         '<h2 style="font-size:16pt">'+esc(route||"Keine Route")+'</h2>'+para(v.aircraft)+
         table(["Abflug Ortszeit","Abflug UTC","Ankunft UTC (Schätzung)"],[[v.departureLocal||"—",utc(extras.departure),utc(v.log.length?v.log[v.log.length-1].etaUtcSec:null)]])+
         table(["Strecke",v.summary.durationKind==="cruise-estimate"?"Reisezeit":"Flugzeit","Höhe","Gesamtbedarf"],[[fmt(v.summary.distanceNM,1,"NM"),fmt(v.summary.minutes,0,"min"),height,fmt(v.fuel.requiredL,1,"l")]])+
-        para(v.phaseModelLabel+" · "+v.windSummary)+h("Route und Höhenprofil")+plot("route")+
-        para(extras.mapSource?"Lokale Rasterkarte: "+extras.mapSource+(extras.mapAttribution?" · "+extras.mapAttribution:" · Quellenangabe in Kartenmetadaten fehlt"):"Keine passende lokale Rasterkarte. Schematische Routenübersicht, keine Navigationskarte.")+plot("profile")+
+        para(v.phaseModelLabel+" · "+v.windSummary)+h("Routenkarte")+plot("route")+
+        para(extras.mapSource?"Lokale Rasterkarte: "+extras.mapSource+(extras.mapAttribution?" · "+extras.mapAttribution:" · Quellenangabe in Kartenmetadaten fehlt"):"Keine passende lokale Rasterkarte. Schematische Routenübersicht, keine Navigationskarte.")+
+        (extras.plotKeys&&extras.plotKeys.includes("profile")?h("Höhenprofil",true)+plot("profile"):"")+
         para("Höhenprofil: lokale Stichproben · Violett D/CTR und Fluglinie · Blau C/B/A · Grau E/G u.a. · Wolken: Untergrenze/Bedeckung, keine Tops.")+
         h("Navigationslog – wahre Kurse",true)+
         table(["Abschnitt","NM","ft MSL","TC °T","TH °T¹","GS kt²","min","ETA UTC"],v.log.map(l=>[l.name,fmt(l.nm,1),fmt(l.altitudeFt),fmt(l.track),fmt(l.heading),fmt(l.gs),fmt(l.min,1),utc(l.etaUtcSec)]))+
@@ -258,7 +259,9 @@ function reportHtml(v,timestamp,extras){
     for(const n of extras.notams||[])out+=para(n.place+" · "+n.id+" · "+n.start+" – "+n.end)+para(n.text)
     if(!(extras.notams||[]).length)out+=para("Keine lokalen Fundstellen exportiert. Daraus folgt keine NOTAM-Freiheit.")
     out+=para(v.briefing.terrain||"Gelände/Luftraum nicht geprüft")+
-        h("Offene Prüfungen")+table(["Hinweis","Details"],(v.rawIssues||v.issues||[]).map(i=>[i.text,i.detail]))+
+        h("Hinweise und Prüfungen")+table(["Hinweis","Details","Status"],(v.issues||[]).map(i=>[i.text,i.detail,
+            number(i.acknowledgedAt)!==null?"Zur Kenntnis genommen "+utc(i.acknowledgedAt)+" · weiterhin prüfen":"Offen"]))+
+        para("Bestätigt bedeutet gelesen, nicht freigegeben. Auch bestätigte Warnungen und offene Prüfungen bleiben relevant.")+
         para("Nicht für die operative Flugfreigabe validiert. Handbuch, aktuelle Luftfahrtkarten, Original-NOTAMs und Flugwetter separat prüfen.")+"</body></html>"
     return out
 }
@@ -313,3 +316,4 @@ function reportPlots(v,extras){
     return out
 }
 if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{reportHtml,reportPlots})
+

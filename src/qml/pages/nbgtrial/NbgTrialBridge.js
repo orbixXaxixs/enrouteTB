@@ -112,15 +112,26 @@ function lineHeightAt(sample,legs,phases){
     return l?n(l.altitudeFtMSL):null
 }
 function profileSummary(samples,legs,phases,pressure,bandFor){
-    const hits={},points=samples||[],unknownBands={},airspaces={}
+    const hits={},points=samples||[],unknownBands={},airspaces={},lastHit={},firstRun={}
     let gaps=0,unknown=0
-    for(const s of points){
+    function recordHit(key,s,index){
+        const issue=hits[key]
+        if(n(s.distance)===null)return
+        if(lastHit[key]===undefined)firstRun[key]=true
+        else if(lastHit[key]!==index-1)firstRun[key]=false
+        if(firstRun[key])issue.lastNM=s.distance
+        issue.hitCount=(issue.hitCount||0)+1
+        lastHit[key]=index
+    }
+    for(let index=0;index<points.length;index++){
+        const s=points[index]
         const level=lineHeightAt(s,legs,phases)
         if(n(s.terrain)===null)gaps++
         else if(n(level)!==null&&level<=s.terrain){
             let id="terrain-"+s.leg
             if(!hits[id])hits[id]={id:id,category:"Gelände",severity:"attention",leg:s.leg,
-                text:"Geplante Linie an/unter Gelände-Stichprobe",detail:"Höhe und Route prüfen. Keine durchgehende Geländefreiheitsprüfung."}
+                text:"Geplante Linie an/unter Gelände-Stichprobe",detail:"Höhe und Route prüfen. Keine durchgehende Geländefreiheitsprüfung.",firstNM:s.distance,lastNM:s.distance}
+            recordHit(id,s,index)
         }
         if(!s.known)unknown++
         for(const a of s.spaces||[]){
@@ -133,7 +144,8 @@ function profileSummary(samples,legs,phases,pressure,bandFor){
                 const k="air-"+s.leg+"-"+id
                 if(!hits[k])hits[k]={id:k,category:"Luftraum",severity:"attention",leg:s.leg,
                     text:String(a.name||a.category)+" · "+(phases&&phases.length?"Fluglinie":"Sollhöhe")+" in Stichprobe",
-                    detail:String(a.lower)+" – "+String(a.upper)+" · Aktivierung, Abstände und Freigabe ungeprüft."}
+                    detail:String(a.lower)+" – "+String(a.upper)+" · Aktivierung, Abstände und Freigabe ungeprüft.",firstNM:s.distance,lastNM:s.distance}
+                recordHit(k,s,index)
             }
         }
     }
@@ -573,3 +585,24 @@ function cloudAt(point,stations){
         incomplete:one.unknown}
 }
 if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{cloudObservation,cloudStations,cloudAt})
+
+
+// Acknowledgement is local and informational, never a clearance or suppression.
+function issueFingerprint(i){
+    return JSON.stringify([i.id,i.category,i.severity,i.text,i.detail,i.leg,i.firstNM,i.lastNM,i.hitCount])
+}
+function acknowledgementEntry(raw,scope,issue,now){
+    try{
+        const r=JSON.parse(raw),entry=r.entries.find(e=>e.key===issueFingerprint(issue))
+        return r.scope===scope&&entry&&n(entry.at)!==null&&now>=entry.at&&now-entry.at<10800?entry.at:null
+    }catch(e){return null}
+}
+function setAcknowledgement(raw,scope,issue,now,ack){
+    let entries=[]
+    try{const r=JSON.parse(raw);if(r.scope===scope&&Array.isArray(r.entries))entries=r.entries.filter(e=>n(e.at)!==null&&now>=e.at&&now-e.at<10800)}catch(e){}
+    const key=issueFingerprint(issue)
+    entries=entries.filter(e=>e.key!==key)
+    if(ack)entries.push({key:key,at:now})
+    return JSON.stringify({scope:scope,entries:entries.slice(-500)})
+}
+if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{issueFingerprint,acknowledgementEntry,setAcknowledgement})
