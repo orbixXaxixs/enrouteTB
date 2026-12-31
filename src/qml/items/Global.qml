@@ -25,6 +25,7 @@ import QtQuick
 import QtQuick.Controls.Material
 
 import akaflieg_freiburg.enroute
+import "../pages/RouteConflicts.js" as RC
 
 Item {
     id: global
@@ -45,7 +46,7 @@ Item {
     }
 
     // Experimental live proximity monitor. Only settings and timed zone keys
-    // persist; ownship, route and imported obstacle points remain in memory.
+    // persist; ownship and route remain in memory. The local obstacle file is atomic and private.
     property bool liveConflictEnabled: false
     property bool liveTerrainEnabled: true
     property bool liveObstaclesEnabled: true
@@ -58,7 +59,39 @@ Item {
     property string liveCategoriesJson: '["A","B","C","D","CTR","R","P","DNG","SUA","TMZ","RMZ","ATZ","TIZ","TIA"]'
     property string liveTimedAcknowledgments: "{}"
     property var liveOnceAcknowledgments: ({})
-    property var liveObstacleDataset: null
+    // One catalogue for navigation and every planning view. All writes go through these functions.
+    readonly property var liveObstacleDataset: obstacleStore.dataset
+    readonly property string obstacleStoreStatus: obstacleStore.status
+    ObstacleFile {
+        id: obstacleStore
+        property var dataset: null
+        property string status: ""
+        Component.onCompleted: {
+            const r=restore()
+            if(r.missing)return
+            if(r.error){status=r.error;return}
+            const p=RC.parseDataset(r.text)
+            if(p.error){status=p.error;return}
+            dataset=p
+        }
+    }
+    function importObstacleCatalogue(url) {
+        const r=obstacleStore.read(url)
+        if(r.error){obstacleStore.status=r.error;return r.error}
+        const d=RC.parseDataset(r.text)
+        if(d.error){obstacleStore.status=d.error;return d.error}
+        // Store only validated/normalised fields, not unknown input metadata.
+        const error=obstacleStore.store(JSON.stringify(Object.assign({format:"enroute-obstacles-v1"},d)))
+        if(error){obstacleStore.status=error;return error}
+        obstacleStore.dataset=d;obstacleStore.status=""
+        return ""
+    }
+    function removeObstacleCatalogue(){
+        const error=obstacleStore.removeStored()
+        if(error){obstacleStore.status=error;return error}
+        obstacleStore.dataset=null;obstacleStore.status=""
+        return ""
+    }
     // Confirmed sector-to-zone permissions are session-only, expiring automatically.
     property var liveSectorActivations: []
     Settings {
@@ -356,3 +389,4 @@ Item {
     }
 
 }
+

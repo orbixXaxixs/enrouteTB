@@ -154,3 +154,58 @@ function summarize(hits,limit){
     return {count:out.length,items:out.slice(0,limit)}
 }
 
+
+
+// Projection only: one entry per encounter (including routes crossing a point twice).
+// No terrain height is inferred from obstacle tops.
+function profilePoints(p,legs,widthNM) {
+    var out=[]
+    if(!legs)return out
+    for(var i=0;i<legs.length;i++){
+        for(var e of encounters(p,[legs[i]],widthNM)){
+            out.push({id:p.id,lat:p.lat,lon:p.lon,topFtMSL:p.topFtMSL,
+                distance:e.nearest,start:e.start,end:e.end,leg:i})
+        }
+    }
+    return out
+}
+function phasePlan(phases){
+    var out=[]
+    for(var p of phases||[]){
+        var start=p.startNM
+        if(p.steps&&p.steps.length){
+            for(var step of p.steps){
+                var end=start+step.distanceNM
+                out.push({start:start,end:end,a:step.fromFtMSL,b:step.toFtMSL})
+                start=end
+            }
+        }else out.push({start:start,end:p.endNM,a:p.fromFtMSL,b:p.toFtMSL})
+    }
+    return out
+}
+// A top reaching the planned altitude somewhere within the displayed corridor
+// is a planning observation, never a proof of clearance or collision.
+function profileObstacleIssues(points,plan){
+    var out=[]
+    for(var p of points||[]){
+        var a=range(plan,p.start,p.end)
+        if(a&&a.low<=p.topFtMSL)
+            out.push({id:"obstacle-"+p.leg+"-"+p.id,category:"Hindernis",severity:"attention",leg:p.leg,
+                text:p.id+" · Oberkante erreicht/geht über Fluglinie",
+                detail:"Oberkante "+Math.round(p.topFtMSL)+" ft MSL · Punkt im 1-NM-Korridor; tatsächliche Höhe/Abstände ungeprüft.",
+                firstNM:p.start,lastNM:p.end})
+    }
+    return out
+}
+// Local viewport candidates only; no full-catalogue MapQuickItem creation.
+function nearbyMapPoints(dataset,lat,lon,radiusNM,limit){
+    if(!dataset||!dataset.points||!finite(lat)||!finite(lon)||!finite(radiusNM)||radiusNM<=0)return []
+    var center=vec(lat,lon),r=Math.min(Math.PI,radiusNM/earthNM),cosR=Math.cos(r),out=[]
+    for(var p of dataset.points){
+        if(Math.abs(p.lat-lat)>r*180/Math.PI)continue
+        var similarity=dot(center,vec(p.lat,p.lon))
+        if(similarity>=cosR)out.push({p:p,s:similarity})
+    }
+    out.sort((a,b)=>b.s-a.s)
+    return out.slice(0,limit).map(a=>a.p)
+}

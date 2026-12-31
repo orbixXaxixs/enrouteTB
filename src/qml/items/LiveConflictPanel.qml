@@ -391,7 +391,6 @@ ColumnLayout {
         }
         onRejected: panel.pending=null
     }
-    ObstacleFile { id: reader }
     Dialogs.FileDialog {
         id: picker
         title: qsTr("Lokale Hindernisdatei wählen")
@@ -399,12 +398,8 @@ ColumnLayout {
         fileMode: Dialogs.FileDialog.OpenFile
         onAccepted: {
             if(!licenseCheck.checked)return
-            let r=reader.read(selectedFile)
-            if(r.error){panel.importStatus=r.error;return}
-            let d=RC.parseDataset(r.text)
-            if(d.error){panel.importStatus=d.error;return}
-            Global.liveObstacleDataset=d
-            panel.importStatus=qsTr("Datei geladen; Herkunft und Vollständigkeit nicht authentifiziert.")
+            const error=Global.importObstacleCatalogue(selectedFile)
+            panel.importStatus=error||qsTr("Datei dauerhaft gespeichert; Herkunft und Vollständigkeit nicht authentifiziert.")
         }
     }
     Dialog {
@@ -533,9 +528,10 @@ ColumnLayout {
                 Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: Global.liveObstacleDataset?Global.liveObstacleDataset.source+" · "+Global.liveObstacleDataset.points.length+" · "+Global.liveObstacleDataset.coverage+" · "+qsTr("gültig bis %1").arg(Global.liveObstacleDataset.validThrough):qsTr("Keine Datei. Hindernisabdeckung unbekannt.") }
                 CheckBox { id: licenseCheck; text: qsTr("Lokale Nutzung erlaubt") }
                 Button { Layout.fillWidth: true; enabled: licenseCheck.checked; text: qsTr("Hindernisdatei importieren"); onClicked: picker.open() }
-                Button { Layout.fillWidth: true; visible: !!Global.liveObstacleDataset; text: qsTr("Hindernisdatei entfernen"); onClicked: Global.liveObstacleDataset=null }
-                Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: panel.importStatus }
+                Button { Layout.fillWidth: true; visible: !!Global.liveObstacleDataset; text: qsTr("Hindernisdatei entfernen"); onClicked: {panel.importStatus=Global.removeObstacleCatalogue()} }
+                Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: panel.importStatus||Global.obstacleStoreStatus }
             }
         }
     }
 }
+

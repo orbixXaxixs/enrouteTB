@@ -77,7 +77,7 @@ Rectangle {
         id:airspaceLegend
         anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:phaseLine.top;anchors.leftMargin:6;anchors.rightMargin:6
         font.pixelSize:10;color:theme.muted;wrapMode:Text.Wrap
-        text:"Violett: D/CTR · Grau: E/G u. a. · AGL folgt Gelände"+(root.cloudsEnabled?" · Wolkensymbole: Basis / Bedeckung, keine Tops":"")
+        text:"Violett: D/CTR · Grau: E/G u. a. · AGL folgt Gelände"+((root.snapshot.obstaclePoints||[]).length?" · ▲ Hindernisoberkanten (±1 NM)":"")+(root.cloudsEnabled?" · Wolkensymbole: Basis / Bedeckung, keine Tops":"")
     }
     Canvas {
         id:graph;objectName:"plannerProfileGraph"
@@ -95,6 +95,7 @@ Rectangle {
             for(const v of Object.values(root.snapshot.legAltitudes))if(State.finite(v))h=Math.max(h,v+500)
             for(const s of root.samples)if(State.finite(s.terrain))h=Math.max(h,s.terrain+1000)
             for(const p of root.snapshot.phaseTrajectory||[])h=Math.max(h,p.fromFtMSL+500,p.toFtMSL+500)
+            for(const p of root.snapshot.obstaclePoints||[])if(State.finite(p.topFtMSL))h=Math.max(h,p.topFtMSL+200)
             return Math.max(5000,Math.ceil(h/1000)*1000)
         }
         readonly property real limit:State.finite(root.dragLimit)?root.dragLimit:normalLimit
@@ -235,6 +236,13 @@ Rectangle {
                     c.strokeStyle="#72884c";c.lineWidth=1;c.beginPath();c.moveTo(byNm(prev.distance),py(prev.terrain));c.lineTo(byNm(s.distance),py(s.terrain));c.stroke()
                 }
             }
+            // Plot only the recorded top. A vertical stem would imply an unknown base.
+            c.fillStyle="#a44c22"
+            for(const p of root.snapshot.obstaclePoints||[]){
+                const x=byNm(p.distance),y=py(p.topFtMSL)
+                if(x<leftMargin||x>width-rightMargin||y<0||y>plotHeight)continue
+                c.beginPath();c.moveTo(x,y);c.lineTo(x-4,y+7);c.lineTo(x+4,y+7);c.closePath();c.fill()
+            }
             const phases=root.snapshot.phaseTrajectory||[]
             for(let i=0;i<n;i++){
                 let a=px(i),b=px(i+1),ft=i===root.dragLeg&&State.finite(root.dragFt)?root.dragFt:State.legHeight(root.snapshot,i)
@@ -338,3 +346,4 @@ Rectangle {
         }
     }
 }
+

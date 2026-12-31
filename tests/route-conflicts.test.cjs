@@ -56,3 +56,49 @@ test('manual obstacles and repeated station observations',()=>{
     assert.equal(hits[0].separation,0)
     assert.equal(C.summarize(hits.concat(hits),40).count,1)
 })
+
+
+test('central dataset roundtrip keeps the original schema and point elevations',()=>{
+    const d=C.parseDataset(JSON.stringify(dataset()))
+    const reloaded=C.parseDataset(JSON.stringify(Object.assign({format:'enroute-obstacles-v1'},d)))
+    assert.equal(reloaded.points[0].topFtMSL,2000)
+    assert.equal(reloaded.validThrough,d.validThrough)
+    assert.equal(reloaded.points[0].id,d.points[0].id)
+})
+test('profile projects off-axis points and rejects points outside 1 NM',()=>{
+    const hit=C.profilePoints(p(.01,.5,3100),route,1)
+    assert.equal(hit.length,1);near(hit[0].distance,degNM/2)
+    assert.equal(hit[0].topFtMSL,3100)
+    assert.equal(C.profilePoints(p(.1,.5),route,1).length,0)
+    const issues=C.profileObstacleIssues(hit,plan)
+    assert.equal(issues.length,1);assert.equal(issues[0].leg,0)
+    assert.equal(C.profileObstacleIssues(hit,[]).length,0)
+    assert.equal(C.profileObstacleIssues(C.profilePoints(p(.01,.5,500),route,1),plan).length,0)
+})
+test('profile preserves repeated encounters and calculated phase steps',()=>{
+    const r=C.prepareRoute([leg(coord(0,0),coord(0,1),degNM),leg(coord(0,1),coord(0,0),degNM)])
+    const points=C.profilePoints(p(0,.5),r,1)
+    assert.equal(points.length,2);assert.equal(points[1].leg,1)
+    const segments=C.phasePlan([{startNM:0,endNM:2,fromFtMSL:500,toFtMSL:1000,steps:[
+        {distanceNM:1,fromFtMSL:500,toFtMSL:1500},{distanceNM:1,fromFtMSL:1500,toFtMSL:1000}]}])
+    assert.equal(C.range(segments,0,2).high,1500)
+})
+test('map filters nearby markers, orders by proximity and limits delegates',()=>{
+    const d={points:[{...p(0,179.91),id:'farther'},{...p(0,-179.99),id:'near'},{...p(4,180),id:'far'}]}
+    assert.deepEqual(Array.from(C.nearbyMapPoints(d,0,180,10,1),x=>x.id),['near'])
+    assert.equal(C.nearbyMapPoints(d,0,180,10,10).length,2)
+    assert.equal(C.nearbyMapPoints(null,0,0,10,10).length,0)
+})
+test('single original import owns persistence; planning only consumes central catalogue',()=>{
+    const read=n=>fs.readFileSync(path.join(__dirname,'../src/',n),'utf8')
+    const global=read('qml/items/Global.qml'),live=read('qml/items/LiveConflictPanel.qml'),review=read('qml/pages/ConflictReview.qml')
+    assert.match(global,/readonly property var liveObstacleDataset: obstacleStore.dataset/)
+    assert.ok(global.indexOf('RC.parseDataset(r.text)',global.indexOf('function importObstacleCatalogue'))<global.indexOf('obstacleStore.store('))
+    assert.ok(global.indexOf('obstacleStore.store(')<global.indexOf('obstacleStore.dataset=d;'))
+    assert.match(live,/Global.importObstacleCatalogue\(selectedFile\)/)
+    assert.doesNotMatch(review,/FileDialog|ObstacleFile|Global.liveObstacleDataset\s*=/)
+    assert.match(review,/dataset: Global.liveObstacleDataset/)
+    const storage=read('ui/ObstacleFile.cpp')
+    assert.match(storage,/QSaveFile file\(path\)/)
+    assert.match(storage,/file.commit\(\)/)
+})

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Dialogs as Dialogs
 import QtQuick.Layouts
 import akaflieg_freiburg.enroute
 import "../items"
@@ -20,7 +19,6 @@ ColumnLayout {
     required property var qnh
     property var groundEndpoints: []
     readonly property var dataset: Global.liveObstacleDataset
-    property string importStatus: ""
     property var prepared: null
     property var hitBuffer: []
     property var counts: ({terrain:0,airspace:0,obstacle:0,unknown:0,ground:0})
@@ -101,23 +99,6 @@ ColumnLayout {
             if(review.cursor>=review.dataset.points.length)review.finish()
         }
     }
-    ObstacleFile { id: reader }
-    Dialogs.FileDialog {
-        id: picker
-        title: qsTr("Lokale Hindernisdatei wählen")
-        nameFilters: [qsTr("Enroute-Hindernisse (*.json)"),qsTr("Alle Dateien (*)")]
-        fileMode: Dialogs.FileDialog.OpenFile
-        onAccepted: {
-            Global.liveObstacleDataset=null
-            let loaded=reader.read(selectedFile)
-            if(loaded.error){review.importStatus=loaded.error;return}
-            let parsed=RC.parseDataset(loaded.text)
-            if(parsed.error){review.importStatus=parsed.error;return}
-            Global.liveObstacleDataset=parsed
-            review.importStatus=qsTr("Datei eingelesen (Herkunft nicht authentifiziert).")
-        }
-    }
-
     Label { Layout.fillWidth: true; wrapMode: Text.Wrap; font.bold: true; font.pixelSize: 20; text: qsTr("Vorausschauende Streckenprüfung (Beta)") }
     Label {
         Layout.fillWidth: true; wrapMode: Text.Wrap
@@ -132,23 +113,13 @@ ColumnLayout {
     }
     TextField { id: dayField; Layout.fillWidth: true; visible: review.requested; text: new Date().toISOString().slice(0,10); placeholderText: qsTr("Flugdatum UTC JJJJ-MM-TT") }
     Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: review.requested; text: qsTr("Flugdatum UTC: für den angegebenen Gültigkeitszeitraum der Hindernisdatei.") }
-    CheckBox {
-        id: licenseCheck
-        checked: !!Global.liveObstacleDataset
-        Layout.fillWidth: true; visible: review.requested
-        text: qsTr("Lokale Nutzung erlaubt")
-        onCheckedChanged: if(!checked){Global.liveObstacleDataset=null;review.importStatus=""}
-    }
-    Button {
-        Layout.fillWidth: true; visible: review.requested
-        enabled: licenseCheck.checked&&!review.running
-        text: qsTr("Hindernisdatei importieren (JSON)")
-        onClicked: picker.open()
-    }
-    Button { Layout.fillWidth: true; visible: review.requested&&!!review.dataset; text: qsTr("Datei aus Sitzung entfernen"); onClicked: {Global.liveObstacleDataset=null;review.importStatus=""} }
     Label {
-        Layout.fillWidth: true; wrapMode: Text.Wrap; visible: review.requested&&review.importStatus.length>0
-        text: review.importStatus
+        Layout.fillWidth: true; wrapMode: Text.Wrap; visible: review.requested
+        text: qsTr("Zentrale lokale Hindernisdaten (Navigation → Live-Konflikthinweise). In der Flugplanung nur lesbar.")
+    }
+    Label {
+        Layout.fillWidth: true; wrapMode: Text.Wrap; visible: review.requested&&Global.obstacleStoreStatus.length>0
+        text: Global.obstacleStoreStatus
     }
     Label {
         Layout.fillWidth: true; wrapMode: Text.Wrap; visible: review.requested
@@ -192,4 +163,5 @@ ColumnLayout {
         }
     }
 }
+
 

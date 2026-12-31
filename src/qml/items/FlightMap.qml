@@ -28,9 +28,61 @@ import QtQuick.Controls.Material
 
 import MapLibre 3.0
 import akaflieg_freiburg.enroute
+import "../pages/RouteConflicts.js" as RC
 
 Map {
     id: flightMap
+
+    // The local catalogue is shared with both flight planning and live proximity checks.
+    // Avoid creating tens of thousands of map delegates. Show local top markers
+    // at useful chart scales, with an explicit limit notice.
+    property var obstacleMarkerModel: []
+    property bool obstacleMarkerLimited: false
+    readonly property var obstacleCatalogue: Global.liveObstacleDataset
+    readonly property string obstacleViewKey: mapReady&&zoomLevel>=10&&center.isValid?
+        [center.latitude.toFixed(5),center.longitude.toFixed(5),zoomLevel.toFixed(2),width,height,pixelPer10km.toFixed(1)].join("|"):""
+    onObstacleCatalogueChanged: {obstacleMarkerModel=[];obstacleMarkerLimited=false;obstacleMapRefresh.restart()}
+    onObstacleViewKeyChanged: {
+        if(!obstacleViewKey){obstacleMarkerModel=[];obstacleMarkerLimited=false}
+        obstacleMapRefresh.restart()
+    }
+    Timer{
+        id:obstacleMapRefresh;interval:160
+        onTriggered:{
+            if(!flightMap.obstacleCatalogue||!flightMap.obstacleViewKey||flightMap.pixelPer10km<=0){
+                flightMap.obstacleMarkerModel=[];flightMap.obstacleMarkerLimited=false;return
+            }
+            const radius=Math.hypot(flightMap.width,flightMap.height)*.75/flightMap.pixelPer10km*10000/1852
+            const candidates=RC.nearbyMapPoints(flightMap.obstacleCatalogue,flightMap.center.latitude,flightMap.center.longitude,radius,601)
+            flightMap.obstacleMarkerLimited=candidates.length>600
+            flightMap.obstacleMarkerModel=candidates.slice(0,600)
+        }
+    }
+    MapItemView{
+        model:flightMap.obstacleMarkerModel
+        delegate:MapQuickItem{
+            id:obstacleMarker
+            required property var modelData
+            coordinate:QtPositioning.coordinate(modelData.lat,modelData.lon)
+            anchorPoint.x:6;anchorPoint.y:6
+            sourceItem:Row{
+                spacing:1
+                Text{text:"▲";font.pixelSize:13;color:"#a44c22";style:Text.Outline;styleColor:"white"}
+                Text{
+                    visible:flightMap.zoomLevel>=12
+                    text:"~"+Math.round(obstacleMarker.modelData.topFtMSL)
+                    font.pixelSize:10;color:"#a44c22";style:Text.Outline;styleColor:"white"
+                }
+            }
+        }
+    }
+    Rectangle{
+        visible:flightMap.obstacleMarkerLimited
+        anchors.horizontalCenter:parent.horizontalCenter;anchors.bottom:parent.bottom;anchors.bottomMargin:4
+        width:obstacleLimitText.implicitWidth+10;height:obstacleLimitText.implicitHeight+4
+        color:"#e9fff7e6";radius:3;z:30
+        Text{id:obstacleLimitText;anchors.centerIn:parent;text:qsTr("Hindernissymbole begrenzt – hineinzoomen");color:"#603719";font.pixelSize:11}
+    }
 
     // Opt-in radar image from the weather Loader. No change to existing aviation styles.
     property url radarImageUrl: ""
@@ -1107,3 +1159,4 @@ Map {
     }
 
 } // End of FlightMap
+

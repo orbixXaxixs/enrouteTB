@@ -12,4 +12,8 @@ class ObstacleFile : public QObject
 public:
     using QObject::QObject;
     Q_INVOKABLE QVariantMap read(const QUrl &url) const;
+    Q_INVOKABLE QVariantMap restore() const;
+    Q_INVOKABLE QString store(const QString &validatedText) const;
+    Q_INVOKABLE QString removeStored() const;
 };
+

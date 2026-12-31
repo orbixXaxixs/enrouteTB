@@ -241,6 +241,43 @@ Page {
         return Array.from(legs).map(l=>({name:l.startPoint.shortName+" → "+l.endPoint.shortName,
             distance:l.distance.toNM(),track:l.TC.toDEG(),a:l.startPoint.coordinate,b:l.endPoint.coordinate,startName:l.startPoint.shortName,endName:l.endPoint.shortName}))
     }
+    // Central obstacle catalogue projected into the current route's 1-NM corridor.
+    // Yield between batches; discard the previous result on any route/catalogue change.
+    readonly property var obstacleCatalogue: Global.liveObstacleDataset
+    property var obstacleProjection: []
+    property var obstacleWork: []
+    property var obstacleLegs: null
+    property int obstacleCursor: 0
+    property bool obstacleScanRunning: false
+    onObstacleCatalogueChanged: if(initialized){clearAcknowledgements();queueObstacleScan()}
+    onNativeRowsChanged: if(initialized)queueObstacleScan()
+    function queueObstacleScan(){
+        obstacleScanRunning=false;obstacleProjection=[];obstacleWork=[];obstacleCursor=0
+        obstacleLegs=RC.prepareRoute(nativeRows)
+        if(obstacleCatalogue&&obstacleLegs&&obstacleCatalogue.points.length)obstacleScanRunning=true
+    }
+    Timer{
+        interval:16;repeat:true;running:page.obstacleScanRunning
+        onTriggered:{
+            const points=page.obstacleCatalogue.points
+            const stop=Math.min(points.length,page.obstacleCursor+Math.max(1,Math.floor(6000/page.obstacleLegs.length)))
+            while(page.obstacleCursor<stop){
+                for(const p of RC.profilePoints(points[page.obstacleCursor++],page.obstacleLegs,1))page.obstacleWork.push(p)
+            }
+            if(page.obstacleCursor>=points.length){
+                page.obstacleProjection=page.obstacleWork
+                page.obstacleWork=[];page.obstacleScanRunning=false
+            }
+        }
+    }
+    readonly property var obstaclePlan: displayTrajectory.kind==="calculated"?RC.phasePlan(displayTrajectory.phases):[]
+    readonly property var obstacleIssues: RC.profileObstacleIssues(obstacleProjection,obstaclePlan)
+    readonly property string obstacleSummary: !obstacleCatalogue?"Keine zentrale Hindernisdatei · Abdeckung unbekannt":
+        obstacleScanRunning?"Zentrale Hindernisse werden geprüft …":
+        !obstacleLegs?"Hindernisroute nicht auswertbar":
+        obstacleProjection.length+" Punktbegegnungen im 1-NM-Korridor · "+
+        (obstaclePlan.length?obstacleIssues.length+" Oberkantenhinweise": "Fluglinie nicht berechnet")+
+        (RC.validity(obstacleCatalogue,State.finite(template.plan.departureUtcSec)?template.plan.departureUtcSec*1000:NaN)==="inDates"?"":" · Datum außerhalb Prüfhorizont/ungeklärt")
     readonly property var nativeNames: Array.from(Navigator.flightRoute.waypoints).map(w=>w.shortName)
     readonly property var cachedWeather: WindMath.decode(frozenWindRaw)
     readonly property var route: Route.fromSnapshot(nativeRows,session.altitudeFt,session.legAltitudes,
@@ -294,11 +331,16 @@ Page {
             profileSummary.unknownBands+" Luftraumgrenzen unaufgelöst"+(profileSummary.ground?" · "+profileSummary.ground+" Stichproben im 100-m-Flugplatzbereich ausgenommen":""):profileStatus||"Noch nicht geladen"
         view.briefing.notam=(Qt.formatDateTime(NOTAMProvider.lastUpdate,"dd.MM.yyyy HH:mm")||"Stand unbekannt")+" · Originaltexte einzeln prüfen"
         view.briefing.airfields="Lokale Kartendaten · Originalunterlagen prüfen"
-        view.issues=view.issues.concat(profileSummary.issues)
+        view.obstaclePoints=obstacleProjection
+        view.obstacleSummary=obstacleSummary
+        view.briefing.terrain+=" · "+obstacleSummary
+        view.issues=view.issues.concat(profileSummary.issues,obstacleIssues.slice(0,200))
+        if(obstacleIssues.length>200)view.issues.push({id:"obstacle-list-limit",category:"Datenqualität",severity:"unknown",leg:null,
+            text:"Hindernishinweise begrenzt",detail:obstacleIssues.length+" Beobachtungen; 200 angezeigt. Erweiterte Streckenprüfung nutzen."})
         if(profileLoaded&&sampledRoute===nativeWaypointKey&&(profileSummary.gaps||profileSummary.unknown||profileSummary.unknownBands))
             view.issues=view.issues.concat([{id:"map-coverage",category:"Datenqualität",severity:"unknown",leg:null,text:"Kartengrundlage teilweise ungeprüft",
                 detail:profileSummary.gaps+" Geländelücken · "+profileSummary.unknown+" Abtastungen ohne Luftraumdaten · "+profileSummary.unknownBands+" nicht aufgelöste Höhenbegrenzungen"}])
-        view.rawIssues=(view.rawIssues||[]).concat(profileSummary.issues)
+        view.rawIssues=(view.rawIssues||[]).concat(profileSummary.issues,obstacleIssues.slice(0,200))
         view.issues=view.issues.map(i=>Object.assign({},i,{acknowledgedAt:Bridge.acknowledgementEntry(
             draftSettings.acknowledgementsJson,acknowledgementScope,i,acknowledgementClock)}))
         view.briefingLocations=routeBriefingLocations
@@ -665,7 +707,7 @@ Page {
     })
     onAircraftSnapshotChanged: if(initialized)Qt.callLater(function(){initFromNative(true)})
     Component.onCompleted:{
-        initFromNative(true);initialized=true;rememberActive();queueProfile()
+        initFromNative(true);initialized=true;rememberActive();queueProfile();queueObstacleScan()
         if(initialTab===2)showRunwayTab()
         else workspace.selectSection(Math.max(0,Math.min(3,initialTab)))
     }
@@ -1291,7 +1333,7 @@ Page {
         property real sampledWidth:0
         property bool loaded:false
         readonly property string routeKey:page.nativeWaypointKey
-        readonly property var plan:page.displayTrajectory.kind==="calculated"?page.displayTrajectory.phases.map(p=>({start:p.startNM,end:p.endNM,a:p.fromFtMSL,b:p.toFtMSL})):[]
+        readonly property var plan:page.displayTrajectory.kind==="calculated"?RC.phasePlan(page.displayTrajectory.phases):[]
         function clear(){queue=[];samples=[];cursor=0;loaded=false;review.invalidate()}
         function start(){
             clear();sampledWidth=review.requestedWidth
@@ -1462,4 +1504,5 @@ Page {
         loadRunway:function(key,id){return Bridge.runwayDraft(draftSettings.runwayInputsJson,key,id)}
     }
 }
+
 
