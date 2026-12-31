@@ -18,20 +18,22 @@ Rectangle {
     property bool loaded: false
     property bool fullScreen: false
     property real zoomFactor: 1
+    property int verticalZoom: 1
     property real viewStartNM: 0
     property string renderedRouteKey:""
     property string renderedIssueKey:""
-    function focusTerrainIssue(){
+    function focusProfileIssue(){
         if(!graph||graph.total<=0)return
-        const issue=(snapshot.issues||[]).find(i=>i.id===snapshot.selectedIssue&&i.category==="Gelände"&&State.finite(i.worstNM))
+        const issue=(snapshot.issues||[]).find(i=>i.id===snapshot.selectedIssue&&(i.category==="Gelände"||i.category==="Hindernis")&&State.finite(i.worstNM))
         if(!issue)return
         const interval=State.finite(issue.searchEndNM)&&State.finite(issue.searchStartNM)?issue.searchEndNM-issue.searchStartNM:0
-        const zoom=Math.max(1,Math.min(8,graph.total/Math.max(1,interval*3)))
+        const zoom=Math.max(1,Math.min(32,graph.total/Math.max(.5,interval*2)))
         const span=graph.total/zoom
-        const window=State.profileWindow(graph.total,zoom,issue.worstNM-span/2)
+        const center=issue.category==="Hindernis"&&State.finite(issue.projectionNM)?(issue.projectionNM+issue.worstNM)/2:issue.worstNM
+        const window=State.profileWindow(graph.total,zoom,center-span/2)
         zoomFactor=zoom;viewStartNM=window.start;graph.requestPaint()
     }
-    Component.onCompleted: Qt.callLater(root.focusTerrainIssue)
+    Component.onCompleted: Qt.callLater(root.focusProfileIssue)
     function zoomBy(factor){
         const w=State.profileZoom(graph.total,zoomFactor,viewStartNM,zoomFactor*factor,.5)
         zoomFactor=w.zoom;viewStartNM=w.start;graph.requestPaint()
@@ -41,16 +43,17 @@ Rectangle {
     property int dragLeg:-1
     property real dragFt:NaN
     property real dragLimit:NaN
-    readonly property bool gestureActive:profileMouse.pressed
+    readonly property bool gestureActive:profileMouse.pressed||profilePinch.active
     Theme { id:theme }
     onSnapshotChanged:{
         const key=snapshot.routeKey||snapshot.waypoints.map(w=>w.name).join("|")
-        if(key!==renderedRouteKey){renderedRouteKey=key;zoomFactor=1;viewStartNM=0;renderedIssueKey=""}
+        if(key!==renderedRouteKey){renderedRouteKey=key;zoomFactor=1;verticalZoom=1;viewStartNM=0;renderedIssueKey=""}
         const issueKey=snapshot.selectedIssue||""
-        if(issueKey!==renderedIssueKey){renderedIssueKey=issueKey;Qt.callLater(root.focusTerrainIssue)}
+        if(issueKey!==renderedIssueKey){renderedIssueKey=issueKey;Qt.callLater(root.focusProfileIssue)}
         if(graph)graph.requestPaint()
     }
     onZoomFactorChanged:if(graph)graph.requestPaint()
+    onVerticalZoomChanged:if(graph)graph.requestPaint()
     onViewStartNMChanged:if(graph)graph.requestPaint()
     onSamplesChanged:graph.requestPaint()
     onQnhChanged:graph.requestPaint()
@@ -61,7 +64,8 @@ Rectangle {
         }
         ToolButton{Layout.preferredHeight:30;font.pixelSize:11;text:State.finite(root.qnh)?"QNH "+Math.round(root.qnh):"QNH —";Accessible.name:"QNH "+(State.finite(root.qnh)?Math.round(root.qnh)+" hPa, ":"unbekannt, ")+"einstellen";onClicked:root.intent({type:"profile.qnh"})}
         ToolButton{Layout.preferredHeight:30;Layout.preferredWidth:36;text:"−";Accessible.name:"Profil herauszoomen";enabled:root.zoomFactor>1;onClicked:root.zoomBy(.5)}
-        ToolButton{Layout.preferredHeight:30;Layout.preferredWidth:36;text:"+";Accessible.name:"Profil hineinzoomen";enabled:graph.total>0&&root.zoomFactor<8;onClicked:root.zoomBy(2)}
+        ToolButton{Layout.preferredHeight:30;Layout.preferredWidth:36;text:"+";Accessible.name:"Profil hineinzoomen";enabled:graph.total>0&&root.zoomFactor<32;onClicked:root.zoomBy(2)}
+        ToolButton{Layout.preferredHeight:30;Layout.preferredWidth:44;visible:root.fullScreen;text:root.verticalZoom===1?"↕":"↕"+root.verticalZoom+"×";Accessible.name:"Höhenachse vergrößern oder zurücksetzen";onClicked:root.verticalZoom=root.verticalZoom>=4?1:root.verticalZoom*2}
         ToolButton{Layout.preferredHeight:30;Layout.preferredWidth:36;text:root.fullScreen?"↙":"⛶";Accessible.name:root.fullScreen?"Profil-Vollbild beenden":"Profil im Querformat";onClicked:root.intent({type:"profile.full"})}
     }
     RowLayout{
@@ -85,13 +89,13 @@ Rectangle {
         id:phaseLine
         anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:windLine.top;anchors.leftMargin:6;anchors.rightMargin:6
         font.pixelSize:10;color:theme.muted;elide:Text.ElideRight
-        text:(root.snapshot.phaseTrajectoryLabel||"Sollhöhen · zum Ändern ziehen")
+        text:(root.snapshot.phaseTrajectoryLabel||"Sollhöhen · zum Ändern ziehen")+(root.snapshot.descentSummary?" · "+root.snapshot.descentSummary:"")
     }
     Label{
         id:airspaceLegend
         anchors.left:parent.left;anchors.right:parent.right;anchors.bottom:phaseLine.top;anchors.leftMargin:6;anchors.rightMargin:6
         font.pixelSize:10;color:theme.muted;wrapMode:Text.Wrap
-        text:"Violett: D/CTR · Grau: E/G u. a. · AGL folgt Gelände"+((root.snapshot.obstaclePoints||[]).length?" · ▲ Hindernisoberkanten (±1 NM)":"")+(root.cloudsEnabled?" · Wolkensymbole: Basis / Bedeckung, keine Tops":"")
+        text:"Violett: D/CTR · Grau: E/G u. a. · AGL folgt Gelände"+((root.snapshot.obstaclePoints||[]).length?" · Hindernissymbole an Oberkanten (±1 NM)":"")+(root.cloudsEnabled?" · Wolkensymbole: Basis / Bedeckung, keine Tops":"")
     }
     Canvas {
         id:graph;objectName:"plannerProfileGraph"
@@ -112,13 +116,34 @@ Rectangle {
             for(const p of root.snapshot.obstaclePoints||[])if(State.finite(p.topFtMSL))h=Math.max(h,p.topFtMSL+200)
             return Math.max(5000,Math.ceil(h/1000)*1000)
         }
-        readonly property real limit:State.finite(root.dragLimit)?root.dragLimit:normalLimit
+        readonly property real limit:State.finite(root.dragLimit)?root.dragLimit:Math.max(500,normalLimit/root.verticalZoom)
         function px(i){let d=0;for(let j=0;j<i;j++)d+=lengths[j]||0;return byNm(d)}
         function byNm(nm){return leftMargin+plotWidth*(nm-profileRange.start)/Math.max(0.001,profileRange.span)}
         function py(ft){return plotHeight*(1-ft/limit)}
         function levelAt(y){return Math.max(root.snapshot.readOnlyRoute?500:0,Math.min(15000,Math.round((1-y/plotHeight)*limit/100)*100))}
         function legAt(x){for(let i=0;i<n;i++)if(x<=px(i+1))return i;return n-1}
         function nmAt(x){return profileRange.start+(x-leftMargin)*profileRange.span/plotWidth}
+        function drawObstacle(c,x,y,kind,color){
+            c.save();c.strokeStyle=color;c.fillStyle=color;c.lineWidth=1.5
+            if(kind==="wind"){
+                c.beginPath();c.moveTo(x,y);c.lineTo(x,y+5);c.lineTo(x-5,y+9)
+                c.moveTo(x,y+5);c.lineTo(x+5,y+9);c.moveTo(x,y+5);c.lineTo(x,y+15);c.stroke()
+                c.beginPath();c.arc(x,y+5,1.7,0,Math.PI*2);c.fill()
+            }else if(kind==="building"){
+                c.beginPath();c.moveTo(x,y);c.lineTo(x-6,y+5);c.lineTo(x-5,y+5);c.lineTo(x-5,y+12)
+                c.lineTo(x+5,y+12);c.lineTo(x+5,y+5);c.lineTo(x+6,y+5);c.closePath();c.fill()
+                c.fillStyle="#fff";c.fillRect(x-1,y+8,2,4)
+            }else if(kind==="chimney"){
+                c.beginPath();c.moveTo(x-2,y);c.lineTo(x+2,y);c.lineTo(x+4,y+14);c.lineTo(x-4,y+14);c.closePath();c.fill()
+                c.fillStyle="#fff";c.fillRect(x-2,y+4,4,2)
+            }else if(kind==="mast"){
+                c.beginPath();c.moveTo(x,y);c.lineTo(x-4,y+14);c.lineTo(x+4,y+14);c.closePath()
+                c.moveTo(x-2,y+8);c.lineTo(x+2,y+8);c.stroke()
+            }else{
+                c.beginPath();c.moveTo(x,y);c.lineTo(x-4,y+7);c.lineTo(x+4,y+7);c.closePath();c.fill()
+            }
+            c.restore()
+        }
         onWidthChanged:requestPaint()
         onHeightChanged:requestPaint()
         onAvailableChanged:if(available)requestPaint()
@@ -250,12 +275,14 @@ Rectangle {
                     c.strokeStyle="#72884c";c.lineWidth=1;c.beginPath();c.moveTo(byNm(prev.distance),py(prev.terrain));c.lineTo(byNm(s.distance),py(s.terrain));c.stroke()
                 }
             }
-            // Plot only the recorded top. A vertical stem would imply an unknown base.
-            c.fillStyle="#a44c22"
+            // Fixed pixel symbols: the highest point marks the stored top;
+            // pictogram dimensions only identify type, never an actual AGL height.
+            const conflictIds=new Set((root.snapshot.issues||[]).filter(i=>i.category==="Hindernis").map(i=>i.id))
             for(const p of root.snapshot.obstaclePoints||[]){
                 const x=byNm(p.distance),y=py(p.topFtMSL)
                 if(x<leftMargin||x>width-rightMargin||y<0||y>plotHeight)continue
-                c.beginPath();c.moveTo(x,y);c.lineTo(x-4,y+7);c.lineTo(x+4,y+7);c.closePath();c.fill()
+                const conflict=conflictIds.has("obstacle-"+p.leg+"-"+p.id)
+                drawObstacle(c,x,y,p.symbol,conflict?"#bd352c":"#a44c22")
             }
             const phases=root.snapshot.phaseTrajectory||[]
             for(let i=0;i<n;i++){
@@ -293,6 +320,27 @@ Rectangle {
                 })
                 if(typeof c.setLineDash==="function")c.setLineDash([])
                 c.globalAlpha=1
+            }
+            // Obstacles in the +/-1 NM corridor: show the actual point's
+            // projected top, the corridor interval and its lowest flight level.
+            for(const issue of root.snapshot.issues||[]){
+                if(issue.category!=="Hindernis"||!State.finite(issue.projectionNM)||!State.finite(issue.topFtMSL))continue
+                const x=byNm(issue.projectionNM),y=py(issue.topFtMSL)
+                const active=issue.id===root.snapshot.selectedIssue
+                if(active){
+                    const a=byNm(issue.firstNM),b=byNm(issue.lastNM)
+                    c.fillStyle="#22bd352c";c.fillRect(a,0,Math.max(3,b-a),plotHeight)
+                    const wx=byNm(issue.worstNM),wy=py(issue.plannedFt)
+                    c.strokeStyle="#bd352c";c.lineWidth=1.5
+                    c.beginPath();c.moveTo(wx,wy);c.lineTo(wx,py(issue.topFtMSL));c.stroke()
+                }
+                if(x<leftMargin||x>width-rightMargin||y<0||y>plotHeight)continue
+                c.strokeStyle="#bd352c";c.lineWidth=active?2.5:1.5
+                c.beginPath();c.arc(x,y+4,active?12:8,0,Math.PI*2);c.stroke()
+                if(active){
+                    c.font="bold 10px sans-serif";c.textAlign=x>width-rightMargin-90?"right":"left";c.fillStyle="#a12620"
+                    c.fillText(Math.round(issue.topFtMSL)+" ft",x+(c.textAlign==="right"?-15:15),Math.max(12,y-8))
+                }
             }
             // Sampled terrain conflicts: neighbour interval, exact sampled worst
             // point and vertical difference. No invented clearance boundary.
@@ -338,8 +386,31 @@ Rectangle {
                 c.textAlign="left";c.fillStyle=theme.ink;c.fillText(label,a,y);lastRight[row]=a+w
             }
         }
+        PinchHandler {
+            id:profilePinch
+            target:null
+            minimumPointCount:2;maximumPointCount:2
+            grabPermissions:PointerHandler.CanTakeOverFromAnything
+            property real startZoom:1
+            property real anchorNM:0
+            function updateWindow(){
+                if(!active||graph.total<=0)return
+                const zoom=Math.max(1,Math.min(32,startZoom*activeScale))
+                const fraction=Math.max(0,Math.min(1,(centroid.position.x-graph.leftMargin)/graph.plotWidth))
+                const w=State.profileWindow(graph.total,zoom,anchorNM-graph.total/zoom*fraction)
+                root.zoomFactor=w.zoom;root.viewStartNM=w.start
+            }
+            onActiveChanged:if(active){
+                startZoom=root.zoomFactor
+                anchorNM=graph.nmAt(centroid.position.x)
+                root.dragLeg=-1;root.dragFt=NaN;root.dragLimit=NaN
+            }
+            onScaleChanged:updateWindow()
+            onTranslationChanged:updateWindow()
+        }
         MouseArea {
             id:profileMouse
+            enabled:!profilePinch.active
             anchors.fill:parent
             preventStealing:true
             scrollGestureEnabled:false
@@ -351,7 +422,7 @@ Rectangle {
             property string routeKey:""
             onPressed:function(mouse){
                 if(graph.n===0||graph.total<=0||mouse.x<graph.leftMargin||mouse.x>width-graph.rightMargin||mouse.y>graph.plotHeight){mouse.accepted=false;return}
-                root.dragLeg=graph.legAt(mouse.x);root.dragLimit=graph.normalLimit
+                root.dragLeg=graph.legAt(mouse.x);root.dragLimit=graph.limit
                 routeKey=root.snapshot.routeKey||"";moved=false;startY=mouse.y;startX=mouse.x;startNM=graph.profileRange.start;gesture=""
                 root.intent({type:"route.selectLeg",index:root.dragLeg})
                 root.dragFt=State.legHeight(root.snapshot,root.dragLeg);graph.requestPaint()
@@ -379,5 +450,6 @@ Rectangle {
         }
     }
 }
+
 
 

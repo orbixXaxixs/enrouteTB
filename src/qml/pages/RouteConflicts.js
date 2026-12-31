@@ -80,7 +80,7 @@ function encounters(p,legs,widthNM) {
 // Range of the continuous, piecewise-linear QNH flight-line approximation.
 function range(plan,start,end){
     if(!Array.isArray(plan)||!plan.length||!finite(start)||!finite(end)||start>end)return null
-    var low=Infinity,high=-Infinity,covered=start
+    var low=Infinity,high=-Infinity,lowAt=start,covered=start
     for(var p of plan){
         if(!finite(p.start)||!finite(p.end)||!finite(p.a)||!finite(p.b)||p.end<=p.start)return null
         if(p.end<start-1e-7)continue
@@ -90,9 +90,11 @@ function range(plan,start,end){
         if(lo>covered+1e-6)return null
         var at=d=>p.a+(p.b-p.a)*Math.max(0,Math.min(1,(d-p.start)/(p.end-p.start)))
         var a=at(lo),b=at(hi)
-        low=Math.min(low,a,b);high=Math.max(high,a,b);covered=Math.max(covered,hi)
+        if(a<low){low=a;lowAt=lo}
+        if(b<low){low=b;lowAt=hi}
+        high=Math.max(high,a,b);covered=Math.max(covered,hi)
     }
-    return finite(low)&&finite(high)&&covered>=end-1e-6?{low:low,high:high}:null
+    return finite(low)&&finite(high)&&covered>=end-1e-6?{low:low,high:high,lowAt:lowAt}:null
 }
 function obstacleHits(p,legs,width,plan,margin){
     var result=[]
@@ -175,6 +177,15 @@ function summarize(hits,limit){
 
 
 
+// Infer only a display category from the existing catalogue ID. No invented heights.
+function obstacleSymbol(id){
+    var name=String(id||"").toLowerCase()
+    if(/^wind(rad|kraftanlage)\b/.test(name))return "wind"
+    if(/^(gebäude|gebaeude|haus|building)\b/.test(name))return "building"
+    if(/^(schornstein|chimney)\b/.test(name))return "chimney"
+    if(/^(funkmast|strommast|turm|mast|tower)\b/.test(name))return "mast"
+    return "unknown"
+}
 // Projection only: one entry per encounter (including routes crossing a point twice).
 // No terrain height is inferred from obstacle tops.
 function profilePoints(p,legs,widthNM) {
@@ -183,7 +194,7 @@ function profilePoints(p,legs,widthNM) {
     for(var i=0;i<legs.length;i++){
         for(var e of encounters(p,[legs[i]],widthNM)){
             out.push({id:p.id,lat:p.lat,lon:p.lon,topFtMSL:p.topFtMSL,
-                distance:e.nearest,start:e.start,end:e.end,leg:i})
+                distance:e.nearest,start:e.start,end:e.end,leg:i,symbol:obstacleSymbol(p.id)})
         }
     }
     return out
@@ -211,8 +222,10 @@ function profileObstacleIssues(points,plan){
         if(a&&a.low<=p.topFtMSL)
             out.push({id:"obstacle-"+p.leg+"-"+p.id,category:"Hindernis",severity:"attention",leg:p.leg,
                 text:p.id+" · Oberkante erreicht/geht über Fluglinie",
-                detail:"Oberkante "+Math.round(p.topFtMSL)+" ft MSL · Punkt im 1-NM-Korridor; tatsächliche Höhe/Abstände ungeprüft.",
-                firstNM:p.start,lastNM:p.end})
+                detail:"Oberkante "+Math.round(p.topFtMSL)+" ft MSL · niedrigste Fluglinie im Korridor "+Math.round(a.low)+" ft MSL · Differenz "+Math.round(a.low-p.topFtMSL)+" ft. Seitlicher Abstand und tatsächliche Höhe ungeprüft.",
+                firstNM:p.start,lastNM:p.end,projectionNM:p.distance,worstNM:a.lowAt,
+                searchStartNM:p.start,searchEndNM:p.end,topFtMSL:p.topFtMSL,plannedFt:a.low,
+                clearanceFt:a.low-p.topFtMSL,obstacleId:p.id,lat:p.lat,lon:p.lon})
     }
     return out
 }
@@ -228,4 +241,5 @@ function nearbyMapPoints(dataset,lat,lon,radiusNM,limit){
     out.sort((a,b)=>b.s-a.s)
     return out.slice(0,limit).map(a=>a.p)
 }
+
 

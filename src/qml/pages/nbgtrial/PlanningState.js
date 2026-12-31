@@ -155,7 +155,7 @@ function displayWind(w) {
 // Horizontal profile zoom, independent of flight heights and route state.
 function profileWindow(total,zoom,start){
     if(!finite(total)||total<=0)return {start:0,end:0,span:0,zoom:1}
-    const z=finite(zoom)?clamp(zoom,1,8):1,span=total/z
+    const z=finite(zoom)?clamp(zoom,1,32):1,span=total/z
     const a=clamp(finite(start)?start:0,0,total-span)
     return {start:a,end:a+span,span:span,zoom:z}
 }
@@ -238,3 +238,4 @@ function unavailableNative(names,aircraft){
     return s
 }
 if(typeof module!=="undefined"&&module.exports)module.exports.unavailableNative=unavailableNative
+

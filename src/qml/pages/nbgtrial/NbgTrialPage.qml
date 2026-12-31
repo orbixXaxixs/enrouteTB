@@ -317,6 +317,19 @@ Page {
         view.phaseTrajectory=displayTrajectory.phases
         view.phaseTrajectoryKind=displayTrajectory.kind
         view.phaseTrajectoryLabel=displayTrajectory.label
+        // Show the actually calculated descending phases, not guessed speed.
+        if(displayTrajectory.kind==="calculated"){
+            const desc=displayTrajectory.phases.filter(p=>p.name==="Sinken"&&State.finite(p.minutes)&&p.minutes>0&&State.finite(p.fromFtMSL)&&State.finite(p.toFtMSL))
+            if(desc.length){
+                const minutes=desc.reduce((a,p)=>a+p.minutes,0)
+                const rate=desc.reduce((a,p)=>a+Math.max(0,p.fromFtMSL-p.toFtMSL),0)/minutes
+                const mode=calculationInput.route.mode,profile=calculationInput.profile
+                const curve=mode==="curve"?profile.planningCurve:mode==="nativeCurve"?profile.nativeCurve:null
+                const speed=curve?curve.descentSpeed:profile.descent&&profile.descent.speed
+                view.descentSummary="Sinken "+Math.round(rate)+" ft/min"+
+                    (speed&&State.finite(speed.kt)?" · "+Math.round(speed.kt)+" kt "+speed.basis:"")
+            }
+        }
         view.profileQnhSource=State.finite(effectiveProfileQnh)?"QNH "+Math.round(effectiveProfileQnh)+(State.finite(profileQnh)?" manuell":departureWeather.station?" "+departureWeather.station:""):"QNH fehlt"
         view.effectiveOatC=calculationInput.route.performanceOatC
         view.oatSource=State.finite(template.plan.performanceOatC)?"manuell":departureWeather.station?"METAR "+departureWeather.station:"keine Rückfallebene"
@@ -415,6 +428,12 @@ Page {
             left-=l.distance
         }
         return QtPositioning.coordinate()
+    }
+    function issueCoordinate(issue){
+        if(!issue)return QtPositioning.coordinate()
+        if(issue.category==="Hindernis"&&State.finite(issue.lat)&&State.finite(issue.lon))
+            return QtPositioning.coordinate(issue.lat,issue.lon)
+        return coordinateAtDistance(State.finite(issue.worstNM)?issue.worstNM:issue.firstNM)
     }
     readonly property var phaseMarkers:{
         const phases=displayTrajectory.kind==="calculated"?displayTrajectory.phases:[],out=[]
@@ -937,7 +956,7 @@ Page {
                             else mapPane.fitRoute()
                             const issue=mapPane.activeIssue
                             if(issue&&State.finite(issue.worstNM)){
-                                const point=page.coordinateAtDistance(issue.worstNM)
+                                const point=page.issueCoordinate(issue)
                                 if(point.isValid){flightMap.center=point;flightMap.zoomLevel=Math.max(flightMap.zoomLevel,Math.min(14,flightMap.maximumZoomLevel))}
                             }
                             mapPane.initialFitDone=true
@@ -1041,7 +1060,7 @@ Page {
                         id:terrainProblemMarker
                         coordinate:{
                             const i=mapPane.activeIssue
-                            return i&&State.finite(i.worstNM)?page.coordinateAtDistance(i.worstNM):QtPositioning.coordinate()
+                            return i&&State.finite(i.worstNM)?page.issueCoordinate(i):QtPositioning.coordinate()
                         }
                         visible:page.mapHintsVisible&&coordinate.isValid
                         anchorPoint.x:16;anchorPoint.y:16;z:21
@@ -1053,7 +1072,7 @@ Page {
                     MapItemView{
                         model:page.mapHintsVisible?page.viewSnapshot.issues.filter(i=>Number.isInteger(i.leg)&&i.leg>=0&&i.leg<page.nativeRows.length).map((i,index,all)=>{
                             const l=page.nativeRows[i.leg]
-                            const coordinate=State.finite(i.worstNM)?page.coordinateAtDistance(i.worstNM):State.finite(i.firstNM)?page.coordinateAtDistance(i.firstNM):l.a.atDistanceAndAzimuth(l.a.distanceTo(l.b)/2,l.a.azimuthTo(l.b))
+                            const coordinate=State.finite(i.worstNM)||State.finite(i.firstNM)?page.issueCoordinate(i):l.a.atDistanceAndAzimuth(l.a.distanceTo(l.b)/2,l.a.azimuthTo(l.b))
                             const offset=all.slice(0,index).filter(j=>j.leg===i.leg&&j.firstNM===i.firstNM).length
                             return {issue:i,coordinate:coordinate,offset:offset}
                         }).filter(i=>i.coordinate.isValid):[]
@@ -1083,7 +1102,7 @@ Page {
                                     next.selectedIssue=hintMarker.modelData.issue.id
                                     next.selectedLeg=hintMarker.modelData.issue.leg
                                     page.session=next
-                                    if(hintMarker.modelData.issue.category==="Gelände")page.focusLegRequested(hintMarker.modelData.issue.leg)
+                                    if(hintMarker.modelData.issue.category==="Gelände"||hintMarker.modelData.issue.category==="Hindernis")page.focusLegRequested(hintMarker.modelData.issue.leg)
                                 }
                             }
                         }
@@ -1113,11 +1132,10 @@ Page {
                     }
                     function onFocusLegRequested(index){
                         const issue=page.viewSnapshot.issues.find(i=>i.id===page.session.selectedIssue)
-                        const d=issue&&State.finite(issue.worstNM)?issue.worstNM:issue&&State.finite(issue.firstNM)?issue.firstNM:NaN
-                        const c=page.coordinateAtDistance(d)
+                        const c=page.issueCoordinate(issue)
                         if(c.isValid&&flightMap.mapReady){
                             flightMap.center=c
-                            if(issue&&issue.category==="Gelände")flightMap.zoomLevel=Math.max(flightMap.zoomLevel,Math.min(14,flightMap.maximumZoomLevel))
+                            if(issue&&(issue.category==="Gelände"||issue.category==="Hindernis"))flightMap.zoomLevel=Math.max(flightMap.zoomLevel,Math.min(14,flightMap.maximumZoomLevel))
                         }else mapPane.focusLeg(index)
                     }
                 }
@@ -1545,6 +1563,7 @@ Page {
         loadRunway:function(key,id){return Bridge.runwayDraft(draftSettings.runwayInputsJson,key,id)}
     }
 }
+
 
 
 
