@@ -250,6 +250,9 @@ Item {
     // Preferred height of the sideview below the moving map. The SplitView
     // clamps it, so any value is safe.
     property real sideViewHeight: 0
+    // Visual layer settings only; never disable the underlying planning or live checks.
+    property bool mapObstacleSymbolsVisible: true
+    property bool mapUserWaypointsVisible: true
     Settings {
         category: "MovingMap"
         property alias sideViewHeight: global.sideViewHeight
@@ -259,6 +262,8 @@ Item {
         property alias mapZoomLevel: global.mapZoomLevel
         property alias mapBearing: global.mapBearing
         property alias mapCenter: global.mapCenter
+        property alias obstacleSymbols: global.mapObstacleSymbolsVisible
+        property alias userWaypointSymbols: global.mapUserWaypointsVisible
     }
 
     //
@@ -387,5 +392,6 @@ Item {
     }
 
 }
+
 
 

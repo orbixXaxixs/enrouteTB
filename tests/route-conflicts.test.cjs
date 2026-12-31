@@ -133,3 +133,17 @@ test('realistic synthetic obstacle file over original 256 KiB limit survives imp
     assert.equal(restored.points.length,d.points.length)
     assert.equal(restored.points.at(-1).topFtMSL,d.points.at(-1).topFtMSL)
 })
+
+test('map symbol toggles do not disable underlying warning or route analysis',()=>{
+    const read=n=>fs.readFileSync(path.join(__dirname,'../src/',n),'utf8')
+    const global=read('qml/items/Global.qml'),map=read('qml/items/FlightMap.qml'),mfm=read('qml/items/MFM.qml')
+    const page=read('qml/pages/nbgtrial/NbgTrialPage.qml')
+    assert.match(global,/property bool mapObstacleSymbolsVisible: true/)
+    assert.match(global,/property bool mapUserWaypointsVisible: true/)
+    assert.match(map,/Global.mapObstacleSymbolsVisible\?flightMap.obstacleMarkerModel:\[\]/)
+    assert.match(map,/shown && Global.mapUserWaypointsVisible/)
+    assert.match(mfm,/Global.mapObstacleSymbolsVisible = !Global.mapObstacleSymbolsVisible/)
+    assert.match(mfm,/Global.mapUserWaypointsVisible = !Global.mapUserWaypointsVisible/)
+    assert.match(page,/RC.profileObstacleIssues\(obstacleProjection,obstaclePlan\)/)
+    assert.doesNotMatch(read('qml/items/LiveConflictPanel.qml'),/mapObstacleSymbolsVisible|mapUserWaypointsVisible/)
+})

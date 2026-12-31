@@ -114,6 +114,18 @@ function lineHeightAt(sample,legs,phases){
 function profileSummary(samples,legs,phases,pressure,bandFor,expectedGround){
     const hits={},points=samples||[],unknownBands={},airspaces={},lastHit={},firstRun={}
     let gaps=0,unknown=0,ground=0
+    const terrainRuns=[]
+    let terrainRun=null
+    function closeTerrain(next){
+        if(!terrainRun)return
+        if(next&&next.leg===terrainRun.leg&&n(next.distance)!==null)
+            terrainRun.searchEndNM=next.distance
+        const r=terrainRun
+        r.detail="Kritischste Stichprobe bei "+r.worstNM.toFixed(3)+" NM ab Start ("+Math.round(r.worstNM*1852)+" m) · Gelände "+
+            Math.round(r.terrainFt)+" ft MSL · Fluglinie "+Math.round(r.plannedFt)+" ft MSL · Differenz "+
+            Math.round(r.clearanceFt)+" ft. Nachbarstichproben "+r.searchStartNM.toFixed(3)+"–"+r.searchEndNM.toFixed(3)+" NM; keine exakte Geländegrenze."
+        terrainRuns.push(r);terrainRun=null
+    }
     function recordHit(key,s,index){
         const issue=hits[key]
         if(n(s.distance)===null)return
@@ -126,13 +138,25 @@ function profileSummary(samples,legs,phases,pressure,bandFor,expectedGround){
     for(let index=0;index<points.length;index++){
         const s=points[index]
         const level=lineHeightAt(s,legs,phases)
-        if(n(s.terrain)===null)gaps++
-        else if(typeof expectedGround==="function"&&expectedGround(s.distance,s.terrain,level))ground++
-        else if(n(level)!==null&&level<=s.terrain){
-            let id="terrain-"+s.leg
-            if(!hits[id])hits[id]={id:id,category:"Gelände",severity:"attention",leg:s.leg,
-                text:"Geplante Linie an/unter Gelände-Stichprobe",detail:"Höhe und Route prüfen. Keine durchgehende Geländefreiheitsprüfung.",firstNM:s.distance,lastNM:s.distance}
-            recordHit(id,s,index)
+        const terrainKnown=n(s.terrain)!==null,levelKnown=n(level)!==null
+        const excluded=terrainKnown&&typeof expectedGround==="function"&&expectedGround(s.distance,s.terrain,level)
+        if(!terrainKnown)gaps++
+        else if(excluded)ground++
+        const bad=terrainKnown&&levelKnown&&!excluded&&n(s.distance)!==null&&level<=s.terrain
+        if(terrainRun&&(!bad||terrainRun.leg!==s.leg))closeTerrain(s)
+        if(bad){
+            const clearance=level-s.terrain
+            if(!terrainRun){
+                const previous=index>0?points[index-1]:null
+                const left=previous&&previous.leg===s.leg&&n(previous.distance)!==null?previous.distance:s.distance
+                terrainRun={id:"terrain-"+s.leg+"-"+s.distance.toFixed(6),category:"Gelände",severity:"attention",leg:s.leg,
+                    text:"Geplante Linie an/unter Gelände-Stichprobe",firstNM:s.distance,lastNM:s.distance,
+                    searchStartNM:left,searchEndNM:s.distance,worstNM:s.distance,terrainFt:s.terrain,plannedFt:level,clearanceFt:clearance,hitCount:0}
+            }
+            terrainRun.lastNM=s.distance;terrainRun.searchEndNM=s.distance;terrainRun.hitCount++
+            if(clearance<terrainRun.clearanceFt){
+                terrainRun.worstNM=s.distance;terrainRun.terrainFt=s.terrain;terrainRun.plannedFt=level;terrainRun.clearanceFt=clearance
+            }
         }
         if(!s.known)unknown++
         for(const a of s.spaces||[]){
@@ -150,8 +174,9 @@ function profileSummary(samples,legs,phases,pressure,bandFor,expectedGround){
             }
         }
     }
+    closeTerrain(null)
     return {count:points.length,gaps:gaps,ground:ground,unknown:unknown,unknownBands:Object.keys(unknownBands).length,
-        airspaces:Object.keys(airspaces).length,issues:Object.values(hits)}
+        airspaces:Object.keys(airspaces).length,issues:terrainRuns.concat(Object.values(hits))}
 }
 // Validated draft persistence is local only. Never restore reviewed conditions,
 // prior operational calculations or revision-bound runway references.
@@ -653,3 +678,4 @@ function overlaySectionWind(base,overrides,legs){
     return wind
 }
 if(typeof module!=="undefined"&&module.exports)Object.assign(module.exports,{sectionWeatherEdit,sectionWeatherFor,overlaySectionWind})
+

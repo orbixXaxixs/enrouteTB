@@ -852,6 +852,24 @@ Item {
                         }
 
                         MapButton {
+                            text: Global.mapObstacleSymbolsVisible ? "▲" : "△"
+                            visible: !!Global.liveObstacleDataset && !Global.currentVAC.isValid
+                            checkable: true
+                            checked: Global.mapObstacleSymbolsVisible
+                            Accessible.name: qsTr("Hindernissymbole ein-/ausblenden")
+                            onClicked: Global.mapObstacleSymbolsVisible = !Global.mapObstacleSymbolsVisible
+                        }
+
+                        MapButton {
+                            text: "WP"
+                            visible: !Global.currentVAC.isValid
+                            checkable: true
+                            checked: Global.mapUserWaypointsVisible
+                            Accessible.name: qsTr("Eigene Wegpunkte ein-/ausblenden")
+                            onClicked: Global.mapUserWaypointsVisible = !Global.mapUserWaypointsVisible
+                        }
+
+                        MapButton {
                             id: rasterMapButton
 
                             icon.source: "/icons/material/ic_layers.svg"
@@ -1032,3 +1050,4 @@ Item {
         id: routeMenu
     }
 }
+

@@ -218,20 +218,15 @@ Page {
         base.runways.takeoff.windExperiment=Reference.experimentalWindTakeoff(data,input.profile,!!saved)
         return base
     }
-    // Only the first/last 100 m of calculated takeoff/landing at a recognised aerodrome.
+    // Use the very same displayed trajectory, including a labelled schematic
+    // estimate. The advanced corridor review still requires calculated phases.
     readonly property var groundEndpoints: {
-        const phases=displayTrajectory.kind==="calculated"?displayTrajectory.phases:[]
-        if(!phases.length)return []
-        const first=phases[0],last=phases[phases.length-1],out=[]
         const dep=airfieldForStage("takeoff"),dest=airfieldForStage("landing")
-        const a=template.route.departureElevationFtMSL,b=template.route.arrivalElevationFtMSL
-        if(dep&&dep.isValid&&dep.category==="AD"&&first.fromFtMSL<first.toFtMSL&&State.finite(a)&&Math.abs(first.fromFtMSL-a)<=1e-6)
-            out.push({role:"takeoff",distance:first.startNM,phaseEnd:first.endNM,level:a})
-        if(dest&&dest.isValid&&dest.category==="AD"&&last.fromFtMSL>last.toFtMSL&&State.finite(b)&&Math.abs(last.toFtMSL-b)<=1e-6)
-            out.push({role:"landing",distance:last.endNM,phaseEnd:last.startNM,level:b})
-        return out
+        const total=nativeRows.reduce((sum,l)=>sum+l.distance,0)
+        return RC.groundEndpointRanges(dep&&dep.isValid?dep.category:"",dest&&dest.isValid?dest.category:"",
+            template.route.departureElevationFtMSL,template.route.arrivalElevationFtMSL,displayTrajectory.phases,total)
     }
-    readonly property var profileSummary: Bridge.profileSummary(sampledRoute===nativeWaypointKey?profileSamples:[],route.legs,displayTrajectory.kind==="calculated"?displayTrajectory.phases:calculation.route.phases,effectiveProfileQnh,
+    readonly property var profileSummary: Bridge.profileSummary(sampledRoute===nativeWaypointKey?profileSamples:[],route.legs,displayTrajectory.phases,effectiveProfileQnh,
         (a,t,q)=>RP.band(a,t,q),(d,t,h)=>RC.expectedGroundEndpoint(d,t,h,groundEndpoints))
     function waypointToken(){
         return JSON.stringify(Array.from(Navigator.flightRoute.waypoints).map(w=>[w.shortName,w.coordinate.latitude,w.coordinate.longitude,w.coordinate.altitude]))
@@ -335,6 +330,7 @@ Page {
         view.obstacleSummary=obstacleSummary
         view.briefing.terrain+=" · "+obstacleSummary
         view.issues=view.issues.concat(profileSummary.issues,obstacleIssues.slice(0,200))
+        if(displayTrajectory.kind!=="calculated")view.briefing.terrain+=" · "+(displayTrajectory.phases.length?"Profil-Schätzung":"Nur Sollhöhen, keine berechnete Fluglinie")
         if(obstacleIssues.length>200)view.issues.push({id:"obstacle-list-limit",category:"Datenqualität",severity:"unknown",leg:null,
             text:"Hindernishinweise begrenzt",detail:obstacleIssues.length+" Beobachtungen; 200 angezeigt. Erweiterte Streckenprüfung nutzen."})
         if(profileLoaded&&sampledRoute===nativeWaypointKey&&(profileSummary.gaps||profileSummary.unknown||profileSummary.unknownBands))
@@ -400,7 +396,7 @@ Page {
         const wp=Array.from(Navigator.flightRoute.waypoints),out=[]
         for(let i=0;i<wp.length;i++){
             const w=wp[i]
-            if(i!==0&&i!==wp.length-1&&w.category!=="AD")continue
+            if(i!==0&&i!==wp.length-1&&!RC.isAerodromeCategory(w.category))continue
             let m={}
             try{m=WeatherDataProvider.planningMetar(w)||{}}catch(e){}
             const decoded=Bridge.decodeMetar(m.raw)
@@ -939,6 +935,11 @@ Page {
                             const camera=page.planningCamera
                             if(camera&&camera.center.isValid){flightMap.center=camera.center;flightMap.zoomLevel=camera.zoom;flightMap.bearing=camera.bearing}
                             else mapPane.fitRoute()
+                            const issue=mapPane.activeIssue
+                            if(issue&&State.finite(issue.worstNM)){
+                                const point=page.coordinateAtDistance(issue.worstNM)
+                                if(point.isValid){flightMap.center=point;flightMap.zoomLevel=Math.max(flightMap.zoomLevel,Math.min(14,flightMap.maximumZoomLevel))}
+                            }
                             mapPane.initialFitDone=true
                         }}
                         function onCenterChanged(){mapPane.rememberCamera()}
@@ -1017,15 +1018,42 @@ Page {
                         line.width:11;line.color:"#80d29a37"
                         path:{
                             const i=mapPane.activeIssue
-                            if(!i||!page.mapHintsVisible||!State.finite(i.firstNM)||!State.finite(i.lastNM)||i.firstNM===i.lastNM)return []
+                            if(!i||!page.mapHintsVisible||!State.finite(i.firstNM)||!State.finite(i.lastNM))return []
+                            const start=State.finite(i.searchStartNM)?i.searchStartNM:i.firstNM
+                            const end=State.finite(i.searchEndNM)?i.searchEndNM:i.lastNM
+                            if(start===end)return []
+                            const a=page.coordinateAtDistance(start),b=page.coordinateAtDistance(end)
+                            return a.isValid&&b.isValid?[a,b]:[]
+                        }
+                    }
+                    // Red ring at the worst actual terrain sample; ochre band
+                    // is only the interval between neighbouring samples.
+                    MapPolyline{
+                        line.width:5;line.color:"#bd352c"
+                        path:{
+                            const i=mapPane.activeIssue
+                            if(!page.mapHintsVisible||!i||i.category!=="Gelände"||!State.finite(i.firstNM)||!State.finite(i.lastNM)||i.firstNM===i.lastNM)return []
                             const a=page.coordinateAtDistance(i.firstNM),b=page.coordinateAtDistance(i.lastNM)
                             return a.isValid&&b.isValid?[a,b]:[]
+                        }
+                    }
+                    MapQuickItem{
+                        id:terrainProblemMarker
+                        coordinate:{
+                            const i=mapPane.activeIssue
+                            return i&&State.finite(i.worstNM)?page.coordinateAtDistance(i.worstNM):QtPositioning.coordinate()
+                        }
+                        visible:page.mapHintsVisible&&coordinate.isValid
+                        anchorPoint.x:16;anchorPoint.y:16;z:21
+                        sourceItem:Rectangle{
+                            width:32;height:32;radius:16
+                            color:"#20bd352c";border.color:"#bd352c";border.width:3
                         }
                     }
                     MapItemView{
                         model:page.mapHintsVisible?page.viewSnapshot.issues.filter(i=>Number.isInteger(i.leg)&&i.leg>=0&&i.leg<page.nativeRows.length).map((i,index,all)=>{
                             const l=page.nativeRows[i.leg]
-                            const coordinate=State.finite(i.firstNM)?page.coordinateAtDistance(i.firstNM):l.a.atDistanceAndAzimuth(l.a.distanceTo(l.b)/2,l.a.azimuthTo(l.b))
+                            const coordinate=State.finite(i.worstNM)?page.coordinateAtDistance(i.worstNM):State.finite(i.firstNM)?page.coordinateAtDistance(i.firstNM):l.a.atDistanceAndAzimuth(l.a.distanceTo(l.b)/2,l.a.azimuthTo(l.b))
                             const offset=all.slice(0,index).filter(j=>j.leg===i.leg&&j.firstNM===i.firstNM).length
                             return {issue:i,coordinate:coordinate,offset:offset}
                         }).filter(i=>i.coordinate.isValid):[]
@@ -1055,6 +1083,7 @@ Page {
                                     next.selectedIssue=hintMarker.modelData.issue.id
                                     next.selectedLeg=hintMarker.modelData.issue.leg
                                     page.session=next
+                                    if(hintMarker.modelData.issue.category==="Gelände")page.focusLegRequested(hintMarker.modelData.issue.leg)
                                 }
                             }
                         }
@@ -1084,9 +1113,12 @@ Page {
                     }
                     function onFocusLegRequested(index){
                         const issue=page.viewSnapshot.issues.find(i=>i.id===page.session.selectedIssue)
-                        const c=issue&&State.finite(issue.firstNM)?page.coordinateAtDistance(issue.firstNM):QtPositioning.coordinate()
-                        if(c.isValid&&flightMap.mapReady)flightMap.center=c
-                        else mapPane.focusLeg(index)
+                        const d=issue&&State.finite(issue.worstNM)?issue.worstNM:issue&&State.finite(issue.firstNM)?issue.firstNM:NaN
+                        const c=page.coordinateAtDistance(d)
+                        if(c.isValid&&flightMap.mapReady){
+                            flightMap.center=c
+                            if(issue&&issue.category==="Gelände")flightMap.zoomLevel=Math.max(flightMap.zoomLevel,Math.min(14,flightMap.maximumZoomLevel))
+                        }else mapPane.focusLeg(index)
                     }
                 }
                 Canvas{
@@ -1200,6 +1232,15 @@ Page {
                     ToolButton{text:"N";Accessible.name:"Nord / Route zentrieren";onClicked:{flightMap.bearing=0;mapPane.fitRoute()}}
                     ToolButton{text:page.mapFull?"↙":"⛶";Accessible.name:page.mapFull?"Karten-Vollbild beenden":"Karte im Vollbild";onClicked:page.dispatch({type:"map.full"})}
                     ToolButton{text:page.mapHintsVisible?"!":"!̸";checkable:true;checked:page.mapHintsVisible;Accessible.name:page.mapHintsVisible?"Planungshinweise ausblenden":"Planungshinweise einblenden";onClicked:{page.mapHintsVisible=!page.mapHintsVisible;if(!page.mapHintsVisible)page.dispatch({type:"briefing.clear"})}}
+                    ToolButton{
+                        text:"SYM";Accessible.name:"Kartensymbole ein-/ausblenden"
+                        onClicked:symbolMenu.open()
+                        Menu{
+                            id:symbolMenu
+                            MenuItem{text:"Hindernissymbole";checkable:true;checked:Global.mapObstacleSymbolsVisible;onTriggered:Global.mapObstacleSymbolsVisible=!Global.mapObstacleSymbolsVisible}
+                            MenuItem{text:"Eigene Wegpunkte";checkable:true;checked:Global.mapUserWaypointsVisible;onTriggered:Global.mapUserWaypointsVisible=!Global.mapUserWaypointsVisible}
+                        }
+                    }
                     }
                 }
                 Row{
@@ -1504,5 +1545,6 @@ Page {
         loadRunway:function(key,id){return Bridge.runwayDraft(draftSettings.runwayInputsJson,key,id)}
     }
 }
+
 
 

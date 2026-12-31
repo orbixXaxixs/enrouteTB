@@ -20,6 +20,18 @@ Rectangle {
     property real zoomFactor: 1
     property real viewStartNM: 0
     property string renderedRouteKey:""
+    property string renderedIssueKey:""
+    function focusTerrainIssue(){
+        if(!graph||graph.total<=0)return
+        const issue=(snapshot.issues||[]).find(i=>i.id===snapshot.selectedIssue&&i.category==="Gelände"&&State.finite(i.worstNM))
+        if(!issue)return
+        const interval=State.finite(issue.searchEndNM)&&State.finite(issue.searchStartNM)?issue.searchEndNM-issue.searchStartNM:0
+        const zoom=Math.max(1,Math.min(8,graph.total/Math.max(1,interval*3)))
+        const span=graph.total/zoom
+        const window=State.profileWindow(graph.total,zoom,issue.worstNM-span/2)
+        zoomFactor=zoom;viewStartNM=window.start;graph.requestPaint()
+    }
+    Component.onCompleted: Qt.callLater(root.focusTerrainIssue)
     function zoomBy(factor){
         const w=State.profileZoom(graph.total,zoomFactor,viewStartNM,zoomFactor*factor,.5)
         zoomFactor=w.zoom;viewStartNM=w.start;graph.requestPaint()
@@ -33,7 +45,9 @@ Rectangle {
     Theme { id:theme }
     onSnapshotChanged:{
         const key=snapshot.routeKey||snapshot.waypoints.map(w=>w.name).join("|")
-        if(key!==renderedRouteKey){renderedRouteKey=key;zoomFactor=1;viewStartNM=0}
+        if(key!==renderedRouteKey){renderedRouteKey=key;zoomFactor=1;viewStartNM=0;renderedIssueKey=""}
+        const issueKey=snapshot.selectedIssue||""
+        if(issueKey!==renderedIssueKey){renderedIssueKey=issueKey;Qt.callLater(root.focusTerrainIssue)}
         if(graph)graph.requestPaint()
     }
     onZoomFactorChanged:if(graph)graph.requestPaint()
@@ -280,6 +294,25 @@ Rectangle {
                 if(typeof c.setLineDash==="function")c.setLineDash([])
                 c.globalAlpha=1
             }
+            // Sampled terrain conflicts: neighbour interval, exact sampled worst
+            // point and vertical difference. No invented clearance boundary.
+            for(const issue of root.snapshot.issues||[]){
+                if(issue.category!=="Gelände"||!State.finite(issue.worstNM))continue
+                const active=issue.id===root.snapshot.selectedIssue
+                const x=byNm(issue.worstNM),a=byNm(issue.searchStartNM),b=byNm(issue.searchEndNM)
+                if(b<leftMargin||a>width-rightMargin)continue
+                c.fillStyle=active?"#40c44232":"#1ac44232"
+                c.fillRect(Math.min(a,b),0,Math.max(3,Math.abs(b-a)),plotHeight)
+                c.strokeStyle="#bd352c";c.lineWidth=active?2.5:1.5
+                const y=py(issue.terrainFt),yp=py(issue.plannedFt)
+                c.beginPath();c.moveTo(x,y);c.lineTo(x,yp);c.stroke()
+                c.beginPath();c.arc(x,y,active?9:5,0,Math.PI*2);c.stroke()
+                if(active){
+                    c.font="bold 10px sans-serif";c.textAlign=x>width-rightMargin-90?"right":"left"
+                    c.fillStyle="#a12620"
+                    c.fillText(Math.round(issue.clearanceFt)+" ft",x+(c.textAlign==="right"?-12:12),Math.max(12,y-11))
+                }
+            }
             c.restore()
             c.fillStyle=theme.muted;c.textAlign="center"
             for(let v=0;v<=4;v++){
@@ -346,4 +379,5 @@ Rectangle {
         }
     }
 }
+
 

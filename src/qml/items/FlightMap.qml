@@ -39,7 +39,7 @@ Map {
     property var obstacleMarkerModel: []
     property bool obstacleMarkerLimited: false
     readonly property var obstacleCatalogue: Global.liveObstacleDataset
-    readonly property string obstacleViewKey: mapReady&&zoomLevel>=10&&center.isValid?
+    readonly property string obstacleViewKey: Global.mapObstacleSymbolsVisible&&mapReady&&zoomLevel>=10&&center.isValid?
         [center.latitude.toFixed(5),center.longitude.toFixed(5),zoomLevel.toFixed(2),width,height,pixelPer10km.toFixed(1)].join("|"):""
     onObstacleCatalogueChanged: {obstacleMarkerModel=[];obstacleMarkerLimited=false;obstacleMapRefresh.restart()}
     onObstacleViewKeyChanged: {
@@ -59,7 +59,7 @@ Map {
         }
     }
     MapItemView{
-        model:flightMap.obstacleMarkerModel
+        model:Global.mapObstacleSymbolsVisible?flightMap.obstacleMarkerModel:[]
         delegate:MapQuickItem{
             id:obstacleMarker
             required property var modelData
@@ -152,7 +152,7 @@ Map {
 
     function waypointLibLayout(shown) {
         return {
-            "visibility": shown ? "visible" : "none",
+            "visibility": shown && Global.mapUserWaypointsVisible ? "visible" : "none",
             "icon-image": '["get", "CAT"]',
             "text-field": '["get", "NAM"]',
             "text-size": 0.85*GlobalSettings.fontSize,
@@ -1159,4 +1159,5 @@ Map {
     }
 
 } // End of FlightMap
+
 

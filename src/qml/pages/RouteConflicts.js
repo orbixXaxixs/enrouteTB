@@ -116,6 +116,25 @@ function manualHits(points,plan,margin){
 // User-selected planning convention: omit terrain clearance on the centreline
 // for up to 100 m of takeoff/landing at a recognised aerodrome. No obstacle or
 // airspace exception, no claim of clearance; missing terrain stays unknown.
+function isAerodromeCategory(category){
+    // CAT values used by Enroute's aviation map and waypoint icons.
+    return ["AD","AD-GLD","AD-GRASS","AD-PAVED","AD-MIL","AD-MIL-GRASS","AD-MIL-PAVED","AD-UL","AD-WATER"].includes(String(category||"").toUpperCase())
+}
+// Only known route endpoint aerodromes with an actual displayed climb/descent
+// beginning/ending at field elevation. Never extend the exception into cruise.
+function groundEndpointRanges(depCategory,destCategory,depElevation,destElevation,phases,total){
+    if(!Array.isArray(phases)||!phases.length||!finite(total)||total<=0)return []
+    var first=phases[0],last=phases[phases.length-1],out=[]
+    if(isAerodromeCategory(depCategory)&&finite(depElevation)&&finite(first.startNM)&&Math.abs(first.startNM)<1e-6&&
+       finite(first.endNM)&&first.endNM>first.startNM&&finite(first.fromFtMSL)&&finite(first.toFtMSL)&&
+       first.fromFtMSL<first.toFtMSL&&Math.abs(first.fromFtMSL-depElevation)<=1)
+        out.push({role:"takeoff",distance:first.startNM,phaseEnd:first.endNM,level:depElevation})
+    if(isAerodromeCategory(destCategory)&&finite(destElevation)&&finite(last.endNM)&&Math.abs(last.endNM-total)<1e-5&&
+       finite(last.startNM)&&last.startNM<last.endNM&&finite(last.fromFtMSL)&&finite(last.toFtMSL)&&
+       last.fromFtMSL>last.toFtMSL&&Math.abs(last.toFtMSL-destElevation)<=1)
+        out.push({role:"landing",distance:last.endNM,phaseEnd:last.startNM,level:destElevation})
+    return out
+}
 function expectedGroundEndpoint(distance,terrain,level,endpoints){
     return finite(distance)&&finite(terrain)&&finite(level)&&Array.isArray(endpoints)&&
         endpoints.some(e=>finite(e.distance)&&finite(e.phaseEnd)&&finite(e.level)&&
@@ -209,3 +228,4 @@ function nearbyMapPoints(dataset,lat,lon,radiusNM,limit){
     out.sort((a,b)=>b.s-a.s)
     return out.slice(0,limit).map(a=>a.p)
 }
+

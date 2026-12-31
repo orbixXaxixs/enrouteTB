@@ -6,12 +6,12 @@ function number(v) {
     if(typeof v!=="string"||!/^[-+]?(?:\d+(?:[.,]\d*)?|[.,]\d+)$/.test(v.trim()))return NaN
     return Number(v.trim().replace(",","."))
 }
-function positions(route,maxCount) {
+function positions(route,maxCount,preferredStep) {
     if(!Array.isArray(route)||!route.length||route.length>=maxCount||route.some(l=>!Number.isFinite(l.distance)||l.distance<=0))return []
     var total=route.reduce((a,l)=>a+l.distance,0)
     if(!Number.isFinite(total))return []
     // At least each leg endpoint; approximate 0.5 NM, increase spacing to stay within budget.
-    var step=Math.max(0.5,total/Math.max(1,maxCount-1-route.length))
+    var step=Math.max(Number.isFinite(preferredStep)&&preferredStep>0?preferredStep:0.5,total/Math.max(1,maxCount-1-route.length))
     var result=[{index:0,fraction:0,distance:0}],d=0
     for(var i=0;i<route.length;i++){
         var len=route[i].distance,n=Math.ceil(len/step)
@@ -20,14 +20,21 @@ function positions(route,maxCount) {
     }
     return result.length<=maxCount?result:[]
 }
-// Preserve the regular route sampling and add a sample within and immediately
-// outside each 100 m exception. Never exceed the existing sample budget.
+// More detailed endpoint sampling (25 m within 500 m), including immediately
+// before/after the 100 m exception. Elsewhere aim for 0.25 NM, bounded by budget.
 function terrainPositions(route,maxCount){
-    var base=positions(route,maxCount-4)
-    if(!base.length)return positions(route,maxCount)
-    var total=route.reduce((a,l)=>a+l.distance,0)
-    for(var d of [50/1852,101/1852,total-101/1852,total-50/1852]){
-        if(d<=0||d>=total||base.some(p=>Math.abs(p.distance-d)<1e-8))continue
+    var base=positions(route,maxCount,0.25)
+    if(!base.length)return base
+    var total=route.reduce((a,l)=>a+l.distance,0),extras=[]
+    for(var m of [99,100,101,50,25,75,125,150,175,200,225,250,275,300,325,350,375,400,425,450,475,500]){
+        for(var d of [m/1852,total-m/1852])
+            if(d>0&&d<total&&!extras.some(p=>Math.abs(p-d)<1e-8))extras.push(d)
+    }
+    var reserved=positions(route,maxCount-extras.length,0.25)
+    if(reserved.length)base=reserved
+    for(var d of extras){
+        if(base.length>=maxCount)break
+        if(base.some(p=>Math.abs(p.distance-d)<1e-8))continue
         var start=0
         for(var i=0;i<route.length;i++){
             var len=route[i].distance
@@ -193,4 +200,5 @@ function visualRegions(samples,qnh){
     }
     return out
 }
+
 

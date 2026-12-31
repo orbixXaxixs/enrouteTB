@@ -67,8 +67,8 @@ test("only the first and last 100 m at verified aerodromes are excluded from cen
     (d,t,h)=>RC.expectedGroundEndpoint(d,t,h,endpoints));
  let s=summarize([sample(0,500),sample(4,500)]);
  assert.equal(s.ground,2);assert.equal(s.issues.length,0);
- s=summarize([sample(0,501),sample(50/1852,1000),sample(101/1852,1000),sample(4-101/1852,1050),sample(4-50/1852,1000),sample(4,501)]);
- assert.equal(s.ground,4);assert.equal(s.issues[0].hitCount,2);
+ s=summarize([sample(0,501),sample(50/1852,1000),sample(101/1852,1000),sample(2,500),sample(4-101/1852,1050),sample(4-50/1852,1000),sample(4,501)]);
+ assert.equal(s.ground,4);assert.equal(s.issues.length,2);assert.ok(s.issues.every(i=>i.hitCount===1));
  assert.equal(Bridge.profileSummary([sample(0,500)],legs,phases,1013,RP.band).issues.length,1);
  const plan=phases.map(p=>({start:p.startNM,end:p.endNM,a:p.fromFtMSL,b:p.toFtMSL}));
  const kinds=(d,t,enabled)=>Array.from(RC.stationHits(d,t,[],true,plan,500,enabled?endpoints:[]),x=>x.kind);
@@ -96,3 +96,40 @@ test("terrain sampling includes both sides of the 100 m threshold",()=>{
  assert.ok(points.every((p,i)=>!i||p.distance>points[i-1].distance));
  assert.deepEqual(Array.from(RP.terrainPositions([],500)),[]);
 });
+
+
+test("terrain problems are separated and locate the worst actual sample with a neighbouring bracket",()=>{
+ const sample=(distance,terrain)=>({distance,terrain,leg:0,spaces:[],known:true})
+ const r=Bridge.profileSummary([sample(0,800),sample(.1,1100),sample(.2,1300),sample(.3,900),sample(.4,1200),sample(.5,800)],
+    [{altitudeFtMSL:1000}],[],1013,RP.band)
+ assert.equal(r.issues.length,2)
+ const a=r.issues[0],b=r.issues[1]
+ assert.equal(a.firstNM,.1);assert.equal(a.lastNM,.2);assert.equal(a.worstNM,.2)
+ assert.equal(a.searchStartNM,0);assert.equal(a.searchEndNM,.3)
+ assert.equal(a.terrainFt,1300);assert.equal(a.plannedFt,1000);assert.equal(a.clearanceFt,-300)
+ assert.equal(b.firstNM,.4);assert.equal(b.lastNM,.4);assert.notEqual(a.id,b.id)
+ assert.equal(b.searchStartNM,.3);assert.equal(b.searchEndNM,.5)
+})
+test("terrain endpoint exception recognizes actual aerodrome CAT variants but not an arbitrary waypoint",()=>{
+ const RC=vm.createContext({})
+ vm.runInContext(fs.readFileSync(path.resolve(__dirname,"../../src/qml/pages/RouteConflicts.js"),"utf8").replace(/^\.pragma library\s*$/m,""),RC)
+ const phases=[{startNM:0,endNM:1,fromFtMSL:500,toFtMSL:1500},{startNM:1,endNM:3,fromFtMSL:1500,toFtMSL:450}]
+ for(const cat of ["AD","AD-GLD","AD-GRASS","AD-PAVED","AD-UL","AD-MIL","AD-MIL-GRASS","AD-WATER"]){
+  const ends=RC.groundEndpointRanges(cat,cat,500,450,phases,3)
+  assert.equal(ends.length,2,cat)
+  assert.ok(RC.expectedGroundEndpoint(100/1852,700,600,ends))
+  assert.ok(!RC.expectedGroundEndpoint(101/1852,700,600,ends))
+  assert.ok(RC.expectedGroundEndpoint(3-100/1852,700,600,ends))
+  assert.ok(!RC.expectedGroundEndpoint(3-101/1852,700,600,ends))
+ }
+ assert.equal(RC.groundEndpointRanges("WP","RP",500,450,phases,3).length,0)
+ assert.equal(RC.groundEndpointRanges("AD-INOP","AD-GLD",500,450,phases,3).length,1)
+ assert.equal(RC.groundEndpointRanges("AD-GLD","AD-GLD",null,450,phases,3).length,1)
+ assert.equal(RC.groundEndpointRanges("AD-GLD","AD-GLD",500,450,[],3).length,0)
+})
+test("terrain endpoint sampling is dense and bounded",()=>{
+ const result=RP.terrainPositions([{distance:10},{distance:20}],500)
+ for(const m of [25,75,99,100,101,125,250,500])for(const d of [m/1852,30-m/1852])assert.ok(result.some(p=>Math.abs(p.distance-d)<1e-8))
+ assert.ok(result.length<=500)
+ assert.ok(result.every((p,i)=>!i||p.distance>result[i-1].distance))
+})
