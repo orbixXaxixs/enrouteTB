@@ -20,6 +20,26 @@ function positions(route,maxCount) {
     }
     return result.length<=maxCount?result:[]
 }
+// Preserve the regular route sampling and add a sample within and immediately
+// outside each 100 m exception. Never exceed the existing sample budget.
+function terrainPositions(route,maxCount){
+    var base=positions(route,maxCount-4)
+    if(!base.length)return positions(route,maxCount)
+    var total=route.reduce((a,l)=>a+l.distance,0)
+    for(var d of [50/1852,101/1852,total-101/1852,total-50/1852]){
+        if(d<=0||d>=total||base.some(p=>Math.abs(p.distance-d)<1e-8))continue
+        var start=0
+        for(var i=0;i<route.length;i++){
+            var len=route[i].distance
+            if(d<=start+len){
+                base.push({index:i,fraction:(d-start)/len,distance:d})
+                break
+            }
+            start+=len
+        }
+    }
+    return base.sort((a,b)=>a.distance-b.distance)
+}
 function pressureToMSL(h,qnh) {
     qnh=number(qnh)
     if(!Number.isFinite(h)||h< -2000||h>36089||!Number.isFinite(qnh)||qnh<800||qnh>1100)return NaN
@@ -173,3 +193,4 @@ function visualRegions(samples,qnh){
     }
     return out
 }
+

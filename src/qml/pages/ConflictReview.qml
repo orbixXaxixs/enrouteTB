@@ -121,7 +121,7 @@ ColumnLayout {
     Label { Layout.fillWidth: true; wrapMode: Text.Wrap; font.bold: true; font.pixelSize: 20; text: qsTr("Vorausschauende Streckenprüfung (Beta)") }
     Label {
         Layout.fillWidth: true; wrapMode: Text.Wrap
-        text: qsTr("Nur Flugplanung entlang der berechneten Route, keine Live-Warnung oder Freigabe. Gelände und Lufträume werden an fünf seitlichen Punkten je Station abgetastet; schmale Objekte und Lufträume können zwischen Stichproben liegen.")
+        text: qsTr("Nur Flugplanung entlang der berechneten Route, keine Live-Warnung oder Freigabe. Gelände und Lufträume werden an fünf seitlichen Punkten je Station abgetastet; schmale Objekte und Lufträume können zwischen Stichproben liegen. Die ersten/letzten 100 m der Mittellinie am erkannten Start-/Zielflugplatz sind von der Geländefreiheitsprüfung ausgenommen; Hindernisse, Lufträume und seitliche Stichproben bleiben geprüft.")
     }
     CheckBox { id: enableCheck; Layout.fillWidth: true; text: qsTr("Korridorprüfung aktivieren") }
     Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: review.requested; text: qsTr("Seitlicher Abstand je Seite (NM) und eigener vertikaler Prüfabstand (ft). Keine rechtlichen oder empfohlenen Mindestabstände.") }
@@ -174,7 +174,7 @@ ColumnLayout {
     Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: review.checkStatus.length>0; text: review.checkStatus }
     Label {
         Layout.fillWidth: true; wrapMode: Text.Wrap; visible: review.requested&&!!review.result
-        text: review.result?qsTr("Beobachtungen: Gelände %1 · Hindernisse %2 · Luftraum %3 · unbekannt %4. Geplante Bodenpunkte: %5. Mehrfachzählungen möglich. Null Beobachtungen ist keine Entwarnung.").arg(review.result.observations.terrain).arg(review.result.observations.obstacle).arg(review.result.observations.airspace).arg(review.result.observations.unknown).arg(review.result.observations.ground):""
+        text: review.result?qsTr("Beobachtungen: Gelände %1 · Hindernisse %2 · Luftraum %3 · unbekannt %4. Geländestichproben im 100-m-Flugplatzbereich ausgenommen: %5. Mehrfachzählungen möglich. Null Beobachtungen ist keine Entwarnung.").arg(review.result.observations.terrain).arg(review.result.observations.obstacle).arg(review.result.observations.airspace).arg(review.result.observations.unknown).arg(review.result.observations.ground):""
         font.bold: true
     }
     Label {

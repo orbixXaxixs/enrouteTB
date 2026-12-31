@@ -113,20 +113,23 @@ function manualHits(points,plan,margin){
     }
     return result
 }
-// Only an explicitly identified aerodrome endpoint of a calculated trajectory
-// may touch the ground. No buffer, no exemption along the climb/approach,
-// no below-terrain tolerance (other than floating point roundoff).
+// User-selected planning convention: omit terrain clearance on the centreline
+// for up to 100 m of takeoff/landing at a recognised aerodrome. No obstacle or
+// airspace exception, no claim of clearance; missing terrain stays unknown.
 function expectedGroundEndpoint(distance,terrain,level,endpoints){
-    return finite(distance)&&finite(terrain)&&finite(level)&&Math.abs(level-terrain)<=1e-6&&
-        Array.isArray(endpoints)&&endpoints.some(e=>finite(e.distance)&&finite(e.level)&&
-            Math.abs(distance-e.distance)<=1e-6&&Math.abs(level-e.level)<=1e-6)
+    return finite(distance)&&finite(terrain)&&finite(level)&&Array.isArray(endpoints)&&
+        endpoints.some(e=>finite(e.distance)&&finite(e.phaseEnd)&&finite(e.level)&&
+            (e.role==="takeoff"||e.role==="landing")&&
+            (e.role==="takeoff"?e.phaseEnd>e.distance:e.phaseEnd<e.distance)&&
+            distance>=Math.min(e.distance,e.phaseEnd)-1e-9&&distance<=Math.max(e.distance,e.phaseEnd)+1e-9&&
+            Math.abs(distance-e.distance)<=100/1852+1e-9)
 }
 // Lateral samples are discrete. Input bands are resolved by RouteProfile.js.
 function stationHits(distance,terrain,spaces,known,plan,margin,groundEndpoints){
     var alt=range(plan,distance,distance),hits=[]
     if(!alt||!finite(terrain))hits.push({kind:"unknown",name:"Gelände / Flughöhe",start:distance,end:distance})
     else if(expectedGroundEndpoint(distance,terrain,alt.low,groundEndpoints))
-        hits.push({kind:"ground",name:"Geplanter Bodenpunkt",start:distance,end:distance,separation:alt.low-terrain})
+        hits.push({kind:"ground",name:"Geländefreiheit im Flugplatzbereich ausgenommen",start:distance,end:distance,separation:alt.low-terrain})
     else if(alt.low-terrain<=margin)hits.push({kind:"terrain",name:alt.low<=terrain?"Fluglinie an/unter Gelände":"Prüfabstand unterschritten",start:distance,end:distance,separation:alt.low-terrain})
     if(!known)hits.push({kind:"unknown",name:"Luftraumabfrage",start:distance,end:distance})
     for(var s of spaces){

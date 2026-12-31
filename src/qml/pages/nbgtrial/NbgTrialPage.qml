@@ -218,7 +218,7 @@ Page {
         base.runways.takeoff.windExperiment=Reference.experimentalWindTakeoff(data,input.profile,!!saved)
         return base
     }
-    // Only the two actual airfield endpoints of a calculated climb/descent.
+    // Only the first/last 100 m of calculated takeoff/landing at a recognised aerodrome.
     readonly property var groundEndpoints: {
         const phases=displayTrajectory.kind==="calculated"?displayTrajectory.phases:[]
         if(!phases.length)return []
@@ -226,9 +226,9 @@ Page {
         const dep=airfieldForStage("takeoff"),dest=airfieldForStage("landing")
         const a=template.route.departureElevationFtMSL,b=template.route.arrivalElevationFtMSL
         if(dep&&dep.isValid&&dep.category==="AD"&&first.fromFtMSL<first.toFtMSL&&State.finite(a)&&Math.abs(first.fromFtMSL-a)<=1e-6)
-            out.push({distance:first.startNM,level:a})
+            out.push({role:"takeoff",distance:first.startNM,phaseEnd:first.endNM,level:a})
         if(dest&&dest.isValid&&dest.category==="AD"&&last.fromFtMSL>last.toFtMSL&&State.finite(b)&&Math.abs(last.toFtMSL-b)<=1e-6)
-            out.push({distance:last.endNM,level:b})
+            out.push({role:"landing",distance:last.endNM,phaseEnd:last.startNM,level:b})
         return out
     }
     readonly property var profileSummary: Bridge.profileSummary(sampledRoute===nativeWaypointKey?profileSamples:[],route.legs,displayTrajectory.kind==="calculated"?displayTrajectory.phases:calculation.route.phases,effectiveProfileQnh,
@@ -291,7 +291,7 @@ Page {
         view.canUndo=!!undoEdit&&undoEdit.after===nativeWaypointKey
         view.profileStatus=profileStatus;view.profileDataGaps=profileSummary.gaps;view.profileUnknownBounds=profileSummary.unknownBands
         view.briefing.terrain=profileLoaded&&sampledRoute===nativeWaypointKey?profileSummary.count+" Stichproben · "+profileSummary.gaps+" Geländelücken · "+
-            profileSummary.unknownBands+" Luftraumgrenzen unaufgelöst"+(profileSummary.ground?" · "+profileSummary.ground+" geplante Bodenpunkte":""):profileStatus||"Noch nicht geladen"
+            profileSummary.unknownBands+" Luftraumgrenzen unaufgelöst"+(profileSummary.ground?" · "+profileSummary.ground+" Stichproben im 100-m-Flugplatzbereich ausgenommen":""):profileStatus||"Noch nicht geladen"
         view.briefing.notam=(Qt.formatDateTime(NOTAMProvider.lastUpdate,"dd.MM.yyyy HH:mm")||"Stand unbekannt")+" · Originaltexte einzeln prüfen"
         view.briefing.airfields="Lokale Kartendaten · Originalunterlagen prüfen"
         view.issues=view.issues.concat(profileSummary.issues)
@@ -330,7 +330,7 @@ Page {
     function queueProfile(){
         profileSamples=[];sampleCursor=0;profileLoaded=false
         sampledRoute=nativeWaypointKey
-        sampleQueue=RP.positions(nativeRows,500)
+        sampleQueue=RP.terrainPositions(nativeRows,500)
         profileStatus=sampleQueue.length?"Lokale Karten werden abgetastet …":"Route für Geländeprofil anlegen"
     }
     function sampleChunk(){
@@ -1295,7 +1295,7 @@ Page {
         function clear(){queue=[];samples=[];cursor=0;loaded=false;review.invalidate()}
         function start(){
             clear();sampledWidth=review.requestedWidth
-            if(sampledWidth>0&&plan.length)queue=RP.positions(page.nativeRows,500)
+            if(sampledWidth>0&&plan.length)queue=RP.terrainPositions(page.nativeRows,500)
         }
         function readPoint(c){
             let terrain=NaN,spaces=[],known=false
