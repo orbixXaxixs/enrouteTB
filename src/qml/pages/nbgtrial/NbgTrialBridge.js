@@ -111,9 +111,9 @@ function lineHeightAt(sample,legs,phases){
     const l=legs[sample.leg]
     return l?n(l.altitudeFtMSL):null
 }
-function profileSummary(samples,legs,phases,pressure,bandFor){
+function profileSummary(samples,legs,phases,pressure,bandFor,expectedGround){
     const hits={},points=samples||[],unknownBands={},airspaces={},lastHit={},firstRun={}
-    let gaps=0,unknown=0
+    let gaps=0,unknown=0,ground=0
     function recordHit(key,s,index){
         const issue=hits[key]
         if(n(s.distance)===null)return
@@ -127,6 +127,7 @@ function profileSummary(samples,legs,phases,pressure,bandFor){
         const s=points[index]
         const level=lineHeightAt(s,legs,phases)
         if(n(s.terrain)===null)gaps++
+        else if(typeof expectedGround==="function"&&expectedGround(s.distance,s.terrain,level))ground++
         else if(n(level)!==null&&level<=s.terrain){
             let id="terrain-"+s.leg
             if(!hits[id])hits[id]={id:id,category:"Gelände",severity:"attention",leg:s.leg,
@@ -149,7 +150,7 @@ function profileSummary(samples,legs,phases,pressure,bandFor){
             }
         }
     }
-    return {count:points.length,gaps:gaps,unknown:unknown,unknownBands:Object.keys(unknownBands).length,
+    return {count:points.length,gaps:gaps,ground:ground,unknown:unknown,unknownBands:Object.keys(unknownBands).length,
         airspaces:Object.keys(airspaces).length,issues:Object.values(hits)}
 }
 // Validated draft persistence is local only. Never restore reviewed conditions,

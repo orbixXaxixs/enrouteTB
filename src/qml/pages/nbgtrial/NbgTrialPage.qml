@@ -13,6 +13,7 @@ import akaflieg_freiburg.enroute
 import "../../items"
 import "../../dialogs"
 import "../RouteProfile.js" as RP
+import "../RouteConflicts.js" as RC
 import ".." as Native
 import "../../items/WindForecastMath.js" as WindMath
 import "../AircraftProfileData.js" as AircraftData
@@ -217,8 +218,21 @@ Page {
         base.runways.takeoff.windExperiment=Reference.experimentalWindTakeoff(data,input.profile,!!saved)
         return base
     }
+    // Only the two actual airfield endpoints of a calculated climb/descent.
+    readonly property var groundEndpoints: {
+        const phases=displayTrajectory.kind==="calculated"?displayTrajectory.phases:[]
+        if(!phases.length)return []
+        const first=phases[0],last=phases[phases.length-1],out=[]
+        const dep=airfieldForStage("takeoff"),dest=airfieldForStage("landing")
+        const a=template.route.departureElevationFtMSL,b=template.route.arrivalElevationFtMSL
+        if(dep&&dep.isValid&&dep.category==="AD"&&first.fromFtMSL<first.toFtMSL&&State.finite(a)&&Math.abs(first.fromFtMSL-a)<=1e-6)
+            out.push({distance:first.startNM,level:a})
+        if(dest&&dest.isValid&&dest.category==="AD"&&last.fromFtMSL>last.toFtMSL&&State.finite(b)&&Math.abs(last.toFtMSL-b)<=1e-6)
+            out.push({distance:last.endNM,level:b})
+        return out
+    }
     readonly property var profileSummary: Bridge.profileSummary(sampledRoute===nativeWaypointKey?profileSamples:[],route.legs,displayTrajectory.kind==="calculated"?displayTrajectory.phases:calculation.route.phases,effectiveProfileQnh,
-        (a,t,q)=>RP.band(a,t,q))
+        (a,t,q)=>RP.band(a,t,q),(d,t,h)=>RC.expectedGroundEndpoint(d,t,h,groundEndpoints))
     function waypointToken(){
         return JSON.stringify(Array.from(Navigator.flightRoute.waypoints).map(w=>[w.shortName,w.coordinate.latitude,w.coordinate.longitude,w.coordinate.altitude]))
     }
@@ -277,7 +291,7 @@ Page {
         view.canUndo=!!undoEdit&&undoEdit.after===nativeWaypointKey
         view.profileStatus=profileStatus;view.profileDataGaps=profileSummary.gaps;view.profileUnknownBounds=profileSummary.unknownBands
         view.briefing.terrain=profileLoaded&&sampledRoute===nativeWaypointKey?profileSummary.count+" Stichproben · "+profileSummary.gaps+" Geländelücken · "+
-            profileSummary.unknownBands+" Luftraumgrenzen unaufgelöst":profileStatus||"Noch nicht geladen"
+            profileSummary.unknownBands+" Luftraumgrenzen unaufgelöst"+(profileSummary.ground?" · "+profileSummary.ground+" geplante Bodenpunkte":""):profileStatus||"Noch nicht geladen"
         view.briefing.notam=(Qt.formatDateTime(NOTAMProvider.lastUpdate,"dd.MM.yyyy HH:mm")||"Stand unbekannt")+" · Originaltexte einzeln prüfen"
         view.briefing.airfields="Lokale Kartendaten · Originalunterlagen prüfen"
         view.issues=view.issues.concat(profileSummary.issues)
@@ -1326,6 +1340,7 @@ Page {
                     id:review;Layout.fillWidth:true;pageActive:conflictDialog.opened
                     profileLoaded:conflictDialog.loaded;sampledWidth:conflictDialog.sampledWidth
                     routeData:page.nativeRows;samples:conflictDialog.samples;plan:conflictDialog.plan;manualObstacles:[]
+                    groundEndpoints:page.groundEndpoints
                     qnh:page.effectiveProfileQnh
                     onRequestedWidthChanged:if(conflictDialog.opened)conflictDialog.clear()
                 }

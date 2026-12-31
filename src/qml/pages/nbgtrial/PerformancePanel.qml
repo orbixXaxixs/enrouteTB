@@ -11,7 +11,6 @@ ScrollView {
     ScrollBar.horizontal.policy:ScrollBar.AlwaysOff
     property bool detailsExpanded:false
     property bool runwayGraphic:false
-    property bool referencesOpen:false
     function focusRunway(){Qt.callLater(function(){if(root.contentItem)root.contentItem.contentY=0})}
     Theme{id:theme}
     GridLayout {
@@ -24,6 +23,28 @@ ScrollView {
             readonly property var result:root.snapshot.runway.takeoff
             readonly property var plot:State.runwayGraph(result)
             readonly property var experiment:result.windExperiment||null
+            Dialog{
+                id:referencesDialog;modal:true;title:"Handbuchreferenzen";standardButtons:Dialog.Close
+                anchors.centerIn:Overlay.overlay;width:Math.min(460,Overlay.overlay.width-24);height:Math.min(560,Overlay.overlay.height-24)
+                ScrollView{
+                    id:referenceScroll;anchors.fill:parent;clip:true;contentWidth:availableWidth;contentHeight:referenceRows.implicitHeight
+                    ColumnLayout{
+                        id:referenceRows;width:referenceScroll.availableWidth;spacing:9
+                        Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;font.pixelSize:12;text:"Lokal hinterlegte Referenzpunkte · keine automatisch gültige Handbuchleistung."}
+                        Repeater{
+                            model:runwayCard.result.profileReferenceRows||[]
+                            delegate:ColumnLayout{
+                                required property var modelData
+                                Layout.fillWidth:true;spacing:2
+                                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;font.bold:true;text:State.fmt(modelData.mass,0,"kg")+" · "+State.fmt(modelData.height,0,"m Druckhöhe")+" · "+State.fmt(modelData.temp,0,"°C")}
+                                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;text:"Roll "+State.fmt(modelData.roll,0,"m")+" · Gesamt "+State.fmt(modelData.total,0,"m")+" · Wind "+State.fmt(modelData.head,1,"kt")+" · "+(modelData.surface===1?"Hartbelag":"Gras")+" · Neigung "+State.fmt(modelData.slope,1,"%")}
+                                Label{Layout.fillWidth:true;wrapMode:Text.Wrap;textFormat:Text.PlainText;font.pixelSize:11;color:theme.muted;text:modelData.source+(modelData.reference?" · Referenztabelle":"")}
+                                Rectangle{Layout.fillWidth:true;height:1;color:theme.border}
+                            }
+                        }
+                    }
+                }
+            }
             ColumnLayout {
                 id:runway;anchors.left:parent.left;anchors.right:parent.right;anchors.top:parent.top;anchors.margins:10;spacing:7
                 RowLayout{
@@ -231,21 +252,7 @@ ScrollView {
                     text:"TODA kleiner als TORA · Vergleich nicht möglich"}
                 Label{visible:!!runwayCard.result.piste&&!!runwayCard.result.piste.declaredOrigin;Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;font.pixelSize:11
                     text:runwayCard.result.piste?runwayCard.result.piste.declaredOrigin+" · Originalangaben prüfen":""}
-                ToolButton{visible:(runwayCard.result.profileReferenceRows||[]).length>0;Layout.fillWidth:true;text:root.referencesOpen?"Handbuchreferenzen ausblenden":"Handbuchreferenzen ("+(runwayCard.result.profileReferenceRows||[]).length+")";onClicked:root.referencesOpen=!root.referencesOpen}
-                ColumnLayout{
-                    visible:root.referencesOpen&&(runwayCard.result.profileReferenceRows||[]).length>0;Layout.fillWidth:true
-                    Label{Layout.fillWidth:true;wrapMode:Text.Wrap;color:theme.muted;font.pixelSize:11;text:"Lokal hinterlegte Referenzpunkte · keine automatisch gültige Handbuchleistung."}
-                    Repeater{
-                        model:root.referencesOpen?runwayCard.result.profileReferenceRows||[]:[]
-                        delegate:ColumnLayout{
-                            required property var modelData
-                            Layout.fillWidth:true;spacing:2
-                            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;font.bold:true;text:State.fmt(modelData.mass,0,"kg")+" · "+State.fmt(modelData.height,0,"m Druckhöhe")+" · "+State.fmt(modelData.temp,0,"°C")}
-                            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;text:"Roll "+State.fmt(modelData.roll,0,"m")+" · Gesamt "+State.fmt(modelData.total,0,"m")+" · Wind "+State.fmt(modelData.head,1,"kt")+" · "+(modelData.surface===1?"Hartbelag":"Gras")+" · Neigung "+State.fmt(modelData.slope,1,"%")}
-                            Label{Layout.fillWidth:true;wrapMode:Text.Wrap;textFormat:Text.PlainText;font.pixelSize:11;color:theme.muted;text:modelData.source+(modelData.reference?" · Referenztabelle":"")}
-                        }
-                    }
-                }
+                ToolButton{visible:(runwayCard.result.profileReferenceRows||[]).length>0;Layout.alignment:Qt.AlignRight;text:"ⓘ Handbuch";font.pixelSize:11;onClicked:referencesDialog.open();Accessible.name:"Handbuchreferenztabelle öffnen"}
                 Button{Layout.fillWidth:true;text:"Pistendaten ergänzen";onClicked:root.intent({type:"runway.open",stage:"takeoff"})}
                 Label{visible:!!runwayCard.result.source;Layout.fillWidth:true;wrapMode:Text.Wrap;font.pixelSize:11;color:theme.muted;text:runwayCard.result.source||""}
             }

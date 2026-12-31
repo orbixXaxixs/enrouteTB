@@ -113,11 +113,21 @@ function manualHits(points,plan,margin){
     }
     return result
 }
+// Only an explicitly identified aerodrome endpoint of a calculated trajectory
+// may touch the ground. No buffer, no exemption along the climb/approach,
+// no below-terrain tolerance (other than floating point roundoff).
+function expectedGroundEndpoint(distance,terrain,level,endpoints){
+    return finite(distance)&&finite(terrain)&&finite(level)&&Math.abs(level-terrain)<=1e-6&&
+        Array.isArray(endpoints)&&endpoints.some(e=>finite(e.distance)&&finite(e.level)&&
+            Math.abs(distance-e.distance)<=1e-6&&Math.abs(level-e.level)<=1e-6)
+}
 // Lateral samples are discrete. Input bands are resolved by RouteProfile.js.
-function stationHits(distance,terrain,spaces,known,plan,margin){
+function stationHits(distance,terrain,spaces,known,plan,margin,groundEndpoints){
     var alt=range(plan,distance,distance),hits=[]
     if(!alt||!finite(terrain))hits.push({kind:"unknown",name:"Gelände / Flughöhe",start:distance,end:distance})
-    else if(alt.low-terrain<=margin)hits.push({kind:"terrain",name:"Gelände",start:distance,end:distance,separation:alt.low-terrain})
+    else if(expectedGroundEndpoint(distance,terrain,alt.low,groundEndpoints))
+        hits.push({kind:"ground",name:"Geplanter Bodenpunkt",start:distance,end:distance,separation:alt.low-terrain})
+    else if(alt.low-terrain<=margin)hits.push({kind:"terrain",name:alt.low<=terrain?"Fluglinie an/unter Gelände":"Prüfabstand unterschritten",start:distance,end:distance,separation:alt.low-terrain})
     if(!known)hits.push({kind:"unknown",name:"Luftraumabfrage",start:distance,end:distance})
     for(var s of spaces){
         if(!s.band||!alt)hits.push({kind:"unknown",name:s.name,start:distance,end:distance})
@@ -140,3 +150,4 @@ function summarize(hits,limit){
     out.sort((a,b)=>a.start-b.start||a.kind.localeCompare(b.kind))
     return {count:out.length,items:out.slice(0,limit)}
 }
+

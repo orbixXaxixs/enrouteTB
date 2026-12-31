@@ -55,3 +55,30 @@ test("only new planning page at legacy entry; accessory does not stack a duplica
  assert.match(entry,/Trial\.NbgTrialPage/);assert.doesNotMatch(entry,/OldPlanning|FlightPlanning\.js|ScrollView/);
  assert.match(accessory,/property bool planningAccessory: false/);assert.match(accessory,/if\s*\(\s*.*planningAccessory\s*\)/);
 });
+
+test("only verified aerodrome ground endpoints are informational; actual terrain contacts remain",()=>{
+ const RC=vm.createContext({});
+ vm.runInContext(fs.readFileSync(path.resolve(__dirname,"../../src/qml/pages/RouteConflicts.js"),"utf8").replace(/^\.pragma library\s*$/m,""),RC);
+ const phases=[{startNM:0,endNM:2,fromFtMSL:500,toFtMSL:1500},
+   {startNM:2,endNM:4,fromFtMSL:1500,toFtMSL:500}];
+ const endpoints=[{distance:0,level:500},{distance:4,level:500}];
+ const sample=(distance,terrain,spaces=[])=>({distance,terrain,leg:0,spaces,known:true});
+ const summarize=samples=>Bridge.profileSummary(samples,legs,phases,1013,RP.band,
+    (d,t,h)=>RC.expectedGroundEndpoint(d,t,h,endpoints));
+ let s=summarize([sample(0,500),sample(4,500)]);
+ assert.equal(s.ground,2);assert.equal(s.issues.length,0);
+ s=summarize([sample(0,501),sample(1,1000),sample(3,1050),sample(4,501)]);
+ assert.equal(s.ground,0);assert.equal(s.issues[0].hitCount,4);
+ assert.equal(Bridge.profileSummary([sample(0,500)],legs,phases,1013,RP.band).issues.length,1);
+ const plan=phases.map(p=>({start:p.startNM,end:p.endNM,a:p.fromFtMSL,b:p.toFtMSL}));
+ const kinds=(d,t,enabled)=>Array.from(RC.stationHits(d,t,[],true,plan,500,enabled?endpoints:[]),x=>x.kind);
+ assert.deepEqual(kinds(0,500,true),["ground"]);
+ assert.deepEqual(kinds(4,500,true),["ground"]);
+ assert.deepEqual(kinds(0,500,false),["terrain"]); // lateral station / unknown airfield
+ assert.deepEqual(kinds(0,501,true),["terrain"]);
+ assert.deepEqual(kinds(1,1000,true),["terrain"]);
+ assert.deepEqual(kinds(3,900,true),["terrain"]); // positive but insufficient clearance
+ const air=RC.stationHits(0,500,[{name:"synthetic CTR",band:{lo:0,hi:2500}}],true,plan,500,endpoints);
+ assert.ok(air.some(h=>h.kind==="airspace"));
+ assert.equal(RC.manualHits([{distance:0,height:500,name:"synthetic mast"}],plan,500)[0].kind,"obstacle");
+});

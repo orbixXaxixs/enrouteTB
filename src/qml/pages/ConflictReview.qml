@@ -18,11 +18,12 @@ ColumnLayout {
     required property var plan
     required property var manualObstacles
     required property var qnh
+    property var groundEndpoints: []
     readonly property var dataset: Global.liveObstacleDataset
     property string importStatus: ""
     property var prepared: null
     property var hitBuffer: []
-    property var counts: ({terrain:0,airspace:0,obstacle:0,unknown:0})
+    property var counts: ({terrain:0,airspace:0,obstacle:0,unknown:0,ground:0})
     property var result: null
     property bool running: false
     property int cursor: 0
@@ -44,6 +45,7 @@ ColumnLayout {
     }
     onProfileLoadedChanged: invalidate()
     onPlanChanged: invalidate()
+    onGroundEndpointsChanged: invalidate()
     onRouteDataChanged: invalidate()
     onManualObstaclesChanged: invalidate()
     onMarginChanged: invalidate()
@@ -55,6 +57,7 @@ ColumnLayout {
     function append(hits){
         for(let h of hits){
             counts[h.kind]++
+            if(h.kind==="ground")continue
             if(hitBuffer.length<10000)hitBuffer.push(h)
         }
     }
@@ -70,13 +73,14 @@ ColumnLayout {
         if(!ready)return
         prepared=RC.prepareRoute(routeData)
         if(!prepared){checkStatus=qsTr("Routengeometrie nicht auswertbar; keine Konfliktprüfung möglich.");return}
-        counts={terrain:0,airspace:0,obstacle:0,unknown:0}
+        counts={terrain:0,airspace:0,obstacle:0,unknown:0,ground:0}
         for(let s of samples){
             let points=s.checks||[]
             if(points.length!==5)append([{kind:"unknown",name:qsTr("Korridorstichproben fehlen"),start:s.distance,end:s.distance}])
-            for(let c of points){
+            for(let i=0;i<points.length;i++){
+                let c=points[i]
                 let spaces=c.spaces.map(a=>({name:a.name+" · "+a.category,band:RP.band(a,c.terrain,qnh)}))
-                append(RC.stationHits(s.distance,c.terrain,spaces,c.known,plan,margin))
+                append(RC.stationHits(s.distance,c.terrain,spaces,c.known,plan,margin,i===0?groundEndpoints:[]))
             }
         }
         append(RC.manualHits(manualObstacles,plan,margin))
@@ -170,7 +174,7 @@ ColumnLayout {
     Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: review.checkStatus.length>0; text: review.checkStatus }
     Label {
         Layout.fillWidth: true; wrapMode: Text.Wrap; visible: review.requested&&!!review.result
-        text: review.result?qsTr("Beobachtungen: Gelände %1 · Hindernisse %2 · Luftraum %3 · unbekannt %4. Mehrfachzählungen möglich. Null Beobachtungen ist keine Entwarnung.").arg(review.result.observations.terrain).arg(review.result.observations.obstacle).arg(review.result.observations.airspace).arg(review.result.observations.unknown):""
+        text: review.result?qsTr("Beobachtungen: Gelände %1 · Hindernisse %2 · Luftraum %3 · unbekannt %4. Geplante Bodenpunkte: %5. Mehrfachzählungen möglich. Null Beobachtungen ist keine Entwarnung.").arg(review.result.observations.terrain).arg(review.result.observations.obstacle).arg(review.result.observations.airspace).arg(review.result.observations.unknown).arg(review.result.observations.ground):""
         font.bold: true
     }
     Label {
