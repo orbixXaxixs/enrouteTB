@@ -58,7 +58,8 @@ public:
         TripKit, /*< Trip Kit */
         ZipFile, /*< Zip File */
         Cub, /*< Airspace data in CUB format */
-        FlightLogJSON /*< Flight log in Enroute's JSON export format */
+        FlightLogJSON, /*< Flight log in Enroute's JSON export format */
+        ObstacleCatalogue /*< Local enroute-obstacles-v1 JSON; info contains UTF-8 document */
       };
     Q_ENUM(FileFunction)
 
@@ -303,3 +304,4 @@ private:
 
 // Declare meta types
 Q_DECLARE_METATYPE(Platform::FileExchange_Abstract)
+

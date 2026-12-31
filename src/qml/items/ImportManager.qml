@@ -32,6 +32,29 @@ Item {
 
     property string filePath: ""
     property int fileFunction: FileExchange.UnknownFunction
+    property string pendingObstacleDocument: ""
+
+    function commitObstacleImport(document) {
+        const error=Global.importObstacleDocument(document)
+        if(error){
+            errLbl.text=error
+            errorDialog.open()
+        }else{
+            Global.toast.doToast(qsTr("Hindernisdaten installiert") + " · " + Global.liveObstacleDataset.points.length)
+        }
+    }
+
+    LongTextDialog {
+        id: replaceObstacleDialog
+        title: qsTr("Hindernisdaten ersetzen?")
+        text: qsTr("Die bestehende lokale Hindernisdatenbank wird nach erfolgreicher Prüfung durch die neue Datei ersetzt.")
+        standardButtons: Dialog.Yes | Dialog.No
+        onAccepted: {
+            importManager.commitObstacleImport(importManager.pendingObstacleDocument)
+            importManager.pendingObstacleDocument=""
+        }
+        onRejected: importManager.pendingObstacleDocument=""
+    }
 
 
     Component.onCompleted: {
@@ -99,6 +122,15 @@ Item {
             if (fileName === "")
                 return
 
+            if (fileFunction === FileExchange.ObstacleCatalogue) {
+                if (Global.liveObstacleDataset) {
+                    importManager.pendingObstacleDocument=info
+                    replaceObstacleDialog.open()
+                } else {
+                    importManager.commitObstacleImport(info)
+                }
+                return
+            }
             if (fileFunction === FileExchange.WaypointLibrary) {
                 importWPLibraryDialog.open()
                 return
@@ -641,3 +673,4 @@ Item {
         }
     }
 }
+

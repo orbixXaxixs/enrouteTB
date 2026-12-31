@@ -22,6 +22,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonValue>
+#include <QStringDecoder>
 #include <QMimeDatabase>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -154,11 +155,30 @@ void Platform::FileExchange_Abstract::processFileOpenRequest(const QString& path
 
     if (path.endsWith(u".json"_s,Qt::CaseInsensitive) || unmingledFilename.endsWith(u".json"_s,Qt::CaseInsensitive))
     {
-        const auto content=FileFormats::DataFileAbstract::readFileURLBounded(path,256*1024);
+        // The Android content URI must be opened through the bounded, permission-
+        // preserving reader, not via a second QFile/QUrl conversion in QML.
+        // Obstacle files may be much larger than the aircraft-profile limit.
+        const auto content=FileFormats::DataFileAbstract::readFileURLBounded(path,8*1024*1024);
         const auto json=QJsonDocument::fromJson(content);
         const auto object=json.object();
         const auto format=object.value(u"format"_s).toString();
-        if (json.isObject() && (format==u"enroute-aircraft-profiles"_s || format==u"enroute-aircraft-library"_s
+        if (json.isObject() && format==u"enroute-obstacles-v1"_s)
+        {
+            QStringDecoder decoder(QStringDecoder::Utf8);
+            const QString document=decoder(content);
+            if (decoder.hasError())
+                emit importError(tr("Invalid UTF-8 obstacle catalogue."));
+            else
+                emit openFileRequest(path, document, ObstacleCatalogue);
+            return;
+        }
+        if (path.endsWith(u".enroute-obstacles.json"_s,Qt::CaseInsensitive)
+            || unmingledFilename.endsWith(u".enroute-obstacles.json"_s,Qt::CaseInsensitive))
+        {
+            emit importError(tr("Invalid, unreadable or oversized obstacle catalogue."));
+            return;
+        }
+        if (content.size()<=256*1024 && json.isObject() && (format==u"enroute-aircraft-profiles"_s || format==u"enroute-aircraft-library"_s
                                || object.value(u"content"_s).toString()==u"aircraft"_s))
         {
             emit aircraftProfilesReceived(QString::fromUtf8(content));
@@ -351,3 +371,4 @@ void Platform::FileExchange_Abstract::processText(const QString& text)
     }
     emit unableToProcessText(text);
 }
+

@@ -2,7 +2,6 @@
 import QtPositioning
 import QtQuick
 import QtQuick.Controls
-import QtQuick.Dialogs as Dialogs
 import QtQuick.Layouts
 import akaflieg_freiburg.enroute
 import "."
@@ -39,7 +38,6 @@ ColumnLayout {
     property var spoken: ({})
     property var lastSpoken: null
     property double resultTime: 0
-    property string importStatus: ""
     property string activationStatus: ""
     readonly property var timed: LC.clean24(Global.liveTimedAcknowledgments,clock)
     readonly property var activations: LC.validActivations(Global.liveSectorActivations,clock)
@@ -391,17 +389,6 @@ ColumnLayout {
         }
         onRejected: panel.pending=null
     }
-    Dialogs.FileDialog {
-        id: picker
-        title: qsTr("Lokale Hindernisdatei wählen")
-        nameFilters: [qsTr("Enroute-Hindernisse (*.json)"),qsTr("Alle Dateien (*)")]
-        fileMode: Dialogs.FileDialog.OpenFile
-        onAccepted: {
-            if(!licenseCheck.checked)return
-            const error=Global.importObstacleCatalogue(selectedFile)
-            panel.importStatus=error||qsTr("Datei dauerhaft gespeichert; Herkunft und Vollständigkeit nicht authentifiziert.")
-        }
-    }
     Dialog {
         id: settingsDialog
         parent: Overlay.overlay
@@ -526,12 +513,11 @@ ColumnLayout {
                 }
                 Label { Layout.fillWidth: true; font.bold: true; text: qsTr("Hindernisdaten") }
                 Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: Global.liveObstacleDataset?Global.liveObstacleDataset.source+" · "+Global.liveObstacleDataset.points.length+" · "+Global.liveObstacleDataset.coverage+" · "+qsTr("gültig bis %1").arg(Global.liveObstacleDataset.validThrough):qsTr("Keine Datei. Hindernisabdeckung unbekannt.") }
-                CheckBox { id: licenseCheck; text: qsTr("Lokale Nutzung erlaubt") }
-                Button { Layout.fillWidth: true; enabled: licenseCheck.checked; text: qsTr("Hindernisdatei importieren"); onClicked: picker.open() }
-                Button { Layout.fillWidth: true; visible: !!Global.liveObstacleDataset; text: qsTr("Hindernisdatei entfernen"); onClicked: {panel.importStatus=Global.removeObstacleCatalogue()} }
-                Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: panel.importStatus||Global.obstacleStoreStatus }
+                Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Import und Entfernen: Karten- und Datenbibliothek → Daten.") }
+                Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: Global.obstacleStoreStatus }
             }
         }
     }
 }
+
 

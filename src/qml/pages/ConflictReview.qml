@@ -115,7 +115,7 @@ ColumnLayout {
     Label { Layout.fillWidth: true; wrapMode: Text.Wrap; visible: review.requested; text: qsTr("Flugdatum UTC: für den angegebenen Gültigkeitszeitraum der Hindernisdatei.") }
     Label {
         Layout.fillWidth: true; wrapMode: Text.Wrap; visible: review.requested
-        text: qsTr("Zentrale lokale Hindernisdaten (Navigation → Live-Konflikthinweise). In der Flugplanung nur lesbar.")
+        text: qsTr("Zentrale lokale Hindernisdaten (Karten- und Datenbibliothek → Daten). In der Flugplanung nur lesbar.")
     }
     Label {
         Layout.fillWidth: true; wrapMode: Text.Wrap; visible: review.requested&&Global.obstacleStoreStatus.length>0
@@ -163,5 +163,6 @@ ColumnLayout {
         }
     }
 }
+
 
 

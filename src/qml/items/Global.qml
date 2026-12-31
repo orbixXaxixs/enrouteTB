@@ -75,10 +75,8 @@ Item {
             dataset=p
         }
     }
-    function importObstacleCatalogue(url) {
-        const r=obstacleStore.read(url)
-        if(r.error){obstacleStore.status=r.error;return r.error}
-        const d=RC.parseDataset(r.text)
+    function importObstacleDocument(document) {
+        const d=RC.parseDataset(document)
         if(d.error){obstacleStore.status=d.error;return d.error}
         // Store only validated/normalised fields, not unknown input metadata.
         const error=obstacleStore.store(JSON.stringify(Object.assign({format:"enroute-obstacles-v1"},d)))
@@ -389,4 +387,5 @@ Item {
     }
 
 }
+
 

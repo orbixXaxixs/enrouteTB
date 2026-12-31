@@ -290,7 +290,8 @@ Page {
                                                                                      qsTr("CUB Airspace Data (*.cub)"),
                                                                                      qsTr("Raster and Vector Maps (*.mbtiles)"),
                                                                                      qsTr("Trip Kits (*.zip)"),
-                                                                                     qsTr("Visual Approach Charts (*.tif *.tiff)")]
+                                                                                     qsTr("Visual Approach Charts (*.tif *.tiff)"),
+                                                                                     qsTr("Enroute Hindernisdaten (*.json)")]
 
                             onAccepted: {
                                 PlatformAdaptor.vibrateBrief()
@@ -567,6 +568,77 @@ Page {
             model: DataManager.databases.downloadables // qmllint disable unresolved-type
             delegate: MapSet {}
 
+            header: Item {
+                id: localObstacleHeader
+                width: parent ? parent.width : 0
+                height: visible ? localObstacleRows.implicitHeight : 0
+                visible: !!Global.liveObstacleDataset
+                ColumnLayout {
+                    id: localObstacleRows
+                    width: parent.width
+                    spacing: 0
+                    Label {
+                        Layout.fillWidth: true
+                        leftPadding: font.pixelSize
+                        topPadding: 8
+                        text: qsTr("Lokal installiert")
+                        font.bold: true
+                        font.pixelSize: 18
+                    }
+                    RowLayout {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 16
+                        Layout.rightMargin: 8
+                        spacing: 12
+                        Label {
+                            text: "▲"
+                            font.pixelSize: 22
+                            color: "#a44c22"
+                        }
+                        ColumnLayout {
+                            Layout.fillWidth: true
+                            spacing: 2
+                            Label {
+                                Layout.fillWidth: true
+                                text: qsTr("Hindernisdaten (lokal)")
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                opacity: 0.75
+                                textFormat: Text.PlainText
+                                text: Global.liveObstacleDataset?
+                                    qsTr("%1 Punkte · %2").arg(Global.liveObstacleDataset.points.length).arg(Global.liveObstacleDataset.edition):""
+                            }
+                            Label {
+                                Layout.fillWidth: true
+                                wrapMode: Text.Wrap
+                                textFormat: Text.PlainText
+                                font.pixelSize: 11
+                                opacity: 0.75
+                                text: Global.liveObstacleDataset?Global.liveObstacleDataset.coverage:""
+                            }
+                        }
+                        MenuToolButton {
+                            menu: AutoSizingMenu {
+                                Action {
+                                    text: qsTr("Uninstall")
+                                    onTriggered: uninstallObstaclesDialog.open()
+                                }
+                            }
+                        }
+                    }
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.leftMargin: 16
+                        wrapMode: Text.Wrap
+                        font.pixelSize: 11
+                        visible: !!Global.liveObstacleDataset
+                        text: Global.liveObstacleDataset?qsTr("Prüfhorizont bis %1 · Keine automatische Aktualisierung").arg(Global.liveObstacleDataset.validThrough):""
+                    }
+                }
+            }
+
             section.property: "section"
             section.delegate: sectionHeading
 
@@ -616,6 +688,7 @@ Page {
 
         background: Rectangle {color: Global.pageBackgroundColor}
         visible: !DataManager.mapList.downloading && !DataManager.mapList.hasFile
+                 && !(sv.currentIndex === 2 && Global.liveObstacleDataset)
 
         horizontalAlignment: Text.AlignHCenter
         verticalAlignment : Text.AlignVCenter
@@ -739,6 +812,17 @@ Page {
     }
 
     LongTextDialog {
+        id: uninstallObstaclesDialog
+        title: qsTr("Lokale Hindernisdaten entfernen?")
+        text: qsTr("Der Datensatz wird aus der Karte, Flugplanung und den Live-Konflikthinweisen entfernt. Die Originaldatei bleibt unverändert.")
+        standardButtons: Dialog.Yes | Dialog.No
+        onAccepted: {
+            const error=Global.removeObstacleCatalogue()
+            Global.toast.doToast(error||qsTr("Hindernisdaten entfernt"))
+        }
+    }
+
+    LongTextDialog {
         id: uninstallMapsDialog
 
         title: qsTr("Uninstall Selected Maps?")
@@ -788,4 +872,5 @@ Page {
     }
 
 } // Page
+
 
