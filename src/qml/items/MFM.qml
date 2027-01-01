@@ -749,6 +749,10 @@ Item {
                                     const airspaceAltitudeLimitString = Navigator.aircraft.verticalDistanceToString(airspaceAltitudeLimit)
                                     resultList.push(qsTr("Airspaces up to %1").arg(airspaceAltitudeLimitString))
                                 }
+                                if (!Global.currentVAC.isValid && GeoMapProvider.currentRasterMap === "" && Global.mapHiddenAirspaceCategories.length > 0)
+                                    resultList.push(qsTr("%1 Luftraumtypen ausgeblendet").arg(Global.mapHiddenAirspaceCategories.length))
+                                if (!Global.mapNotamSymbolsVisible)
+                                    resultList.push(qsTr("NOTAM-Symbole ausgeblendet"))
                                 if (DataManager.items.downloading)
                                     resultList.push(qsTr("Downloading Maps and Data"))
                                 if (NOTAMProvider.status !== "")

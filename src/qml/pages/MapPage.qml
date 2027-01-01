@@ -153,6 +153,14 @@ Page {
     }
 
     Connections {
+        target: Global
+        // The existing altitude filter reloads MapLibre; use the same path
+        // for categorised filters to account for static style parameters.
+        function onMapHiddenAirspaceCategoriesJsonChanged() { mapLoader.reload() }
+        function onMapNotamSymbolsVisibleChanged() { mapLoader.reload() }
+    }
+
+    Connections {
         target: GeoMapProvider
 
         function onStyleFileURLChanged() {

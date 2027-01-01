@@ -156,6 +156,23 @@ Page {
                 }
             }
 
+            WordWrappingItemDelegate {
+                Layout.fillWidth: true
+                Layout.columnSpan: 2
+                icon.source: "/icons/material/ic_map.svg"
+                text: qsTr("Luftraumklassen / Typen anzeigen") + "<br><font color='#606060' size='2'>" +
+                      (Global.mapHiddenAirspaceCategories.length ? qsTr("%1 Typen ausgeblendet").arg(Global.mapHiddenAirspaceCategories.length) : qsTr("Kein Typfilter")) + "</font>"
+                onClicked: airspaceDisplayDialog.open()
+            }
+
+            WordWrappingSwitchDelegate {
+                Layout.fillWidth: true
+                Layout.columnSpan: 2
+                text: qsTr("NOTAM-Symbole (rote Dreiecke) auf Karte")
+                checked: Global.mapNotamSymbolsVisible
+                onToggled: Global.mapNotamSymbolsVisible = checked
+            }
+
             WordWrappingSwitchDelegate {
                 id: glidingSectors
                 text: qsTr("Gliding Sectors")
@@ -424,6 +441,63 @@ Page {
                 text: qsTr("Huge")
             }
 
+        }
+    }
+
+    CenteringDialog {
+        id: airspaceDisplayDialog
+        modal: true
+        title: qsTr("Luftraumdarstellung")
+        standardButtons: Dialog.Close
+        // Explicit scroll area, constrained by the existing safe-inset dialog.
+        contentItem: ScrollView {
+            id: filterScroll
+            implicitHeight: Math.min(filterColumn.implicitHeight, Math.max(100, airspaceDisplayDialog.avHeight - 130))
+            contentWidth: availableWidth
+            clip: true
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
+            ColumnLayout {
+                id: filterColumn
+                width: filterScroll.availableWidth
+                spacing: 3
+                Label {
+                    Layout.fillWidth: true
+                    wrapMode: Text.Wrap
+                    text: qsTr("Nur Kartendarstellung. Höhenfilter, Briefing und Live-Konfliktprüfung bleiben unabhängig. Segelflugsektoren haben ihren bisherigen eigenen Schalter.")
+                }
+                Label { Layout.fillWidth: true; text: qsTr("Luftraumklassen"); font.bold: true }
+                Flow {
+                    Layout.fillWidth: true
+                    Repeater {
+                        model: Global.mapFilterCategories.slice(0,7)
+                        CheckBox {
+                            required property string modelData
+                            text: modelData
+                            checked: !Global.mapHiddenAirspaceCategories.includes(modelData)
+                            onToggled: Global.setMapAirspaceCategoryVisible(modelData, checked)
+                        }
+                    }
+                }
+                Label { Layout.fillWidth: true; text: qsTr("Besondere Lufträume / Typen"); font.bold: true }
+                Flow {
+                    Layout.fillWidth: true
+                    Repeater {
+                        model: Global.mapFilterCategories.slice(7)
+                        CheckBox {
+                            required property string modelData
+                            text: modelData
+                            checked: !Global.mapHiddenAirspaceCategories.includes(modelData)
+                            onToggled: Global.setMapAirspaceCategoryVisible(modelData, checked)
+                        }
+                    }
+                }
+                Button {
+                    Layout.fillWidth: true
+                    text: qsTr("Typfilter zurücksetzen")
+                    enabled: Global.mapHiddenAirspaceCategories.length > 0
+                    onClicked: Global.mapHiddenAirspaceCategoriesJson = "[]"
+                }
+            }
         }
     }
 

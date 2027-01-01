@@ -251,6 +251,22 @@ Item {
     // clamps it, so any value is safe.
     property real sideViewHeight: 0
     // Visual layer settings only; never disable the underlying planning or live checks.
+    // Persist only visual exclusions, not live-warning or route-check categories.
+    readonly property var mapFilterCategories: ["A","B","C","D","E","F","G","CTR","R","P","DNG","SUA","TMZ","RMZ","ATZ","TIZ","TIA","NRA","PJE","FIR","FIS"]
+    property string mapHiddenAirspaceCategoriesJson: "[]"
+    readonly property var mapHiddenAirspaceCategories: {
+        try {
+            const values = JSON.parse(mapHiddenAirspaceCategoriesJson)
+            return Array.isArray(values) ? mapFilterCategories.filter(c => values.includes(c)) : []
+        } catch(e) { return [] }
+    }
+    function setMapAirspaceCategoryVisible(category, shown) {
+        if (!mapFilterCategories.includes(category)) return
+        const hidden = mapHiddenAirspaceCategories.filter(c => c !== category)
+        if (!shown) hidden.push(category)
+        mapHiddenAirspaceCategoriesJson = JSON.stringify(hidden)
+    }
+    property bool mapNotamSymbolsVisible: true
     property bool mapObstacleSymbolsVisible: true
     property bool mapUserWaypointsVisible: true
     property int mapWindModelIndex: 0
@@ -268,6 +284,8 @@ Item {
         property alias mapZoomLevel: global.mapZoomLevel
         property alias mapBearing: global.mapBearing
         property alias mapCenter: global.mapCenter
+        property alias hiddenAirspaceCategories: global.mapHiddenAirspaceCategoriesJson
+        property alias notamSymbols: global.mapNotamSymbolsVisible
         property alias obstacleSymbols: global.mapObstacleSymbolsVisible
         property alias userWaypointSymbols: global.mapUserWaypointsVisible
         property alias windModelIndex: global.mapWindModelIndex

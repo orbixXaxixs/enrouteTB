@@ -125,6 +125,15 @@ Map {
         return 10e6
     }
 
+    // Renderer-only filter. Never modify the aviation data source or the
+    // conflict/briefing queries. Unknown categories remain visible.
+    readonly property var airspaceDisplayCategoryFilter: {
+        let expressions = ["all", ["has", "CAT"]]
+        for (const category of Global.mapHiddenAirspaceCategories)
+            expressions.push(["!=", ["get", "CAT"], category])
+        return expressions
+    }
+
     // Night-mode-aware colors for the aviation overlays. The saturated airspace
     // colors (red/blue/green/yellow) are legible on both the light and the dark
     // base map and are left unchanged; only near-black text/lines and near-white
@@ -304,7 +313,7 @@ Map {
             styleId: "FIS"
             type: "line"
             property string source: "aviation-data"
-            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], ["any", ["==", ["get", "CAT"], "FIR"], ["==", ["get", "CAT"], "FIS"]]]
+            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], flightMap.airspaceDisplayCategoryFilter, ["any", ["==", ["get", "CAT"], "FIR"], ["==", ["get", "CAT"], "FIS"]]]
 
             paint: {
                 "line-color": Global.airspaceGreen,
@@ -317,7 +326,7 @@ Map {
             styleId: "SUA"
             type: "line"
             property string source: "aviation-data"
-            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], ["==", ["get", "CAT"], "SUA"]]
+            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], flightMap.airspaceDisplayCategoryFilter, ["==", ["get", "CAT"], "SUA"]]
 
             paint: {
                 "line-color": Global.airspaceRed,
@@ -331,7 +340,7 @@ Map {
             styleId: "glidingSector"
             type: "fill"
             property string source: "aviation-data"
-            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], ["==", ["get", "CAT"], "GLD"]]
+            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], flightMap.airspaceDisplayCategoryFilter, ["==", ["get", "CAT"], "GLD"]]
 
             paint: {
                 "fill-color": Global.airspaceYellow,
@@ -344,7 +353,7 @@ Map {
             styleId: "glidingSectorOutLines"
             type: "line"
             property string source: "aviation-data"
-            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], ["==", ["get", "CAT"], "GLD"]]
+            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], flightMap.airspaceDisplayCategoryFilter, ["==", ["get", "CAT"], "GLD"]]
 
             paint: {
                 "line-color": Global.airspaceYellow,
@@ -358,7 +367,7 @@ Map {
             styleId: "RMZ"
             type: "fill"
             property string source: "aviation-data"
-            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], ["any", ["==", ["get", "CAT"], "ATZ"], ["==", ["get", "CAT"], "RMZ"], ["==", ["get", "CAT"], "TIZ"], ["==", ["get", "CAT"], "TIA"]]]
+            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], flightMap.airspaceDisplayCategoryFilter, ["any", ["==", ["get", "CAT"], "ATZ"], ["==", ["get", "CAT"], "RMZ"], ["==", ["get", "CAT"], "TIZ"], ["==", ["get", "CAT"], "TIA"]]]
 
             paint: {
                 "fill-color": Global.airspaceBlue,
@@ -371,7 +380,7 @@ Map {
             styleId: "RMZoutline"
             type: "line"
             property string source: "aviation-data"
-            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], ["any", ["==", ["get", "CAT"], "ATZ"], ["==", ["get", "CAT"], "RMZ"], ["==", ["get", "CAT"], "TIZ"], ["==", ["get", "CAT"], "TIA"]]]
+            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], flightMap.airspaceDisplayCategoryFilter, ["any", ["==", ["get", "CAT"], "ATZ"], ["==", ["get", "CAT"], "RMZ"], ["==", ["get", "CAT"], "TIZ"], ["==", ["get", "CAT"], "TIA"]]]
 
             paint: {
                 "line-color": Global.airspaceBlue,
@@ -385,7 +394,7 @@ Map {
             styleId: "TMZ"
             type: "line"
             property string source: "aviation-data"
-            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], ["==", ["get", "CAT"], "TMZ"]]
+            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], flightMap.airspaceDisplayCategoryFilter, ["==", ["get", "CAT"], "TMZ"]]
 
             paint: {
                 "line-color": Global.airspaceNeutral,
@@ -399,7 +408,7 @@ Map {
             styleId: "PJE"
             type: "line"
             property string source: "aviation-data"
-            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], ["==", ["get", "CAT"], "PJE"]]
+            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], flightMap.airspaceDisplayCategoryFilter, ["==", ["get", "CAT"], "PJE"]]
 
             paint: {
                 "line-color": Global.airspaceRed,
@@ -413,7 +422,7 @@ Map {
             styleId: "ABCDOutlines"
             type: "line"
             property string source: "aviation-data"
-            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], ["any", ["==", ["get", "CAT"], "A"], ["==", ["get", "CAT"], "B"], ["==", ["get", "CAT"], "C"], ["==", ["get", "CAT"], "D"]]]
+            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], flightMap.airspaceDisplayCategoryFilter, ["any", ["==", ["get", "CAT"], "A"], ["==", ["get", "CAT"], "B"], ["==", ["get", "CAT"], "C"], ["==", ["get", "CAT"], "D"]]]
 
             paint: {
                 "line-color": Global.airspaceBlue,
@@ -426,7 +435,7 @@ Map {
             styleId: "ABCDs"
             type: "line"
             property string source: "aviation-data"
-            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], ["any", ["==", ["get", "CAT"], "A"], ["==", ["get", "CAT"], "B"], ["==", ["get", "CAT"], "C"], ["==", ["get", "CAT"], "D"]]]
+            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], flightMap.airspaceDisplayCategoryFilter, ["any", ["==", ["get", "CAT"], "A"], ["==", ["get", "CAT"], "B"], ["==", ["get", "CAT"], "C"], ["==", ["get", "CAT"], "D"]]]
 
             paint: {
                 "line-color": Global.airspaceBlue,
@@ -441,7 +450,7 @@ Map {
             styleId: "EFGOutlines"
             type: "line"
             property string source: "aviation-data"
-            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], ["any", ["==", ["get", "CAT"], "E"], ["==", ["get", "CAT"], "F"], ["==", ["get", "CAT"], "G"]]]
+            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], flightMap.airspaceDisplayCategoryFilter, ["any", ["==", ["get", "CAT"], "E"], ["==", ["get", "CAT"], "F"], ["==", ["get", "CAT"], "G"]]]
 
             paint: {
                 "line-color": Global.airspaceBlue,
@@ -454,7 +463,7 @@ Map {
             styleId: "CTR"
             type: "fill"
             property string source: "aviation-data"
-            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], ["==", ["get", "CAT"], "CTR"]]
+            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], flightMap.airspaceDisplayCategoryFilter, ["==", ["get", "CAT"], "CTR"]]
 
             paint: {
                 "fill-color": Global.airspaceRed,
@@ -467,7 +476,7 @@ Map {
             styleId: "CTRoutline"
             type: "line"
             property string source: "aviation-data"
-            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], ["==", ["get", "CAT"], "CTR"]]
+            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], flightMap.airspaceDisplayCategoryFilter, ["==", ["get", "CAT"], "CTR"]]
 
             paint: {
                 "line-color": Global.airspaceBlue,
@@ -481,7 +490,7 @@ Map {
             styleId: "NRAoutlines"
             type: "line"
             property string source: "aviation-data"
-            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], ["==", ["get", "CAT"], "NRA"]]
+            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], flightMap.airspaceDisplayCategoryFilter, ["==", ["get", "CAT"], "NRA"]]
 
             paint: {
                 "line-color": Global.airspaceGreen,
@@ -494,7 +503,7 @@ Map {
             styleId: "NRA"
             type: "line"
             property string source: "aviation-data"
-            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], ["==", ["get", "CAT"], "NRA"]]
+            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], flightMap.airspaceDisplayCategoryFilter, ["==", ["get", "CAT"], "NRA"]]
 
             paint: {
                 "line-color": Global.airspaceGreen,
@@ -509,7 +518,7 @@ Map {
             styleId: "dangerZonesOutlines"
             type: "line"
             property string source: "aviation-data"
-            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], ["any", ["==", ["get", "CAT"], "DNG"], ["==", ["get", "CAT"], "R"], ["==", ["get", "CAT"], "P"]]]
+            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], flightMap.airspaceDisplayCategoryFilter, ["any", ["==", ["get", "CAT"], "DNG"], ["==", ["get", "CAT"], "R"], ["==", ["get", "CAT"], "P"]]]
 
             paint: {
                 "line-color": Global.airspaceRed,
@@ -523,7 +532,7 @@ Map {
             styleId: "dangerZones"
             type: "line"
             property string source: "aviation-data"
-            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], ["any", ["==", ["get", "CAT"], "DNG"], ["==", ["get", "CAT"], "R"], ["==", ["get", "CAT"], "P"]]]
+            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], flightMap.airspaceDisplayCategoryFilter, ["any", ["==", ["get", "CAT"], "DNG"], ["==", ["get", "CAT"], "R"], ["==", ["get", "CAT"], "P"]]]
 
             paint: {
                 "line-color": Global.airspaceRed,
@@ -584,7 +593,7 @@ Map {
 
             type: "symbol"
             property string source: "aviation-data"
-            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet]]
+            property var filter: ["all", ["==", ["get", "TYP"], "AS"], ["<=", ["coalesce", ["get", "SBO"], 0], flightMap.airspaceAltitudeLimitInFeet], flightMap.airspaceDisplayCategoryFilter]
             property string metadata: '{}'
 
             layout: {
@@ -863,6 +872,7 @@ Map {
             property string source: "notams"
 
             layout: {
+                "visibility": Global.mapNotamSymbolsVisible ? "visible" : "none",
                 "icon-ignore-placement": true,
                 "icon-image": ["get", "CAT"],
                 "text-field": ["get", "NAM"],
