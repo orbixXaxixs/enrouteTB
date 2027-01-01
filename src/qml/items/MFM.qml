@@ -772,7 +772,10 @@ Item {
 
                         Loader {
                             Layout.fillWidth: true
-                            Layout.maximumHeight: Math.max(0, gridView.height * (weatherLoader.item && weatherLoader.item.currentPanel !== "" ? 0.63 : 0.30))
+                            Layout.fillHeight: false
+                            Layout.minimumHeight: 0
+                            Layout.preferredHeight: visible && item ? Math.min(item.implicitHeight, Layout.maximumHeight) : 0
+                            Layout.maximumHeight: Math.max(0, gridView.height * (weatherLoader.item && weatherLoader.item.currentPanel !== "" ? 0.70 : 0.25))
                             active: weatherLoader.status === Loader.Ready && !Global.currentVAC.isValid
                             visible: active && status === Loader.Ready && item && item.hasContent
                             sourceComponent: weatherLoader.item ? weatherLoader.item.weatherControls : null
@@ -824,10 +827,24 @@ Item {
 
                     // Column 3: North Button / Spacer / Zoom In / Zoom Out / Show Sideview
                     ColumnLayout {
+                        id: rightControls
                         Layout.fillHeight: true
                         Layout.rightMargin: SafeInsets.right
+                        spacing: 4
+                        // Keep all ten portrait controls visible when possible;
+                        // on short maps the optional group remains scrollable.
+                        readonly property int controlExtent: Math.max(44, Math.min(56,
+                            Math.floor((height-9*spacing)/10)))
+
 
                         MapButton {
+                            Layout.preferredWidth: rightControls.controlExtent
+                            Layout.preferredHeight: rightControls.controlExtent
+                            Layout.minimumWidth: rightControls.controlExtent
+                            Layout.minimumHeight: rightControls.controlExtent
+                            Layout.maximumWidth: rightControls.controlExtent
+                            Layout.maximumHeight: rightControls.controlExtent
+                            topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
                             id: northButton
 
                             rotation: -flightMap.bearing
@@ -846,6 +863,13 @@ Item {
                         }
 
                         MapButton {
+                            Layout.preferredWidth: rightControls.controlExtent
+                            Layout.preferredHeight: rightControls.controlExtent
+                            Layout.minimumWidth: rightControls.controlExtent
+                            Layout.minimumHeight: rightControls.controlExtent
+                            Layout.maximumWidth: rightControls.controlExtent
+                            Layout.maximumHeight: rightControls.controlExtent
+                            topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
                             id: extrasToggle
                             objectName: "mapExtrasToggle"
                             text: root.extraMapControlsOpen ? "›" : "‹"
@@ -869,10 +893,12 @@ Item {
 
                         Flickable {
                             id: extraButtonsScroll
-                            Layout.preferredWidth: northButton.width
+                            Layout.preferredWidth: rightControls.controlExtent
                             Layout.preferredHeight: Math.min(extraButtons.implicitHeight,
-                                Math.max(0, gridView.height - northButton.height - extrasToggle.height
-                                         - zoomIn.height - zoomOut.height - (showSideView.visible ? showSideView.height : 0) - 48))
+                                Math.max(0, rightControls.height -
+                                    (showSideView.visible ? 5 : 4)*rightControls.controlExtent -
+                                    (showSideView.visible ? 6 : 5)*rightControls.spacing))
+                            Layout.maximumHeight: Layout.preferredHeight
                             Layout.minimumHeight: 0
                             visible: root.extraMapControlsOpen
                             clip: true
@@ -883,26 +909,72 @@ Item {
                             ColumnLayout {
                                 id: extraButtons
                                 width: extraButtonsScroll.width
+                                spacing: rightControls.spacing
                                 MapButton {
+                                    Layout.preferredWidth: rightControls.controlExtent
+                                    Layout.preferredHeight: rightControls.controlExtent
+                                    Layout.minimumWidth: rightControls.controlExtent
+                                    Layout.minimumHeight: rightControls.controlExtent
+                                    Layout.maximumWidth: rightControls.controlExtent
+                                    Layout.maximumHeight: rightControls.controlExtent
+                                    topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
                                     text: "RAD"
                                     visible: !Global.currentVAC.isValid
                                     enabled: weatherLoader.status === Loader.Ready && OperaRadarProvider.available
+                                    id: radarButton
                                     checkable: false
-                                    highlighted: OperaRadarProvider.enabled
-                                    Accessible.name: qsTr("Radar-Einstellungen")
-                                    onClicked: weatherLoader.item.openPanel("radar")
+                                    readonly property bool layerActive: OperaRadarProvider.enabled
+                                    background: Rectangle {
+                                        radius: width/2
+                                        color: radarButton.layerActive ? "#dcefed" : (GlobalSettings.nightMode ? "#39474c" : "#ffffff")
+                                        border.color: radarButton.layerActive ? "#287d7e" : "#c2cdce"
+                                        border.width: radarButton.layerActive ? 2 : 1
+                                    }
+                                    contentItem: Label {
+                                        text: radarButton.text; font.bold: true
+                                        color: radarButton.layerActive ? "#075b62" : (GlobalSettings.nightMode ? "#ffffff" : "#202020")
+                                        horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                                    }
+                                    Accessible.name: radarButton.layerActive ? qsTr("Radar ausschalten") : qsTr("Radar einschalten")
+                                    onClicked: weatherLoader.item.toggleLayer("radar")
                                 }
 
                                 MapButton {
+                                    Layout.preferredWidth: rightControls.controlExtent
+                                    Layout.preferredHeight: rightControls.controlExtent
+                                    Layout.minimumWidth: rightControls.controlExtent
+                                    Layout.minimumHeight: rightControls.controlExtent
+                                    Layout.maximumWidth: rightControls.controlExtent
+                                    Layout.maximumHeight: rightControls.controlExtent
+                                    topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
                                     text: "WX"
                                     visible: !Global.currentVAC.isValid
                                     enabled: weatherLoader.status === Loader.Ready
-                                    highlighted: weatherLoader.status === Loader.Ready && weatherLoader.item.windEnabled
-                                    Accessible.name: qsTr("Wind-Einstellungen")
-                                    onClicked: weatherLoader.item.openPanel("wind")
+                                    id: windButton
+                                    readonly property bool layerActive: weatherLoader.status === Loader.Ready && weatherLoader.item.windEnabled
+                                    background: Rectangle {
+                                        radius: width/2
+                                        color: windButton.layerActive ? "#dcefed" : (GlobalSettings.nightMode ? "#39474c" : "#ffffff")
+                                        border.color: windButton.layerActive ? "#287d7e" : "#c2cdce"
+                                        border.width: windButton.layerActive ? 2 : 1
+                                    }
+                                    contentItem: Label {
+                                        text: windButton.text; font.bold: true
+                                        color: windButton.layerActive ? "#075b62" : (GlobalSettings.nightMode ? "#ffffff" : "#202020")
+                                        horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
+                                    }
+                                    Accessible.name: windButton.layerActive ? qsTr("Wind ausschalten") : qsTr("Wind einschalten")
+                                    onClicked: weatherLoader.item.toggleLayer("wind")
                                 }
 
                                 MapButton {
+                                    Layout.preferredWidth: rightControls.controlExtent
+                                    Layout.preferredHeight: rightControls.controlExtent
+                                    Layout.minimumWidth: rightControls.controlExtent
+                                    Layout.minimumHeight: rightControls.controlExtent
+                                    Layout.maximumWidth: rightControls.controlExtent
+                                    Layout.maximumHeight: rightControls.controlExtent
+                                    topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
                                     text: Global.mapObstacleSymbolsVisible ? "▲" : "△"
                                     visible: !Global.currentVAC.isValid
                                     enabled: !!Global.liveObstacleDataset
@@ -913,6 +985,13 @@ Item {
                                 }
 
                                 MapButton {
+                                    Layout.preferredWidth: rightControls.controlExtent
+                                    Layout.preferredHeight: rightControls.controlExtent
+                                    Layout.minimumWidth: rightControls.controlExtent
+                                    Layout.minimumHeight: rightControls.controlExtent
+                                    Layout.maximumWidth: rightControls.controlExtent
+                                    Layout.maximumHeight: rightControls.controlExtent
+                                    topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
                                     text: "WP"
                                     visible: !Global.currentVAC.isValid
                                     checkable: true
@@ -922,6 +1001,13 @@ Item {
                                 }
 
                                 MapButton {
+                                    Layout.preferredWidth: rightControls.controlExtent
+                                    Layout.preferredHeight: rightControls.controlExtent
+                                    Layout.minimumWidth: rightControls.controlExtent
+                                    Layout.minimumHeight: rightControls.controlExtent
+                                    Layout.maximumWidth: rightControls.controlExtent
+                                    Layout.maximumHeight: rightControls.controlExtent
+                                    topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
                                     id: liveButton
                                     text: "!"
                                     contentItem: Item {
@@ -958,6 +1044,13 @@ Item {
                                 }
 
                                 MapButton {
+                                    Layout.preferredWidth: rightControls.controlExtent
+                                    Layout.preferredHeight: rightControls.controlExtent
+                                    Layout.minimumWidth: rightControls.controlExtent
+                                    Layout.minimumHeight: rightControls.controlExtent
+                                    Layout.maximumWidth: rightControls.controlExtent
+                                    Layout.maximumHeight: rightControls.controlExtent
+                                    topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
                                     id: rasterMapButton
 
                                     icon.source: "/icons/material/ic_layers.svg"
@@ -1005,6 +1098,13 @@ Item {
                         }
 
                         MapButton {
+                            Layout.preferredWidth: rightControls.controlExtent
+                            Layout.preferredHeight: rightControls.controlExtent
+                            Layout.minimumWidth: rightControls.controlExtent
+                            Layout.minimumHeight: rightControls.controlExtent
+                            Layout.maximumWidth: rightControls.controlExtent
+                            Layout.maximumHeight: rightControls.controlExtent
+                            topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
                             id: zoomIn
 
                             icon.source: "/icons/material/ic_add.svg"
@@ -1018,6 +1118,13 @@ Item {
                         }
 
                         MapButton {
+                            Layout.preferredWidth: rightControls.controlExtent
+                            Layout.preferredHeight: rightControls.controlExtent
+                            Layout.minimumWidth: rightControls.controlExtent
+                            Layout.minimumHeight: rightControls.controlExtent
+                            Layout.maximumWidth: rightControls.controlExtent
+                            Layout.maximumHeight: rightControls.controlExtent
+                            topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
                             id: zoomOut
 
                             icon.source: "/icons/material/ic_remove.svg"
@@ -1032,6 +1139,13 @@ Item {
                         }
 
                         MapButton {
+                            Layout.preferredWidth: rightControls.controlExtent
+                            Layout.preferredHeight: rightControls.controlExtent
+                            Layout.minimumWidth: rightControls.controlExtent
+                            Layout.minimumHeight: rightControls.controlExtent
+                            Layout.maximumWidth: rightControls.controlExtent
+                            Layout.maximumHeight: rightControls.controlExtent
+                            topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
                             id: showSideView
 
                             icon.source: "/icons/material/ic_keyboard_arrow_up.svg"
@@ -1141,5 +1255,6 @@ Item {
         id: routeMenu
     }
 }
+
 
 
