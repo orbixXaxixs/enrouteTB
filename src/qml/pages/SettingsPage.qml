@@ -104,11 +104,25 @@ Page {
             }
 
             WordWrappingItemDelegate {
-                Layout.columnSpan: 2
                 Layout.fillWidth: true
-                text: qsTr("Vereinsflieger") + " · " + (Global.vfClient.configured
-                    ? qsTr("Eingerichtet") : qsTr("Einrichten"))
-                onClicked: Global.stackView.push(Qt.resolvedUrl("VereinsfliegerSettingsPage.qml"))
+                Layout.minimumWidth: 0
+                icon.source: "/icons/ic_club.svg"
+                text: qsTr("Vereinsflieger") + "<br><font color='#606060' size='2'>" +
+                      (Global.vfClient.configured ? qsTr("Eingerichtet") : qsTr("Nicht eingerichtet · Einrichten")) + "</font>"
+                onClicked: {
+                    PlatformAdaptor.vibrateBrief()
+                    Global.stackView.push(Qt.resolvedUrl("VereinsfliegerSettingsPage.qml"))
+                }
+            }
+            ToolButton {
+                icon.source: "/icons/material/ic_info_outline.svg"
+                Accessible.name: qsTr("Information zu Vereinsflieger")
+                onClicked: {
+                    PlatformAdaptor.vibrateBrief()
+                    helpDialog.title = qsTr("Vereinsflieger")
+                    helpDialog.text = "<p>" + qsTr("Vereinsflieger-Konto einrichten, verwalten oder trennen. Flüge können importiert und bei freigeschalteter Übertragung nach Prüfung übertragen werden.") + "</p>"
+                    helpDialog.open()
+                }
             }
 
             Label {
@@ -165,12 +179,50 @@ Page {
                 onClicked: airspaceDisplayDialog.open()
             }
 
-            WordWrappingSwitchDelegate {
+            ItemDelegate {
+                id: notamDisplay
                 Layout.fillWidth: true
-                Layout.columnSpan: 2
-                text: qsTr("NOTAM-Symbole (rote Dreiecke) auf Karte")
-                checked: Global.mapNotamSymbolsVisible
-                onToggled: Global.mapNotamSymbolsVisible = checked
+                Layout.minimumWidth: 0
+                Accessible.name: qsTr("NOTAM-Symbole auf Karte")
+                onClicked: {
+                    PlatformAdaptor.vibrateBrief()
+                    Global.mapNotamSymbolsVisible = !Global.mapNotamSymbolsVisible
+                }
+                contentItem: RowLayout {
+                    Button {
+                        background: Item {}
+                        icon.source: "/icons/material/ic_warning.svg"
+                        Accessible.name: qsTr("NOTAM-Symbole umschalten")
+                        onClicked: notamDisplay.clicked()
+                    }
+                    Item { Layout.preferredWidth: 5 }
+                    Label {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: qsTr("NOTAM-Symbole")
+                        wrapMode: Text.Wrap
+                    }
+                    Switch {
+                        id: notamSwitch
+                        Layout.alignment: Qt.AlignVCenter
+                        Accessible.name: qsTr("NOTAM-Symbole auf Karte")
+                        checked: Global.mapNotamSymbolsVisible
+                        onToggled: {
+                            PlatformAdaptor.vibrateBrief()
+                            Global.mapNotamSymbolsVisible = checked
+                        }
+                    }
+                }
+            }
+            ToolButton {
+                icon.source: "/icons/material/ic_info_outline.svg"
+                Accessible.name: qsTr("Information zu NOTAM-Symbolen")
+                onClicked: {
+                    PlatformAdaptor.vibrateBrief()
+                    helpDialog.title = qsTr("NOTAM-Symbole")
+                    helpDialog.text = "<p>" + qsTr("Blendet die NOTAM-Symbole (z. B. rote Dreiecke) auf der Karte ein oder aus. Die NOTAM-Daten und das Briefing bleiben verfügbar.") + "</p>"
+                    helpDialog.open()
+                }
             }
 
             WordWrappingSwitchDelegate {

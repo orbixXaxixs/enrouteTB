@@ -7,6 +7,7 @@
 	<!-- Google Material Icons -->
     <file alias="icons/material/ic_flight.svg">${CMAKE_CURRENT_SOURCE_DIR}/icons/ic_flight.svg</file>
     <file alias="icons/material/ic_flight_log.svg">${CMAKE_CURRENT_SOURCE_DIR}/icons/ic_flight_log.svg</file>
+    <file alias="icons/ic_club.svg">${CMAKE_CURRENT_SOURCE_DIR}/icons/ic_club.svg</file>
     <file alias="icons/material/ic_speed.svg">${CMAKE_SOURCE_DIR}/3rdParty/material-icons/speed_24px.svg</file>
 	
     <file alias="icons/material/ic_add.svg">${CMAKE_SOURCE_DIR}/3rdParty/material-icons/add_fill1_24px.svg</file>
