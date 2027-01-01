@@ -732,34 +732,114 @@ Item {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
 
+                        // Show only the compact map-filter summary by default.
+                        // Data-provider messages stay separate and never get hidden
+                        // when the user collapses the display-filter details.
+                        Button {
+                            id: mapFilterSummary
+                            readonly property bool vectorMap: !Global.currentVAC.isValid && GeoMapProvider.currentRasterMap === ""
+                            readonly property bool hasHeightLimit: vectorMap && GlobalSettings.airspaceAltitudeLimit.isFinite()
+                            readonly property var hiddenTypes: vectorMap ? Global.mapHiddenAirspaceCategories : []
+                            readonly property bool notamsHidden: !Global.mapNotamSymbolsVisible
+                            readonly property bool hasDetails: hiddenTypes.length > 0 || notamsHidden
+                            property bool expanded: false
+
+                            Layout.alignment: Qt.AlignHCenter
+                            Layout.maximumWidth: col2.width
+                            Layout.topMargin: 10
+                            Layout.minimumWidth: 0
+
+                            visible: hasHeightLimit || hasDetails
+                            enabled: hasDetails
+                            onHasDetailsChanged: if (!hasDetails) expanded = false
+                            onVisibleChanged: if (!visible) expanded = false
+                            onClicked: expanded = !expanded
+                            readonly property string summaryText: hasHeightLimit
+                                ? qsTr("Airspaces up to %1").arg(Navigator.aircraft.verticalDistanceToString(GlobalSettings.airspaceAltitudeLimit))
+                                : qsTr("Kartenfilter aktiv")
+                            Accessible.name: summaryText
+                            Accessible.description: hasDetails ? (expanded ? qsTr("Filterdetails einklappen") : qsTr("Filterdetails ausklappen")) : ""
+                            padding: 6
+                            topInset: 0; bottomInset: 0; leftInset: 0; rightInset: 0
+
+                            background: Pane { Material.elevation: 1; padding: 0 }
+                            contentItem: ColumnLayout {
+                                spacing: 3
+                                RowLayout {
+                                    Layout.fillWidth: true
+                                    spacing: 5
+                                    Label {
+                                        Layout.fillWidth: true
+                                        Layout.minimumWidth: 0
+                                        wrapMode: Text.Wrap
+                                        textFormat: Text.PlainText
+                                        text: mapFilterSummary.summaryText
+                                        color: GlobalSettings.nightMode ? "#eeeeee" : "#202020"
+                                    }
+                                    Canvas {
+                                        id: filterChevron
+                                        visible: mapFilterSummary.hasDetails
+                                        Layout.preferredWidth: 16
+                                        Layout.preferredHeight: 16
+                                        onPaint: {
+                                            const c = getContext("2d")
+                                            c.clearRect(0,0,width,height)
+                                            c.strokeStyle = GlobalSettings.nightMode ? "#eeeeee" : "#303030"
+                                            c.lineWidth = 2
+                                            c.lineCap = "round"
+                                            c.lineJoin = "round"
+                                            const expanded = mapFilterSummary.expanded
+                                            c.beginPath()
+                                            c.moveTo(3,expanded ? 11 : 5)
+                                            c.lineTo(8,expanded ? 5 : 11)
+                                            c.lineTo(13,expanded ? 11 : 5)
+                                            c.stroke()
+                                        }
+                                        Connections {
+                                            target: mapFilterSummary
+                                            function onExpandedChanged() { filterChevron.requestPaint() }
+                                        }
+                                        Connections {
+                                            target: GlobalSettings
+                                            function onNightModeChanged() { filterChevron.requestPaint() }
+                                        }
+                                    }
+                                }
+                                Label {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    visible: mapFilterSummary.expanded && mapFilterSummary.hasDetails
+                                    wrapMode: Text.Wrap
+                                    textFormat: Text.PlainText
+                                    color: GlobalSettings.nightMode ? "#eeeeee" : "#202020"
+                                    font.pixelSize: Math.max(12, mapFilterSummary.font.pixelSize - 2)
+                                    text: {
+                                        const messages = []
+                                        if (mapFilterSummary.hiddenTypes.length)
+                                            messages.push(qsTr("Ausgeblendete Luftraumtypen: %1").arg(mapFilterSummary.hiddenTypes.join(", ")))
+                                        if (mapFilterSummary.notamsHidden)
+                                            messages.push(qsTr("NOTAM-Symbole ausgeblendet"))
+                                        return messages.join("\\n")
+                                    }
+                                }
+                            }
+                        }
+
                         Label {
                             Layout.alignment: Qt.AlignHCenter
                             Layout.maximumWidth: col2.width
-                            Layout.topMargin: 14
-
+                            Layout.topMargin: mapFilterSummary.visible ? 0 : 14
                             visible: text !== ""
                             wrapMode: Text.WordWrap
-                            textFormat: Text.PlainText // content is always plain text; skip rich-text auto-detection
-
+                            textFormat: Text.PlainText
                             text: {
                                 const resultList = []
-
-                                if ((!Global.currentVAC.isValid) && (GeoMapProvider.currentRasterMap === "") && (GlobalSettings.airspaceAltitudeLimit.isFinite())) {
-                                    const airspaceAltitudeLimit = GlobalSettings.airspaceAltitudeLimit
-                                    const airspaceAltitudeLimitString = Navigator.aircraft.verticalDistanceToString(airspaceAltitudeLimit)
-                                    resultList.push(qsTr("Airspaces up to %1").arg(airspaceAltitudeLimitString))
-                                }
-                                if (!Global.currentVAC.isValid && GeoMapProvider.currentRasterMap === "" && Global.mapHiddenAirspaceCategories.length > 0)
-                                    resultList.push(qsTr("%1 Luftraumtypen ausgeblendet").arg(Global.mapHiddenAirspaceCategories.length))
-                                if (!Global.mapNotamSymbolsVisible)
-                                    resultList.push(qsTr("NOTAM-Symbole ausgeblendet"))
                                 if (DataManager.items.downloading)
                                     resultList.push(qsTr("Downloading Maps and Data"))
                                 if (NOTAMProvider.status !== "")
                                     resultList.push(NOTAMProvider.status)
                                 return resultList.join(" • ")
                             }
-
                             leftPadding: font.pixelSize/2.0
                             rightPadding: font.pixelSize/2.0
                             bottomPadding: font.pixelSize/4.0
