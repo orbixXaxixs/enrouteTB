@@ -13,6 +13,12 @@ ColumnLayout {
     id: panel
     required property bool monitorActive
     spacing: 2
+    function openSettings() { advancedButton.checked = !!first; settingsDialog.open() }
+    readonly property string shortStatus: !Global.liveConflictEnabled ? qsTr("Aus – keine Live-Prüfung") :
+        first ? qsTr("Offene Hinweise") : !checksEnabled ? qsTr("Keine Prüfarten aktiv") :
+        status || qsTr("Prüfung wartet")
+    readonly property color statusColor: first ? "#c43131" :
+        !Global.liveConflictEnabled || !checksEnabled || truncated || gaps > 0 || !resultTime ? "#d99a22" : "#446d83"
     property var observations: []
     property var zones: []
     property var activationZones: []
@@ -340,6 +346,7 @@ ColumnLayout {
 
     RowLayout {
         Layout.fillWidth: true
+        visible: Global.liveConflictEnabled && !!panel.first
         Button {
             Layout.fillWidth: true
             text: !Global.liveConflictEnabled?qsTr("Live-Hinweise AUS · Einstellungen"):
@@ -351,13 +358,13 @@ ColumnLayout {
                 text: parent.text; elide: Text.ElideRight
                 horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter
             }
-            onClicked: settingsDialog.open()
+            onClicked: panel.openSettings()
         }
     }
     Label {
-        Layout.fillWidth: true; visible: Global.liveConflictEnabled
+        Layout.fillWidth: true; visible: Global.liveConflictEnabled && (!!panel.first || !panel.checksEnabled || panel.truncated || panel.gaps>0 || !panel.resultTime || !Navigator.hasAviationMapForCurrentLocation || (Global.liveObstaclesEnabled && RC.validity(Global.liveObstacleDataset,Date.now())!=="inDates"))
         wrapMode: Text.Wrap
-        text: (panel.status||qsTr("Prüfung wartet"))+" · "+qsTr("Beta, keine Entwarnung")+
+        text: panel.shortStatus+" · "+qsTr("Beta, keine Entwarnung")+
               (Global.liveAirspaceEnabled?" · "+panel.baroSourceLabel:" · "+qsTr("Luftraum AUS"))+
               (panel.lastMasked?" · "+qsTr("Sektor: %1 Stichproben unterdrückt").arg(panel.lastMasked):"")
         font.pixelSize: 11
@@ -395,37 +402,99 @@ ColumnLayout {
         x: parent?Math.max(0,(parent.width-width)/2):0
         y: parent?Math.max(0,(parent.height-height)/2):0
         width: parent?Math.min(parent.width-20,560):320
-        height: parent?Math.min(parent.height-24,700):500
+        height: parent?Math.min(parent.height-28,780):500
         modal: true
-        title: qsTr("Live-Konflikthinweise (Beta)")
-        standardButtons: Dialog.Close
+        title: qsTr("Live-Hinweise")
+        background: Rectangle {
+            radius: 18
+            color: GlobalSettings.nightMode ? "#263036" : "#ffffff"
+        }
+        footer: Pane {
+            padding: 8
+            background: Rectangle { radius: 8; color: GlobalSettings.nightMode ? "#263036" : "#ffffff" }
+            contentItem: Button {
+                text: qsTr("Fertig")
+                background: Rectangle { color: "#007d82"; radius: 8 }
+                contentItem: Label { text: parent.text; color: "white"; horizontalAlignment: Text.AlignHCenter; verticalAlignment: Text.AlignVCenter; font.bold: true }
+                onClicked: settingsDialog.close()
+            }
+        }
         contentItem: ScrollView {
+            id: liveScroll
             clip: true
+            contentWidth: availableWidth
+            ScrollBar.horizontal.policy: ScrollBar.AlwaysOff
             ColumnLayout {
-                width: settingsDialog.availableWidth
-                Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Nur sichtbare Karte, aktuelle GPS-Daten, gerade Projektion und begrenzte Kurvenhypothese. Keine Luftraumfreigabe oder Kollisionsschutzfunktion; Karten, NOTAM, Funk und Höhen unabhängig prüfen.") }
-                Button { Layout.fillWidth: true; text: qsTr("Flugsimulator (Testbetrieb)"); onClicked: {settingsDialog.close(); Global.stackView.push(Qt.resolvedUrl("../pages/FlightSimulationPage.qml"))} }
-                Switch { text: qsTr("Live-Hinweise aktiv"); checked: Global.liveConflictEnabled; onToggled: Global.liveConflictEnabled=checked }
-                Switch { text: qsTr("Gelände"); checked: Global.liveTerrainEnabled; onToggled: Global.liveTerrainEnabled=checked }
-                Switch { text: qsTr("Hindernisse"); checked: Global.liveObstaclesEnabled; onToggled: Global.liveObstaclesEnabled=checked }
-                Switch { text: qsTr("Lufträume"); checked: Global.liveAirspaceEnabled; onToggled: Global.liveAirspaceEnabled=checked }
-                Switch { text: qsTr("Akustische Hinweise (Sprache)"); checked: Global.liveVoiceEnabled; onToggled: Global.liveVoiceEnabled=checked }
-                Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Vorhersage %1 s · seitlicher Prüfabstand %2 NM · vertikaler Prüfabstand %3 ft. Keine Mindestabstände.").arg(Global.liveHorizonSeconds).arg(Global.liveHorizontalNM.toFixed(2)).arg(Global.liveVerticalFeet) }
+                width: liveScroll.availableWidth
+                spacing: 6
+                Pane {
+                    Layout.fillWidth: true
+                    padding: 8
+                    contentItem: ColumnLayout {
+                        RowLayout {
+                            Layout.fillWidth: true
+                            Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Live-Hinweise aktiv") }
+                            Switch { Accessible.name: qsTr("Live-Hinweise aktiv"); checked: Global.liveConflictEnabled; onToggled: Global.liveConflictEnabled=checked }
+                        }
+                        Label { Layout.fillWidth: true; wrapMode: Text.Wrap; color: panel.statusColor; text: panel.shortStatus }
+                    }
+                }
+                Label { Layout.fillWidth: true; font.bold: true; text: qsTr("Überwachen") }
+                RowLayout {
+                            Layout.fillWidth: true
+                            Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Gelände") }
+                            Switch { Accessible.name: qsTr("Gelände"); checked: Global.liveTerrainEnabled; onToggled: Global.liveTerrainEnabled=checked }
+                        }
+                RowLayout {
+                            Layout.fillWidth: true
+                            Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Hindernisse") }
+                            Switch { Accessible.name: qsTr("Hindernisse"); checked: Global.liveObstaclesEnabled; onToggled: Global.liveObstaclesEnabled=checked }
+                        }
+                RowLayout {
+                            Layout.fillWidth: true
+                            Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Lufträume") }
+                            Switch { Accessible.name: qsTr("Lufträume"); checked: Global.liveAirspaceEnabled; onToggled: Global.liveAirspaceEnabled=checked }
+                        }
+                RowLayout {
+                            Layout.fillWidth: true
+                            Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Sprachausgabe") }
+                            Switch { Accessible.name: qsTr("Sprachausgabe"); checked: Global.liveVoiceEnabled; onToggled: Global.liveVoiceEnabled=checked }
+                        }
+                Label { Layout.fillWidth: true; font.bold: true; text: qsTr("Prüfbereich") }
                 RowLayout {
                     Layout.fillWidth: true
-                    Label { text: qsTr("Sekunden") }
-                    SpinBox { from: 30; to: 120; stepSize: 10; value: Global.liveHorizonSeconds; onValueModified: Global.liveHorizonSeconds=value }
+                    Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Vorausschau (s)") }
+                    SpinBox { Layout.preferredWidth: Math.min(165,liveScroll.availableWidth*0.57); editable: true; from: 30; to: 120; stepSize: 10; value: Global.liveHorizonSeconds; onValueModified: Global.liveHorizonSeconds=value }
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    Label { text: qsTr("Seitlich (0,1 NM)") }
-                    SpinBox { from: 1; to: 20; value: Math.round(Global.liveHorizontalNM*10); onValueModified: Global.liveHorizontalNM=value/10 }
+                    Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Seitlich (NM)") }
+                    SpinBox {
+                        Layout.preferredWidth: Math.min(165,liveScroll.availableWidth*0.57)
+                        editable: true; from: 1; to: 20; value: Math.round(Global.liveHorizontalNM*10)
+                        textFromValue: function(v, locale) { return Number(v/10).toLocaleString(locale,"f",2) }
+                        valueFromText: function(t, locale) { return Math.round(Number.fromLocaleString(locale,t)*10) }
+                        validator: DoubleValidator { bottom: 0.1; top: 2.0; decimals: 2; locale: Qt.locale().name }
+                        onValueModified: Global.liveHorizontalNM=value/10
+                    }
                 }
                 RowLayout {
                     Layout.fillWidth: true
-                    Label { text: qsTr("Vertikal (ft)") }
-                    SpinBox { from: 0; to: 5000; stepSize: 100; value: Global.liveVerticalFeet; onValueModified: Global.liveVerticalFeet=value }
+                    Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Vertikal (ft)") }
+                    SpinBox { Layout.preferredWidth: Math.min(165,liveScroll.availableWidth*0.57); editable: true; from: 0; to: 5000; stepSize: 100; value: Global.liveVerticalFeet; onValueModified: Global.liveVerticalFeet=value }
                 }
+                Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Prüfbereiche, keine Sicherheitsabstände. Nur aktuelle GPS-Daten und begrenzte Projektion. Keine Kollisionsschutzfunktion oder Flugfreigabe; Karten, NOTAM, Funk und Höhen unabhängig prüfen.") }
+                Label { Layout.fillWidth: true; font.bold: true; text: qsTr("Testbetrieb") }
+                Button { Layout.fillWidth: true; text: qsTr("Flugsimulator öffnen"); onClicked: {settingsDialog.close(); Global.stackView.push(Qt.resolvedUrl("../pages/FlightSimulationPage.qml"))} }
+                Button {
+                    id: advancedButton
+                    Layout.fillWidth: true
+                    checkable: true
+                    text: checked ? qsTr("Erweiterte Einstellungen einklappen") : qsTr("Erweiterte Einstellungen")
+                }
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    visible: advancedButton.checked
                 Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: panel.baroSourceLabel }
                 Button { Layout.fillWidth: true; text: qsTr("Smartphone-Barometer / Flugzeug"); onClicked: {settingsDialog.close(); Global.stackView.push(Qt.resolvedUrl("../pages/AircraftPage.qml"))} }
                 TextField {
@@ -515,9 +584,8 @@ ColumnLayout {
                 Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: Global.liveObstacleDataset?Global.liveObstacleDataset.source+" · "+Global.liveObstacleDataset.points.length+" · "+Global.liveObstacleDataset.coverage+" · "+qsTr("gültig bis %1").arg(Global.liveObstacleDataset.validThrough):qsTr("Keine Datei. Hindernisabdeckung unbekannt.") }
                 Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: qsTr("Import und Entfernen: Karten- und Datenbibliothek → Daten.") }
                 Label { Layout.fillWidth: true; wrapMode: Text.Wrap; text: Global.obstacleStoreStatus }
+                }
             }
         }
     }
 }
-
-

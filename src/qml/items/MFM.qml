@@ -35,6 +35,7 @@ import "../dialogs"
 
 Item {
     id: root
+    property bool extraMapControlsOpen: false
 
     // Height below which the sideview is considered too small to be usable.
     // Dragging below this collapses it, and the open/close buttons toggle here.
@@ -88,6 +89,7 @@ Item {
         }
 
         LiveConflictPanel {
+            id: livePanel
             Layout.fillWidth: true
             monitorActive: root.visible && Qt.application.state === Qt.ApplicationActive
         }
@@ -763,9 +765,10 @@ Item {
 
                         Loader {
                             Layout.fillWidth: true
-                            active: weatherLoader.status === Loader.Ready && OperaRadarProvider.enabled && !Global.currentVAC.isValid
-                            visible: active && status === Loader.Ready
-                            sourceComponent: weatherLoader.item ? weatherLoader.item.radarControls : null
+                            Layout.maximumHeight: Math.max(0, gridView.height * (weatherLoader.item && weatherLoader.item.currentPanel !== "" ? 0.63 : 0.30))
+                            active: weatherLoader.status === Loader.Ready && !Global.currentVAC.isValid
+                            visible: active && status === Loader.Ready && item && item.hasContent
+                            sourceComponent: weatherLoader.item ? weatherLoader.item.weatherControls : null
                         }
 
                         Label {
@@ -836,74 +839,148 @@ Item {
                         }
 
                         MapButton {
-                            text: "RAD"
-                            visible: !Global.currentVAC.isValid
-                            enabled: weatherLoader.status === Loader.Ready && OperaRadarProvider.available
-                            checkable: true
-                            checked: OperaRadarProvider.enabled
-                            onClicked: weatherLoader.item.toggleRadar()
-                        }
-
-                        MapButton {
-                            text: "WX"
-                            visible: !Global.currentVAC.isValid
-                            enabled: weatherLoader.status === Loader.Ready
-                            onClicked: weatherLoader.item.openDialog()
-                        }
-
-                        MapButton {
-                            text: Global.mapObstacleSymbolsVisible ? "▲" : "△"
-                            visible: !!Global.liveObstacleDataset && !Global.currentVAC.isValid
-                            checkable: true
-                            checked: Global.mapObstacleSymbolsVisible
-                            Accessible.name: qsTr("Hindernissymbole ein-/ausblenden")
-                            onClicked: Global.mapObstacleSymbolsVisible = !Global.mapObstacleSymbolsVisible
-                        }
-
-                        MapButton {
-                            text: "WP"
-                            visible: !Global.currentVAC.isValid
-                            checkable: true
-                            checked: Global.mapUserWaypointsVisible
-                            Accessible.name: qsTr("Eigene Wegpunkte ein-/ausblenden")
-                            onClicked: Global.mapUserWaypointsVisible = !Global.mapUserWaypointsVisible
-                        }
-
-                        MapButton {
-                            id: rasterMapButton
-
-                            icon.source: "/icons/material/ic_layers.svg"
-                            visible: GeoMapProvider.availableRasterMaps.length !== 0
-
-                            onClicked: {
-                                PlatformAdaptor.vibrateBrief()
-                                rasterMenu.popup()
-
+                            id: extrasToggle
+                            objectName: "mapExtrasToggle"
+                            text: root.extraMapControlsOpen ? "›" : "‹"
+                            Accessible.name: root.extraMapControlsOpen ? qsTr("Zusatzfunktionen einklappen") : qsTr("Zusatzfunktionen ausklappen")
+                            onClicked: root.extraMapControlsOpen = !root.extraMapControlsOpen
+                            Rectangle {
+                                visible: !root.extraMapControlsOpen
+                                width: 10; height: 10; radius: 5
+                                anchors.right: parent.right; anchors.bottom: parent.bottom
+                                anchors.margins: 6; color: livePanel.statusColor
+                                border.color: "white"; border.width: 1
                             }
+                        }
 
-                            AutoSizingMenu {
-                                id: rasterMenu
-                                cascade: true
+                        Flickable {
+                            id: extraButtonsScroll
+                            Layout.preferredWidth: northButton.width
+                            Layout.preferredHeight: Math.min(extraButtons.implicitHeight,
+                                Math.max(0, gridView.height - northButton.height - extrasToggle.height
+                                         - zoomIn.height - zoomOut.height - (showSideView.visible ? showSideView.height : 0) - 48))
+                            Layout.minimumHeight: 0
+                            visible: root.extraMapControlsOpen
+                            clip: true
+                            contentWidth: width
+                            contentHeight: extraButtons.implicitHeight
+                            interactive: contentHeight > height
+                            boundsBehavior: Flickable.StopAtBounds
+                            ColumnLayout {
+                                id: extraButtons
+                                width: extraButtonsScroll.width
+                                MapButton {
+                                    text: "RAD"
+                                    visible: !Global.currentVAC.isValid
+                                    enabled: weatherLoader.status === Loader.Ready && OperaRadarProvider.available
+                                    checkable: false
+                                    highlighted: OperaRadarProvider.enabled
+                                    Accessible.name: qsTr("Radar-Einstellungen")
+                                    onClicked: weatherLoader.item.openPanel("radar")
+                                }
 
-                                Instantiator {
-                                    model: GeoMapProvider.availableRasterMaps
-                                    delegate: CheckDelegate {
-                                        required property string modelData
+                                MapButton {
+                                    text: "WX"
+                                    visible: !Global.currentVAC.isValid
+                                    enabled: weatherLoader.status === Loader.Ready
+                                    highlighted: weatherLoader.status === Loader.Ready && weatherLoader.item.windEnabled
+                                    Accessible.name: qsTr("Wind-Einstellungen")
+                                    onClicked: weatherLoader.item.openPanel("wind")
+                                }
 
-                                        checked: modelData === GeoMapProvider.currentRasterMap
-                                        text: modelData
+                                MapButton {
+                                    text: Global.mapObstacleSymbolsVisible ? "▲" : "△"
+                                    visible: !Global.currentVAC.isValid
+                                    enabled: !!Global.liveObstacleDataset
+                                    checkable: true
+                                    checked: Global.mapObstacleSymbolsVisible
+                                    Accessible.name: qsTr("Hindernissymbole ein-/ausblenden")
+                                    onClicked: Global.mapObstacleSymbolsVisible = !Global.mapObstacleSymbolsVisible
+                                }
 
-                                        onClicked: {
-                                            PlatformAdaptor.vibrateBrief()
-                                            rasterMenu.close()
-                                            GeoMapProvider.currentRasterMap = checked ? modelData : ""
-                                            flightMap.clearData()
+                                MapButton {
+                                    text: "WP"
+                                    visible: !Global.currentVAC.isValid
+                                    checkable: true
+                                    checked: Global.mapUserWaypointsVisible
+                                    Accessible.name: qsTr("Eigene Wegpunkte ein-/ausblenden")
+                                    onClicked: Global.mapUserWaypointsVisible = !Global.mapUserWaypointsVisible
+                                }
+
+                                MapButton {
+                                    id: liveButton
+                                    text: "!"
+                                    contentItem: Item {
+                                        Canvas {
+                                            anchors.centerIn: parent
+                                            width: Math.min(parent.width, 30)
+                                            height: width
+                                            onPaint: {
+                                                let c = getContext("2d")
+                                                c.clearRect(0,0,width,height)
+                                                c.save()
+                                                c.scale(width/30,height/30)
+                                                c.strokeStyle = GlobalSettings.nightMode ? "#dddddd" : "#303030"
+                                                c.lineWidth = 2
+                                                c.lineJoin = "round"
+                                                c.beginPath(); c.moveTo(15,2); c.lineTo(26,7); c.lineTo(25,17)
+                                                c.quadraticCurveTo(23,24,15,28); c.quadraticCurveTo(7,24,5,17)
+                                                c.lineTo(4,7); c.closePath(); c.stroke()
+                                                c.beginPath(); c.moveTo(15,8); c.lineTo(15,17); c.stroke()
+                                                c.fillStyle=c.strokeStyle; c.beginPath(); c.arc(15,21,1.3,0,Math.PI*2); c.fill()
+                                                c.restore()
+                                            }
                                         }
+                                    }
+                                    highlighted: Global.liveConflictEnabled
+                                    Accessible.name: qsTr("Live-Hinweise") + " · " + livePanel.shortStatus
+                                    onClicked: livePanel.openSettings()
+                                    Rectangle {
+                                        width: 10; height: 10; radius: 5
+                                        anchors.right: parent.right; anchors.bottom: parent.bottom
+                                        anchors.margins: 6; color: livePanel.statusColor
+                                        border.color: "white"; border.width: 1
+                                    }
+                                }
+
+                                MapButton {
+                                    id: rasterMapButton
+
+                                    icon.source: "/icons/material/ic_layers.svg"
+                                    visible: GeoMapProvider.availableRasterMaps.length !== 0
+
+                                    onClicked: {
+                                        PlatformAdaptor.vibrateBrief()
+                                        rasterMenu.popup()
 
                                     }
 
-                                    onObjectAdded: (index, object) => rasterMenu.insertItem(index, object)
-                                    onObjectRemoved: (index, object) => rasterMenu.removeItem(object)
+                                    AutoSizingMenu {
+                                        id: rasterMenu
+                                        cascade: true
+
+                                        Instantiator {
+                                            model: GeoMapProvider.availableRasterMaps
+                                            delegate: CheckDelegate {
+                                                required property string modelData
+
+                                                checked: modelData === GeoMapProvider.currentRasterMap
+                                                text: modelData
+
+                                                onClicked: {
+                                                    PlatformAdaptor.vibrateBrief()
+                                                    rasterMenu.close()
+                                                    GeoMapProvider.currentRasterMap = checked ? modelData : ""
+                                                    flightMap.clearData()
+                                                }
+
+                                            }
+
+                                            onObjectAdded: (index, object) => rasterMenu.insertItem(index, object)
+                                            onObjectRemoved: (index, object) => rasterMenu.removeItem(object)
+                                        }
+
+                                    }
                                 }
 
                             }
@@ -1050,4 +1127,5 @@ Item {
         id: routeMenu
     }
 }
+
 

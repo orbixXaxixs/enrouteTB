@@ -253,6 +253,12 @@ Item {
     // Visual layer settings only; never disable the underlying planning or live checks.
     property bool mapObstacleSymbolsVisible: true
     property bool mapUserWaypointsVisible: true
+    property int mapWindModelIndex: 0
+    property bool mapWindAnimated: true
+    property int mapWindAltitude: 3000
+    property int mapWindLeadHours: 0
+    property real mapRadarOpacity: 0.65
+    property bool mapRadarAutoRefresh: false
     Settings {
         category: "MovingMap"
         property alias sideViewHeight: global.sideViewHeight
@@ -264,6 +270,12 @@ Item {
         property alias mapCenter: global.mapCenter
         property alias obstacleSymbols: global.mapObstacleSymbolsVisible
         property alias userWaypointSymbols: global.mapUserWaypointsVisible
+        property alias windModelIndex: global.mapWindModelIndex
+        property alias windAnimated: global.mapWindAnimated
+        property alias windAltitude: global.mapWindAltitude
+        property alias windLeadHours: global.mapWindLeadHours
+        property alias radarOpacity: global.mapRadarOpacity
+        property alias radarAutoRefresh: global.mapRadarAutoRefresh
     }
 
     //
@@ -392,6 +404,7 @@ Item {
     }
 
 }
+
 
 
 
