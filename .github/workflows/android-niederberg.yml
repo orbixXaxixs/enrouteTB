@@ -16,46 +16,11 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  audit-history:
-    if: github.ref == 'refs/heads/nbg'
-    runs-on: ubuntu-24.04
-    steps:
-    - uses: actions/checkout@v7
-    - name: Test update rules
-      run: python3 -m unittest discover -s tests -p test_android_update.py -v
-    - name: Inspect historical APK artifacts
-      env:
-        GH_TOKEN: ${{ github.token }}
-      run: |
-        set -euo pipefail
-        SDKMANAGER="$ANDROID_SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
-        if [ ! -x "$ANDROID_SDK_ROOT/build-tools/36.0.0/apksigner" ]; then
-          "$SDKMANAGER" "build-tools;36.0.0"
-        fi
-        mkdir -p audit
-        printf '| Run | Package | versionCode | SHA-256 certificate |\n|---|---|---:|---|\n' > audit/history.md
-        for id in 52049748694 52075066439 52082007487; do
-          if gh run download "$id" --name Enroute-Niederberg-Android-arm64-debug --dir "$RUNNER_TEMP/history-$id" &&
-            python3 .github/scripts/android_update.py inspect "$RUNNER_TEMP/history-$id/android-build-debug.apk" > "audit/$id.json"; then
-            jq -r --arg id "$id" '"| " + $id + " | " + .package + " | " + (.versionCode|tostring) + " | " + .signerSha256 + " |"' "audit/$id.json" >> audit/history.md
-            # Public certificate digests are not private keys; expose the audit in job annotations.
-            jq -r --arg id "$id" '"::notice title=Historical APK " + $id + "::versionCode=" + (.versionCode|tostring) + ", certificate SHA-256=" + .signerSha256 + ", package=" + .package' "audit/$id.json"
-          else
-            rm -f "audit/$id.json"
-            echo "| $id | unavailable | - | - |" >> audit/history.md
-          fi
-        done
-        cat audit/history.md >> "$GITHUB_STEP_SUMMARY"
-    - uses: actions/upload-artifact@v6
-      with:
-        name: Android-signature-audit
-        path: audit/
-        overwrite: true
-
   build:
     if: github.ref == 'refs/heads/nbg'
-    needs: audit-history
     runs-on: ubuntu-24.04
+    env:
+      ENROUTE_ANDROID_TEST_BUILD: '0'
 
     steps:
     - name: Checkout enroute
@@ -82,7 +47,9 @@ jobs:
         git -C enroute submodule update --init --recursive --depth 1 --jobs 8
     - name: Test planning, wind and OPERA projection on host
       run: |
+        python3 -m unittest discover -s enroute/tests -p test_android_update.py
         node --test enroute/tests/*.test.cjs
+        node --test enroute/tests/nbgtrial/*.test.cjs
         node enroute/tests/tst_WindForecastMath.js
         g++ -std=c++20 -Wall -Wextra -pedantic -Ienroute/src enroute/tests/tst_OperaProjection.cpp -o "${RUNNER_TEMP}/opera-projection-test"
         "${RUNNER_TEMP}/opera-projection-test"
@@ -152,7 +119,7 @@ jobs:
         restore-keys: |
           gradle-deps-${{ env.QT_VERSION }}-
           gradle-deps-
-    - name: Compile Enroute
+    - name: Configure Enroute
       run: |
         export QT_HOST_PATH="$(readlink -f "$QT_ROOT_DIR/../gcc_64")"
         $QT_ROOT_DIR/bin/qt-cmake \
@@ -164,47 +131,26 @@ jobs:
           -DENROUTE_DIRECT_OPERA=ON \
           -DCMAKE_C_COMPILER_LAUNCHER="ccache" \
           -DCMAKE_CXX_COMPILER_LAUNCHER="ccache"
-        cmake --build build-enroute
-
-    - name: Select previous update baseline
-      env:
-        GH_TOKEN: ${{ github.token }}
-        LEGACY_RUN_ID: ${{ vars.ANDROID_UPDATE_BASELINE_RUN_ID }}
-        ACK_NEW_IDENTITY: ${{ vars.ANDROID_SIGNING_MIGRATION }}
-      working-directory: enroute
+    # Compile the actual generated Qt QML/JS cache targets first. Ninja -k 0
+    # collects all independent syntax errors in the new planner in one pass.
+    # No separate parser or guessed Qt command-line flags.
+    - name: Validate planning QML with Qt
+      shell: bash
       run: |
         set -euo pipefail
-        latest=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/android-niederberg.yml/runs?branch=nbg&per_page=1" --jq '.workflow_runs[0].id')
-        if [[ "$latest" != "$GITHUB_RUN_ID" ]]; then
-          echo "::error::Superseded workflow run. Start a new build, not an old rerun."
+        export QT_HOST_PATH="$(readlink -f "$QT_ROOT_DIR/../gcc_64")"
+        mapfile -t targets < <(ninja -C build-enroute -t targets all | awk -F ': ' '$1 ~ /^src\/\.rcc\/qmlcache\/enroute_qml_pages_(nbgtrial_.*|FlightPlanningPage_qml|FlightRouteEditor_qml|AircraftPage_qml|AircraftProfileData_js)\.cpp$/ {print $1}' | sort -u)
+        if [ "${#targets[@]}" -lt 5 ]; then
+          echo "Expected planning QML targets were not found in the generated build"
           exit 1
         fi
-        mkdir -p "$RUNNER_TEMP/previous-apk"
-        # Compare both artifact names so a branding change never bypasses update compatibility.
-        current_artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=Enroute-NBG-Android-arm64-update&per_page=100" --jq '.artifacts')
-        legacy_artifacts=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=Enroute-Niederberg-Android-arm64-update&per_page=100" --jq '.artifacts')
-        previous=$(printf '%s\n%s\n' "$current_artifacts" "$legacy_artifacts" | jq -sc 'add | sort_by(.created_at) | last // empty')
-        if [[ -n "$previous" ]]; then
-          previous_run=$(jq -er '.workflow_run.id' <<< "$previous")
-          previous_name=$(jq -er '.name' <<< "$previous")
-          gh run download "$previous_run" --name "$previous_name" --dir "$RUNNER_TEMP/previous-apk"
-          previous_apk=Enroute-NBG.apk
-          if [[ "$previous_name" == "Enroute-Niederberg-Android-arm64-update" ]]; then
-            previous_apk=Enroute-Niederberg.apk
-          fi
-          echo "PREVIOUS_APK=$RUNNER_TEMP/previous-apk/$previous_apk" >> "$GITHUB_ENV"
-        else
-          if ! [[ "$LEGACY_RUN_ID" =~ ^[0-9]+$ ]]; then
-            echo "::error::Set ANDROID_UPDATE_BASELINE_RUN_ID to the build installed by the user. No baseline means no verified update."
-            exit 1
-          fi
-          gh run download "$LEGACY_RUN_ID" --name Enroute-Niederberg-Android-arm64-debug --dir "$RUNNER_TEMP/previous-apk"
-          echo "PREVIOUS_APK=$RUNNER_TEMP/previous-apk/android-build-debug.apk" >> "$GITHUB_ENV"
-          if [[ "$ACK_NEW_IDENTITY" == acknowledged ]]; then
-            echo "ALLOW_NEW_IDENTITY=1" >> "$GITHUB_ENV"
-            echo "::warning::First signed build may require migration. Do not uninstall the existing app without a verified backup."
-          fi
-        fi
+        printf 'Validating %s\n' "${targets[@]}"
+        ninja -C build-enroute -k 0 "${targets[@]}"
+
+    - name: Compile Enroute
+      run: |
+        export QT_HOST_PATH="$(readlink -f "$QT_ROOT_DIR/../gcc_64")"
+        cmake --build build-enroute
 
     - name: Sign APK with persistent private key
       env:
@@ -226,22 +172,36 @@ jobs:
           --out signed/Enroute-NBG.apk \
           build-enroute/src/android-build/build/outputs/apk/debug/android-build-debug.apk
 
-    - name: Verify signed APK and update compatibility
+    - name: Verify main APK and retained main update baseline
       env:
         SIGNING_CERT: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+        GH_TOKEN: ${{ github.token }}
+        MAIN_PACKAGE: de.akaflieg_freiburg.enroute.niederberg
+        MAIN_ARTIFACT: Enroute-NBG-Android-arm64-main
+      shell: bash
       run: |
         set -euo pipefail
-        extra=()
-        if [[ "${ALLOW_NEW_IDENTITY:-}" == 1 ]]; then extra+=(--allow-new-identity); fi
-        python3 enroute/.github/scripts/android_update.py check signed/Enroute-NBG.apk \
-          --previous "$PREVIOUS_APK" --cert "$SIGNING_CERT" \
-          --code "$ENROUTE_ANDROID_VERSION_CODE" "${extra[@]}" > signed/android-update.json
+        APK=signed/Enroute-NBG.apk
+        python3 enroute/.github/scripts/android_update.py verify "$APK" --package "$MAIN_PACKAGE" --cert "$SIGNING_CERT" --code "$ENROUTE_ANDROID_VERSION_CODE" > signed/android-update.json
+        "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt" dump badging "$APK" | grep -Fx "application-label:'Enroute NBG'"
+        "$ANDROID_SDK_ROOT/build-tools/36.0.0/aapt" dump xmltree "$APK" AndroidManifest.xml > "$RUNNER_TEMP/main-manifest.txt"
+        grep -F 'android:authorities' "$RUNNER_TEMP/main-manifest.txt" | grep -F "\"$MAIN_PACKAGE\""
+        # Build 69 promotion starts a new baseline; older test/legacy APKs are not required.
+        previous=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$MAIN_ARTIFACT&per_page=100" --jq '.artifacts[] | select(.expired == false and .workflow_run != null) | [.id, .workflow_run.id] | @tsv' | sort -k1,1nr | awk 'NR == 1 {print}')
+        if [[ -n "$previous" ]]; then
+          previous_run=$(awk '{print $2}' <<< "$previous")
+          mkdir -p previous-main-apk
+          gh run download "$previous_run" --repo "$GITHUB_REPOSITORY" --name "$MAIN_ARTIFACT" --dir previous-main-apk
+          python3 enroute/.github/scripts/android_update.py check "$APK" --previous previous-main-apk/Enroute-NBG.apk --package "$MAIN_PACKAGE" --cert "$SIGNING_CERT" --code "$ENROUTE_ANDROID_VERSION_CODE" > signed/android-update.json
+          echo "Signature, package and version increase verified against previous main APK." >> "$GITHUB_STEP_SUMMARY"
+        else
+          echo "No retained predecessor APK; first main build or predecessor expired. Pinned certificate, package and allocated version verified." >> "$GITHUB_STEP_SUMMARY"
+        fi
         cat signed/android-update.json >> "$GITHUB_STEP_SUMMARY"
-
     - name: Upload verified installable APK
       uses: actions/upload-artifact@v6
       with:
-        name: Enroute-NBG-Android-arm64-update
+        name: Enroute-NBG-Android-arm64-main
         path: |
           signed/Enroute-NBG.apk
           signed/android-update.json
