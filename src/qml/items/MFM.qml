@@ -91,6 +91,13 @@ Item {
         LiveConflictPanel {
             id: livePanel
             Layout.fillWidth: true
+            // A nested ColumnLayout fills its parent's surplus height by default.
+            // Cap this monitor's visual area explicitly; zero when no alert/status
+            // is shown. Do not hide or unload the monitor or its settings dialog.
+            Layout.fillHeight: false
+            Layout.minimumHeight: 0
+            Layout.preferredHeight: bannerRequired ? implicitHeight : 0
+            Layout.maximumHeight: Layout.preferredHeight
             monitorActive: root.visible && Qt.application.state === Qt.ApplicationActive
         }
 
@@ -842,6 +849,13 @@ Item {
                             id: extrasToggle
                             objectName: "mapExtrasToggle"
                             text: root.extraMapControlsOpen ? "›" : "‹"
+                            contentItem: Label {
+                                text: extrasToggle.text
+                                font.pixelSize: Math.round(extrasToggle.font.pixelSize * 2)
+                                font.bold: true
+                                horizontalAlignment: Text.AlignHCenter
+                                verticalAlignment: Text.AlignVCenter
+                            }
                             Accessible.name: root.extraMapControlsOpen ? qsTr("Zusatzfunktionen einklappen") : qsTr("Zusatzfunktionen ausklappen")
                             onClicked: root.extraMapControlsOpen = !root.extraMapControlsOpen
                             Rectangle {

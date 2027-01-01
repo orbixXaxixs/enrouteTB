@@ -19,6 +19,15 @@ ColumnLayout {
         status || qsTr("Prüfung wartet")
     readonly property color statusColor: first ? "#c43131" :
         !Global.liveConflictEnabled || !checksEnabled || truncated || gaps > 0 || !resultTime ? "#d99a22" : "#446d83"
+    // Keep visual banner allocation independent of the monitor and its popups.
+    // The moving map must receive all remaining height when there is no banner.
+    readonly property bool showAlertBanner: Global.liveConflictEnabled && !!first
+    readonly property bool showStatusBanner: Global.liveConflictEnabled &&
+        (!!first || !checksEnabled || truncated || gaps > 0 || !resultTime ||
+         !Navigator.hasAviationMapForCurrentLocation ||
+         (Global.liveObstaclesEnabled && RC.validity(Global.liveObstacleDataset,clock)!=="inDates"))
+    readonly property bool showAcknowledgmentBanner: showAlertBanner && first.kind==="airspace"
+    readonly property bool bannerRequired: showAlertBanner || showStatusBanner || showAcknowledgmentBanner
     property var observations: []
     property var zones: []
     property var activationZones: []
@@ -346,7 +355,7 @@ ColumnLayout {
 
     RowLayout {
         Layout.fillWidth: true
-        visible: Global.liveConflictEnabled && !!panel.first
+        visible: panel.showAlertBanner
         Button {
             Layout.fillWidth: true
             text: !Global.liveConflictEnabled?qsTr("Live-Hinweise AUS · Einstellungen"):
@@ -362,7 +371,7 @@ ColumnLayout {
         }
     }
     Label {
-        Layout.fillWidth: true; visible: Global.liveConflictEnabled && (!!panel.first || !panel.checksEnabled || panel.truncated || panel.gaps>0 || !panel.resultTime || !Navigator.hasAviationMapForCurrentLocation || (Global.liveObstaclesEnabled && RC.validity(Global.liveObstacleDataset,Date.now())!=="inDates"))
+        Layout.fillWidth: true; visible: panel.showStatusBanner
         wrapMode: Text.Wrap
         text: panel.shortStatus+" · "+qsTr("Beta, keine Entwarnung")+
               (Global.liveAirspaceEnabled?" · "+panel.baroSourceLabel:" · "+qsTr("Luftraum AUS"))+
@@ -370,7 +379,7 @@ ColumnLayout {
         font.pixelSize: 11
     }
     RowLayout {
-        Layout.fillWidth: true; visible: !!panel.first&&panel.first.kind==="airspace"
+        Layout.fillWidth: true; visible: panel.showAcknowledgmentBanner
         Button { Layout.fillWidth: true; text: qsTr("Einmal bestätigen"); onClicked: panel.ackOnce(panel.first) }
         Button { Layout.fillWidth: true; text: qsTr("24 h bestätigen …"); onClicked: panel.ask24(panel.first) }
     }
