@@ -336,3 +336,30 @@ test("PDF plot uses route waypoints, same clipped bands, flight phases and fuel 
  assert.match(T.reportHtml(v,"2000-01-01",{mapSource:"Synthetic ICAO",mapAttribution:"Synthetic source",plotKeys:Object.keys(plots)}),/Lokale Rasterkarte: Synthetic ICAO · Synthetic source/);
  assert.match(T.reportHtml(v,"2000-01-01",{plotKeys:Object.keys(plots)}),/Keine passende lokale Rasterkarte/);
 });
+
+
+test("flight start reports missing live position and transfer failures without leaving the planner",()=>{
+ const page=fs.readFileSync(require.resolve(dir+"NbgTrialPage.qml"),"utf8");
+ const code=page.slice(page.indexOf("function showFlightStartError("),page.indexOf("function savePdf()"));
+ for(const scenario of [
+  {position:false,snapshot:true,activate:true,calls:["dialog"],title:"Keine aktuelle Position"},
+  {position:true,snapshot:false,activate:true,calls:["snapshot","dialog"],title:"Flugplanung unvollständig"},
+  {position:true,snapshot:true,activate:false,calls:["snapshot","publish","activate","dialog"],title:"Flugstart nicht möglich"},
+  {position:true,snapshot:true,activate:true,calls:["snapshot","publish","activate","map"],title:undefined}
+ ]){
+  const calls=[],dialog={open(){calls.push("dialog")}};
+  const ctx=vm.createContext({
+   PositionProvider:{receivingPositionInfo:scenario.position},flightStartErrorDialog:dialog,qsTr:s=>s,
+   Bridge:{navigationSnapshot(){calls.push("snapshot");return scenario.snapshot?{}:null}},
+   calculation:{},calculationInput:{},publishNativeHeights(){calls.push("publish")},
+   State:{finite:Number.isFinite},template:{plan:{departureUtcSec:1000}},ForecastWindProvider:{},
+   Navigator:{activateFlightPlan(){calls.push("activate");return scenario.activate}},
+   Global:{stackView:{pop(){calls.push("map")}}}
+  });
+  vm.runInContext(code+";startPlannedFlight()",ctx);
+  assert.deepEqual(calls,scenario.calls);
+  assert.equal(dialog.title,scenario.title);
+  if(!scenario.position)assert.match(dialog.message,/Flugplanung bleibt erhalten/);
+ }
+ assert.match(page,/id:flightStartErrorDialog;modal:true;standardButtons:Dialog.Ok/);
+});
