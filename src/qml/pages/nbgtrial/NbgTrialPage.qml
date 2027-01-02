@@ -519,12 +519,32 @@ Page {
         rememberActive()
         notice="Lokaler Entwurf geladen; Anwendbarkeit und aktuelle Wetter-/Pistenbedingungen prüfen."
     }
+    function showFlightStartError(title, message){
+        flightStartErrorDialog.title=title
+        flightStartErrorDialog.message=message
+        flightStartErrorDialog.open()
+    }
     function startPlannedFlight(){
+        // Planning requires no live position; the transition to live navigation does.
+        // Accept valid position data from any supported source, including FLARM.
+        if(!PositionProvider.receivingPositionInfo){
+            showFlightStartError(qsTr("Keine aktuelle Position"),
+                qsTr("Flugstart nicht möglich. GPS bzw. Standortfreigabe einschalten oder externe Positionsquelle prüfen. Sobald eine gültige Position verfügbar ist, erneut auf „Flug starten“ tippen. Deine Flugplanung bleibt erhalten."))
+            return
+        }
         const transfer=Bridge.navigationSnapshot(calculation,calculationInput,Date.now()/1000)
-        if(!transfer){notice="Flugplanung nicht übernommen: vollständige Abschnittshöhen, Wind und Reisezeiten prüfen.";return}
+        if(!transfer){
+            showFlightStartError(qsTr("Flugplanung unvollständig"),
+                qsTr("Flugplanung nicht übernommen: vollständige Abschnittshöhen, gültige Winddaten und Reisezeiten prüfen."))
+            return
+        }
         publishNativeHeights()
         if(State.finite(template.plan.departureUtcSec))ForecastWindProvider.planningDepartureEpoch=template.plan.departureUtcSec
-        if(!Navigator.activateFlightPlan(JSON.stringify(transfer))){notice="Flugplanung konnte nicht sicher übernommen werden.";return}
+        if(!Navigator.activateFlightPlan(JSON.stringify(transfer))){
+            showFlightStartError(qsTr("Flugstart nicht möglich"),
+                qsTr("Flugplanung konnte nicht sicher übernommen werden. Route und Winddaten prüfen und erneut versuchen."))
+            return
+        }
         Global.stackView.pop(null)
     }
     function savePdf(){
@@ -1285,6 +1305,12 @@ Page {
         id:nativeDialog
         active:false
         onLoaded:if(item)item.open()
+    }
+    Dialog {
+        id:flightStartErrorDialog;modal:true;standardButtons:Dialog.Ok
+        property string message:""
+        anchors.centerIn:Overlay.overlay;width:Math.min(420,Overlay.overlay.width-24)
+        Label{width:parent.width;wrapMode:Text.Wrap;text:flightStartErrorDialog.message}
     }
     Dialog {
         id:loadDraftDialog;modal:true;title:"Lokalen Entwurf laden?"
